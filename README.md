@@ -1,8 +1,11 @@
 # Auction Chit Fund Management System
 
-Offline-first chit fund management app. React + Vite frontend, PHP 8.2 (no framework) + MySQL backend.
+Offline-first chit fund management app. React + Vite frontend, PHP 8.2 (no framework) backend that runs against
+**either** MySQL (the original web/XAMPP deployment) **or** SQLite (the offline Electron desktop deployment —
+see `electron/README.md` and `qynova-license-generator/README.md` for that side of things). The backend's
+business logic is identical either way; see §9 for how that portability actually works.
 
-## 1. Setup
+## 1. Setup (MySQL / web deployment)
 
 ### Database
 ```bash
@@ -12,6 +15,10 @@ cp .env.example .env   # edit DB_PASSWORD, APP_KEY (long random string)
 php database/migrate.php
 php database/seeds/seed_owner.php <username> <password> <name>   # first Owner account only
 ```
+
+For the SQLite/Electron deployment instead, see `electron/README.md` — migrations, the owner account, and the
+database file itself are all handled automatically by `electron/main.js` on first launch; there is no manual
+step here for that path. That deployment also requires activating a Qynova license before first use (§9).
 
 ### Backend
 Serve `backend/public/` via Apache/XAMPP (`.htaccess` included), or any PHP 8.2+ web server pointed at that directory.
@@ -25,11 +32,13 @@ npm install
 npm run dev
 ```
 
-## 2. Database Design (12 tables + schema_migrations)
+## 2. Database Design (14 tables + schema_migrations)
 
 | Table | Purpose |
 |---|---|
 | `users` | Owner/staff logins (bcrypt password hash, role) |
+| `licenses` | The currently-imported, signature-verified Qynova license (one row — see §9) |
+| `registered_devices` | Devices authorized by that license, and which one is "this" installation |
 | `members` | Member master data incl. nominee/guarantor/KYC fields |
 | `chit_groups` | Group configuration (chit value, ticket count, duration, monthly installment) |
 | `group_tickets` | One row per allocated ticket (member ↔ group), `status`: active / won / completed |
@@ -127,14 +136,55 @@ Role gate: routes with `$ownerOnly` middleware (prize approval, settings, users,
 7. **Reports & Settings** → CSV reports, company details, WhatsApp template text, staff accounts (owner only), and
    **Backup & Restore** (owner only).
 
-## 8. What's Scoped vs. Not Yet Built
+## 9. Offline License Management (Qynova)
+
+Three pieces work together, fully offline, with no cloud licensing server at any point:
+
+- **`qynova-license-generator/`** — an admin-only Node.js CLI (zero npm dependencies: only `node:crypto` and
+  `node:sqlite`). Generates an Ed25519 keypair once; the private key never leaves that tool. Issues signed
+  `.qlf` license files per customer, each listing up to `max_devices` (default 3) pre-authorized device IDs.
+  See its own README for the full command reference and **its "Honest limitations" section — read that before
+  promising anything to a customer about this being tamper-proof.**
+- **`backend/app/Config/License.php`** embeds only the Ed25519 **public** key, baked into the app at build
+  time. `backend/app/Services/LicenseService.php` verifies every license file's signature using PHP's `sodium`
+  extension (`sodium_crypto_sign_verify_detached`) — confirmed interoperable with Node-generated signatures by
+  direct testing, including a Unicode-customer-name edge case that would have broken a naive
+  decode-then-re-encode verification approach (the file instead carries the exact signed bytes as base64,
+  specifically to avoid that whole bug class — see the generator's `crypto.js` for why).
+- **`LicenseMiddleware`** gates every business API route (members, groups, payments, everything) behind a
+  fresh local check on each request: signature still valid, status `active`, not expired, and *this specific
+  device* present in the license's authorized list. No network call, ever — purely local SQLite/MySQL reads.
+
+**Activation flow** (no login exists yet at this point): app shows a generated Device ID (a persisted random
+UUID — explicitly *not* a hardware fingerprint; see the limitations note) → customer sends it to Qynova →
+Qynova's generator issues a `.qlf` file listing that device → customer imports it via the activation screen →
+*only then* does `POST /api/setup/create-owner` become available to create the first Owner account.
+
+**Verified scenarios** (actually run, not just reasoned about): first activation; a device correctly rejected
+when it isn't in the file's authorized list; a tampered payload (re-encoded after signing) correctly rejected;
+an expired license correctly rejected at import; a file with more devices than its own stated `max_devices`
+correctly rejected (defense in depth — the generator itself also refuses to create such a file, so this
+checks what happens if that ever fails); device replacement reissuing a file that drops the old device;
+and — run against a real launched Electron process, not simulated — first launch creating the SQLite DB and a
+persisted signing key, full activation, owner creation, login, and all of that surviving a kill-and-relaunch
+of the app with zero data loss.
+
+**Not verified** (couldn't be, in this environment): the actual packaged `.exe` installer (building one needs a
+real portable PHP binary dropped into `electron/resources/php/` — see that README for why it isn't bundled
+automatically), and visually driving the real Electron window (my tools can only drive a browser tab, not an
+arbitrary native window) — though the one thing that mode of testing would have caught, the backend
+integration, was independently confirmed by directly querying the live Electron-spawned API.
+
+## 10. What's Scoped vs. Not Yet Built
 
 Built and verified: auth/RBAC, members, chit groups, ticket allocation + installment scheduling, collections with
 receipts, auctions with the confirmed dividend math, prize payment approval/disbursement workflow, manual
-click-to-chat WhatsApp with 7 editable templates, CSV reports, company/staff settings, full backup/restore, and
-offline viewing + offline collection queueing with idempotent sync.
+click-to-chat WhatsApp with 7 editable templates, CSV reports, company/staff settings, full backup/restore,
+offline viewing + offline collection queueing with idempotent sync, and the full offline license/device
+activation system described in §9.
 
 Not implemented (flagged honestly rather than guessed at): live/real-time bidding (the brief explicitly defers this
 — current auctions are staff-recorded bids); PDF export (CSV is implemented; receipts are print-to-PDF via the
 browser); merge-mode restore (only full replace, by design, to avoid inventing untested conflict-resolution logic);
-offline write support for modules beyond collections.
+offline write support for modules beyond collections; a built/signed `.exe` installer (needs a real portable PHP
+binary supplied at build time — nothing code-side is missing, see `electron/README.md`).

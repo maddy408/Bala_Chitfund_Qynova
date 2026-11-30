@@ -16,7 +16,7 @@ class BackupService
 
     /** Tables in FK-safe insert order. */
     private const TABLES = [
-        'users', 'members', 'chit_groups', 'group_tickets', 'installments',
+        'users', 'licenses', 'registered_devices', 'members', 'chit_groups', 'group_tickets', 'installments',
         'auctions', 'auction_bids', 'payments', 'dividends', 'message_logs',
         'audit_logs', 'app_settings', 'schema_migrations',
     ];
@@ -141,9 +141,12 @@ class BackupService
         $zip->open($zipPath);
 
         $pdo = Database::connection();
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+
         // FK checks are disabled for the duration of the restore (not just inside the
         // transaction) since DELETE order would otherwise have to respect dependencies.
-        $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+        // SQLite only accepts this pragma change outside of a transaction, hence before beginTransaction().
+        $pdo->exec($driver === 'sqlite' ? 'PRAGMA foreign_keys = OFF' : 'SET FOREIGN_KEY_CHECKS = 0');
         $pdo->beginTransaction();
 
         $maxIds = [];
@@ -177,18 +180,22 @@ class BackupService
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+            $pdo->exec($driver === 'sqlite' ? 'PRAGMA foreign_keys = ON' : 'SET FOREIGN_KEY_CHECKS = 1');
             $zip->close();
             throw new RuntimeException('Restore failed and was rolled back: ' . $e->getMessage());
         }
 
-        $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+        $pdo->exec($driver === 'sqlite' ? 'PRAGMA foreign_keys = ON' : 'SET FOREIGN_KEY_CHECKS = 1');
 
-        // AUTO_INCREMENT reset is DDL (implicit commit) — safe to run only now,
-        // after the data transaction above has already committed successfully.
-        foreach ($maxIds as $table => $maxId) {
-            if ($maxId > 0) {
-                $pdo->exec("ALTER TABLE `$table` AUTO_INCREMENT = " . ((int) $maxId + 1));
+        // AUTO_INCREMENT reset is DDL (implicit commit in MySQL) — safe to run only
+        // now, after the data transaction above has already committed successfully.
+        // Not needed for SQLite: with plain `INTEGER PRIMARY KEY` (no AUTOINCREMENT
+        // keyword), SQLite already derives the next rowid from max(existing id).
+        if ($driver !== 'sqlite') {
+            foreach ($maxIds as $table => $maxId) {
+                if ($maxId > 0) {
+                    $pdo->exec("ALTER TABLE `$table` AUTO_INCREMENT = " . ((int) $maxId + 1));
+                }
             }
         }
 
