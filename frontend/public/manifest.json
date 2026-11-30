@@ -1,0 +1,9 @@
+{
+  "name": "Chit Fund Manager",
+  "short_name": "ChitFund",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f7",
+  "theme_color": "#116466",
+  "icons": []
+}

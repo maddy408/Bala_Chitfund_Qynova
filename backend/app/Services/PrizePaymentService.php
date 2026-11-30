@@ -1,0 +1,141 @@
+<?php
+
+namespace App\Services;
+
+use App\Config\Database;
+use App\Helpers\Audit;
+use App\Repositories\AuctionRepository;
+use App\Repositories\PaymentRepository;
+use InvalidArgumentException;
+
+class PrizePaymentService
+{
+    public function __construct(
+        private AuctionRepository $auctions = new AuctionRepository(),
+        private PaymentRepository $payments = new PaymentRepository(),
+    ) {
+    }
+
+    /**
+     * One row per finalized auction, reflecting where it stands in the
+     * approval -> disbursement workflow. Auction winning (finalize()) and
+     * prize disbursement are intentionally separate actions/timestamps.
+     */
+    public function list(): array
+    {
+        return array_map(function (array $row) {
+            $row['workflow_status'] = match (true) {
+                $row['payment_status'] === 'completed' => 'disbursed',
+                $row['prize_approved_at'] !== null => 'approved_pending_disbursement',
+                default => 'pending_approval',
+            };
+            return $row;
+        }, $this->auctions->completedAuctionsNeedingPrizeWorkflow());
+    }
+
+    public function approve(int $auctionId, ?int $userId): array
+    {
+        if (!$userId) {
+            throw new InvalidArgumentException('Owner authentication required');
+        }
+
+        $auction = $this->auctions->find($auctionId);
+        if (!$auction || $auction['status'] !== 'completed') {
+            throw new InvalidArgumentException('Auction must be finalized before prize approval');
+        }
+        if ($auction['prize_approved_at']) {
+            throw new InvalidArgumentException('Prize payment has already been approved for this auction');
+        }
+
+        $this->auctions->approvePrize($auctionId, $userId);
+        Audit::log($userId, 'approve_prize', 'auction', $auctionId);
+
+        return $this->findWorkflowRow($auctionId);
+    }
+
+    public function disburse(int $auctionId, array $data, ?int $userId): array
+    {
+        if (!empty($data['client_uuid'])) {
+            $existing = $this->payments->findByClientUuid($data['client_uuid']);
+            if ($existing) {
+                return $this->payments->find($existing['id']);
+            }
+        }
+
+        $auction = $this->auctions->find($auctionId);
+        if (!$auction || $auction['status'] !== 'completed') {
+            throw new InvalidArgumentException('Auction must be finalized before disbursement');
+        }
+        if (!$auction['prize_approved_at']) {
+            throw new InvalidArgumentException('Owner approval is required before disbursing the prize');
+        }
+
+        $existingPayment = $this->findExistingPrizePayment($auctionId);
+        if ($existingPayment) {
+            throw new InvalidArgumentException('Prize has already been disbursed for this auction');
+        }
+
+        $winningTicket = Database::connection()->prepare(
+            'SELECT member_id FROM group_tickets WHERE id = :id'
+        );
+        $winningTicket->execute(['id' => $auction['winning_ticket_id']]);
+        $memberId = $winningTicket->fetchColumn();
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+
+        try {
+            $paymentId = $this->payments->create($pdo, [
+                'payment_type' => 'prize',
+                'member_id' => $memberId,
+                'group_ticket_id' => $auction['winning_ticket_id'],
+                'auction_id' => $auctionId,
+                'amount' => $data['amount'] ?? $auction['prize_amount'],
+                'payment_mode' => $data['payment_mode'],
+                'transaction_reference' => $data['transaction_reference'] ?? null,
+                'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
+                'status' => 'completed',
+                'client_uuid' => $data['client_uuid'] ?? null,
+            ], $userId);
+
+            $pdo->prepare(
+                'UPDATE payments SET verified_by = :verified_by, verified_at = :verified_at, verification_notes = :notes, documents_json = :docs WHERE id = :id'
+            )->execute([
+                'verified_by' => $auction['prize_approved_by'],
+                'verified_at' => $auction['prize_approved_at'],
+                'notes' => $data['verification_notes'] ?? null,
+                'docs' => isset($data['documents']) ? json_encode($data['documents']) : null,
+                'id' => $paymentId,
+            ]);
+
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'disburse_prize', 'payment', $paymentId, ['auction_id' => $auctionId]);
+
+        return $this->payments->find($paymentId);
+    }
+
+    private function findExistingPrizePayment(int $auctionId): ?array
+    {
+        $stmt = Database::connection()->prepare(
+            "SELECT * FROM payments WHERE auction_id = :auction_id AND payment_type = 'prize'"
+        );
+        $stmt->execute(['auction_id' => $auctionId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    private function findWorkflowRow(int $auctionId): array
+    {
+        foreach ($this->list() as $row) {
+            if ((int) $row['id'] === $auctionId) {
+                return $row;
+            }
+        }
+        throw new InvalidArgumentException('Auction not found');
+    }
+}

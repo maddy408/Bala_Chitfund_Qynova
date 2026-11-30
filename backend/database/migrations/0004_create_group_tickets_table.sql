@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS group_tickets (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    group_id INT UNSIGNED NOT NULL,
+    ticket_number INT UNSIGNED NOT NULL,
+    member_id INT UNSIGNED NOT NULL,
+    status ENUM('active', 'won', 'completed') NOT NULL DEFAULT 'active',
+    won_auction_id INT UNSIGNED NULL,
+    allocated_at DATE NOT NULL,
+    client_uuid VARCHAR(64) NULL COMMENT 'Offline idempotency key',
+    created_by INT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_group_ticket_number (group_id, ticket_number),
+    UNIQUE KEY uq_tickets_client_uuid (client_uuid),
+    KEY idx_tickets_member (member_id),
+    KEY idx_tickets_group_status (group_id, status),
+    CONSTRAINT fk_tickets_group FOREIGN KEY (group_id) REFERENCES chit_groups (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tickets_member FOREIGN KEY (member_id) REFERENCES members (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tickets_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

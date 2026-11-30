@@ -1,0 +1,237 @@
+<?php
+
+namespace App\Services;
+
+use App\Config\Database;
+use App\Helpers\Audit;
+use App\Repositories\AppSettingsRepository;
+use App\Repositories\InstallmentRepository;
+use InvalidArgumentException;
+
+class MessageTemplateService
+{
+    private const SETTING_PREFIX = 'wa_template:';
+
+    private const DEFAULTS = [
+        'auction_upcoming' => [
+            'label' => 'Upcoming Auction Reminder',
+            'text' => "Dear {member_name},\n\nThis is a reminder that the auction for {group_name} (Ticket #{ticket_number}) is scheduled on {auction_date} {auction_time}.\n\nRegards,\n{company_name}",
+        ],
+        'auction_starting' => [
+            'label' => 'Auction Starting Notification',
+            'text' => "Dear {member_name},\n\nThe auction for {group_name} is starting now. Please be available for participation.\n\nRegards,\n{company_name}",
+        ],
+        'auction_winner' => [
+            'label' => 'Auction Winner Announcement',
+            'text' => "Dear {member_name},\n\nCongratulations! Your ticket #{ticket_number} in {group_name} has won the auction with a discount of {discount_amount}. Prize amount payable: {prize_amount}.\n\nRegards,\n{company_name}",
+        ],
+        'due_reminder' => [
+            'label' => 'Monthly Due Reminder',
+            'text' => "Dear {member_name},\n\nYour installment #{installment_number} of {amount} for {group_name} (Ticket #{ticket_number}) was due on {due_date}. Kindly make the payment at the earliest.\n\nRegards,\n{company_name}",
+        ],
+        'partial_payment_reminder' => [
+            'label' => 'Partial Payment Outstanding Reminder',
+            'text' => "Dear {member_name},\n\nWe have received a part payment towards installment #{installment_number} for {group_name} (Ticket #{ticket_number}). The remaining outstanding amount is {amount}. Kindly clear the balance at the earliest.\n\nRegards,\n{company_name}",
+        ],
+        'overdue_reminder' => [
+            'label' => 'Overdue Payment Reminder',
+            'text' => "Dear {member_name},\n\nYour installment #{installment_number} of {amount} for {group_name} (Ticket #{ticket_number}), due on {due_date}, is now overdue. Please clear this at the earliest to avoid inconvenience.\n\nRegards,\n{company_name}",
+        ],
+        'prize_notification' => [
+            'label' => 'Prize Approval / Completion Notification',
+            'text' => "Dear {member_name},\n\nYour prize payment of {amount} for {group_name} (Ticket #{ticket_number}) has been processed.\n\nRegards,\n{company_name}",
+        ],
+    ];
+
+    public function __construct(
+        private AppSettingsRepository $settings = new AppSettingsRepository(),
+        private InstallmentRepository $installments = new InstallmentRepository(),
+    ) {
+    }
+
+    public function list(): array
+    {
+        $result = [];
+        foreach (self::DEFAULTS as $key => $def) {
+            $override = $this->settings->get(self::SETTING_PREFIX . $key);
+            $result[] = [
+                'key' => $key,
+                'label' => $def['label'],
+                'text' => $override ?? $def['text'],
+                'is_customized' => $override !== null,
+            ];
+        }
+        return $result;
+    }
+
+    public function update(string $key, string $text): array
+    {
+        if (!isset(self::DEFAULTS[$key])) {
+            throw new InvalidArgumentException('Unknown template key');
+        }
+        $this->settings->set(self::SETTING_PREFIX . $key, $text);
+        foreach ($this->list() as $row) {
+            if ($row['key'] === $key) {
+                return $row;
+            }
+        }
+        throw new InvalidArgumentException('Template not found');
+    }
+
+    /**
+     * Builds the final message text + wa.me link for one template + context.
+     * Always computes the REAL remaining balance server-side — never trusts
+     * a client-supplied amount — and refuses to generate a reminder for an
+     * installment that is already fully paid.
+     */
+    public function preview(string $key, array $context): array
+    {
+        if (!isset(self::DEFAULTS[$key])) {
+            throw new InvalidArgumentException('Unknown template key');
+        }
+
+        $companyName = $this->settings->get('company_name', 'Chit Fund Manager');
+        $params = ['company_name' => $companyName];
+        $phone = null;
+
+        if (in_array($key, ['due_reminder', 'partial_payment_reminder', 'overdue_reminder'], true)) {
+            if (empty($context['installment_id'])) {
+                throw new InvalidArgumentException('installment_id is required for this template');
+            }
+            $installment = $this->installments->findWithContext((int) $context['installment_id']);
+            if (!$installment) {
+                throw new InvalidArgumentException('Installment not found');
+            }
+            if ($installment['status'] === 'paid') {
+                throw new InvalidArgumentException('This installment is already fully paid — no reminder needed');
+            }
+
+            $remaining = round((float) $installment['due_amount'] - (float) $installment['paid_amount'], 2);
+
+            $params['member_name'] = $installment['member_name'];
+            $params['group_name'] = $installment['group_name'];
+            $params['ticket_number'] = $installment['ticket_number'];
+            $params['installment_number'] = $installment['installment_number'];
+            $params['due_date'] = $installment['due_date'];
+            $params['amount'] = '₹' . number_format($remaining, 2);
+            $phone = $installment['member_phone'];
+        } elseif (in_array($key, ['auction_upcoming', 'auction_starting', 'auction_winner'], true)) {
+            if (empty($context['auction_id'])) {
+                throw new InvalidArgumentException('auction_id is required for this template');
+            }
+            $auction = $this->findAuctionWithContext((int) $context['auction_id']);
+            if (!$auction) {
+                throw new InvalidArgumentException('Auction not found');
+            }
+
+            if ($key === 'auction_winner') {
+                if (!$auction['winning_member_name']) {
+                    throw new InvalidArgumentException('This auction has not been finalized yet');
+                }
+                $params['member_name'] = $auction['winning_member_name'];
+                $params['ticket_number'] = $auction['winning_ticket_number'];
+                $params['discount_amount'] = '₹' . number_format((float) $auction['discount_amount'], 2);
+                $params['prize_amount'] = '₹' . number_format((float) $auction['prize_amount'], 2);
+                $phone = $auction['winning_member_phone'];
+            } else {
+                if (empty($context['member_id'])) {
+                    throw new InvalidArgumentException('member_id is required for this template');
+                }
+                $member = $this->findMember((int) $context['member_id']);
+                if (!$member) {
+                    throw new InvalidArgumentException('Member not found');
+                }
+                $params['member_name'] = $member['name'];
+                $params['ticket_number'] = $context['ticket_number'] ?? '-';
+                $phone = $member['phone'];
+            }
+
+            $params['group_name'] = $auction['group_name'];
+            $params['auction_date'] = $auction['auction_date'];
+            $params['auction_time'] = $auction['auction_time'] ?? '';
+        } elseif ($key === 'prize_notification') {
+            if (empty($context['auction_id'])) {
+                throw new InvalidArgumentException('auction_id is required for this template');
+            }
+            $auction = $this->findAuctionWithContext((int) $context['auction_id']);
+            if (!$auction || !$auction['winning_member_name']) {
+                throw new InvalidArgumentException('Auction not found or not finalized');
+            }
+            $params['member_name'] = $auction['winning_member_name'];
+            $params['group_name'] = $auction['group_name'];
+            $params['ticket_number'] = $auction['winning_ticket_number'];
+            $params['amount'] = '₹' . number_format((float) $auction['prize_amount'], 2);
+            $phone = $auction['winning_member_phone'];
+        }
+
+        $template = $this->settings->get(self::SETTING_PREFIX . $key) ?? self::DEFAULTS[$key]['text'];
+        $text = $this->render($template, $params);
+
+        return [
+            'text' => $text,
+            'phone' => $phone,
+            'wa_link' => $phone ? $this->buildWaLink($phone, $text) : null,
+        ];
+    }
+
+    public function logSent(array $data, ?int $userId): void
+    {
+        $stmt = Database::connection()->prepare(
+            'INSERT INTO message_logs (member_id, group_ticket_id, template_key, message_text, phone, status, created_by, created_at)
+             VALUES (:member_id, :group_ticket_id, :template_key, :message_text, :phone, :status, :created_by, NOW())'
+        );
+        $stmt->execute([
+            'member_id' => $data['member_id'],
+            'group_ticket_id' => $data['group_ticket_id'] ?? null,
+            'template_key' => $data['template_key'],
+            'message_text' => $data['message_text'],
+            'phone' => $data['phone'],
+            'status' => 'sent_manually',
+            'created_by' => $userId,
+        ]);
+        Audit::log($userId, 'whatsapp_send', 'message_log', null, ['template_key' => $data['template_key']]);
+    }
+
+    private function render(string $template, array $params): string
+    {
+        $text = $template;
+        foreach ($params as $key => $value) {
+            $text = str_replace('{' . $key . '}', (string) $value, $text);
+        }
+        return $text;
+    }
+
+    private function buildWaLink(string $phone, string $text): string
+    {
+        $digits = preg_replace('/\D/', '', $phone);
+        if (strlen($digits) === 10) {
+            $digits = '91' . $digits;
+        }
+        return 'https://wa.me/' . $digits . '?text=' . rawurlencode($text);
+    }
+
+    private function findAuctionWithContext(int $auctionId): ?array
+    {
+        $stmt = Database::connection()->prepare(
+            'SELECT a.*, g.name AS group_name,
+                    gt.ticket_number AS winning_ticket_number,
+                    m.name AS winning_member_name, m.phone AS winning_member_phone
+             FROM auctions a
+             JOIN chit_groups g ON g.id = a.group_id
+             LEFT JOIN group_tickets gt ON gt.id = a.winning_ticket_id
+             LEFT JOIN members m ON m.id = gt.member_id
+             WHERE a.id = :id'
+        );
+        $stmt->execute(['id' => $auctionId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    private function findMember(int $memberId): ?array
+    {
+        $stmt = Database::connection()->prepare('SELECT * FROM members WHERE id = :id');
+        $stmt->execute(['id' => $memberId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+}

@@ -1,0 +1,76 @@
+<?php
+
+namespace App\Services;
+
+use App\Config\Database;
+
+class DashboardService
+{
+    public function summary(): array
+    {
+        $pdo = Database::connection();
+
+        $groups = $pdo->query(
+            "SELECT COUNT(*) AS total, SUM(status = 'active') AS active FROM chit_groups"
+        )->fetch();
+
+        $members = $pdo->query(
+            "SELECT COUNT(*) AS total FROM members WHERE is_active = 1"
+        )->fetch();
+
+        $tickets = $pdo->query(
+            "SELECT COUNT(*) AS total, SUM(status = 'active') AS active, SUM(status = 'won') AS won
+             FROM group_tickets"
+        )->fetch();
+
+        $today = $pdo->query(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+             WHERE payment_type = 'collection' AND status = 'completed' AND payment_date = CURDATE()"
+        )->fetch();
+
+        $month = $pdo->query(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+             WHERE payment_type = 'collection' AND status = 'completed'
+             AND payment_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')"
+        )->fetch();
+
+        $outstanding = $pdo->query(
+            "SELECT COALESCE(SUM(due_amount - paid_amount), 0) AS total FROM installments
+             WHERE status IN ('pending', 'partial', 'overdue') AND due_date <= CURDATE()"
+        )->fetch();
+
+        $upcomingAuctions = $pdo->query(
+            "SELECT a.id, a.auction_date, a.auction_time, a.auction_type, g.name AS group_name, g.group_code
+             FROM auctions a
+             JOIN chit_groups g ON g.id = a.group_id
+             WHERE a.status = 'scheduled' AND a.auction_date >= CURDATE()
+             ORDER BY a.auction_date ASC, a.auction_time ASC
+             LIMIT 5"
+        )->fetchAll();
+
+        $recentTransactions = $pdo->query(
+            "SELECT p.id, p.payment_type, p.amount, p.payment_mode, p.payment_date, p.created_at, m.name AS member_name
+             FROM payments p
+             JOIN members m ON m.id = p.member_id
+             ORDER BY p.created_at DESC
+             LIMIT 10"
+        )->fetchAll();
+
+        return [
+            'groups' => ['total' => (int) $groups['total'], 'active' => (int) $groups['active']],
+            'members' => ['total' => (int) $members['total']],
+            'tickets' => [
+                'total' => (int) $tickets['total'],
+                'active' => (int) $tickets['active'],
+                'won' => (int) $tickets['won'],
+            ],
+            'collections' => [
+                'today' => (float) $today['total'],
+                'this_month' => (float) $month['total'],
+            ],
+            'outstanding_dues' => (float) $outstanding['total'],
+            'upcoming_auctions' => $upcomingAuctions,
+            'recent_transactions' => $recentTransactions,
+        ];
+    }
+}

@@ -1,0 +1,13 @@
+# Backend
+backend/.env
+backend/storage/documents/*
+backend/storage/receipts/*
+backend/storage/logs/*
+backend/storage/backups/*
+!backend/storage/**/.gitkeep
+backend/vendor/
+
+# Frontend
+frontend/.env
+frontend/node_modules/
+frontend/dist/
