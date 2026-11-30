@@ -169,22 +169,44 @@ and — run against a real launched Electron process, not simulated — first la
 persisted signing key, full activation, owner creation, login, and all of that surviving a kill-and-relaunch
 of the app with zero data loss.
 
-**Not verified** (couldn't be, in this environment): the actual packaged `.exe` installer (building one needs a
-real portable PHP binary dropped into `electron/resources/php/` — see that README for why it isn't bundled
-automatically), and visually driving the real Electron window (my tools can only drive a browser tab, not an
-arbitrary native window) — though the one thing that mode of testing would have caught, the backend
-integration, was independently confirmed by directly querying the live Electron-spawned API.
+**The Windows installer was built and verified against the real packaged binary**, not just the dev-mode
+fallback: a genuine PHP 8.2.36 NTS build was downloaded, given a minimal `php.ini` enabling `pdo_sqlite` +
+`sodium` + `mbstring`, and bundled via `electron-builder` into an NSIS installer. The **unpacked packaged
+app** (`resources/php/php.exe`, `resources/backend`, `resources/frontend` — exactly what ships) was then
+launched directly and run through the full activation → owner-setup → login flow successfully.
+
+**Multi-device test, across four genuinely separate app instances** (no second physical PC was available, so
+each instance used Electron's `--user-data-dir` switch to get its own fully independent database and signing
+key — architecturally identical to a separate machine, since device identity here is a persisted per-install
+ID, not a hardware fingerprint, exactly as documented in the "honest limitations" note above):
+
+| Device | Action | Result |
+|---|---|---|
+| Instance 1 | Activate (1st device on a 3-device license) | ✅ activated |
+| Instance 2 | Add to license, import | ✅ activated, `remaining_slots: 1` |
+| Instance 3 | Add to license, import | ✅ activated, `remaining_slots: 0` |
+| Generator | Try adding a 4th device to the now-full license | ❌ refused at the source: *"Device limit reached (3/3)"* |
+| Instance 4 (brand new) | Import the still-3-device license file | ❌ refused by the app: *"This device is not authorized on this license"*, `status.activated` stays `false` |
+
+**Important finding from that test, worth knowing before this gets sold as a 3-PC feature**: each of the 3
+authorized devices keeps its **own completely separate local SQLite database**. The license lets a business
+run the app on up to 3 machines, but it does not make those machines share live data — there is no built-in
+sync of members/groups/collections/etc. *between* devices (only the single-device offline outbox described in
+§5, which syncs a device with its *own* earlier offline writes, not with another device). If a customer wants
+shared data across their 3 authorized PCs, that's a separate feature this system does not provide today.
 
 ## 10. What's Scoped vs. Not Yet Built
 
 Built and verified: auth/RBAC, members, chit groups, ticket allocation + installment scheduling, collections with
 receipts, auctions with the confirmed dividend math, prize payment approval/disbursement workflow, manual
 click-to-chat WhatsApp with 7 editable templates, CSV reports, company/staff settings, full backup/restore,
-offline viewing + offline collection queueing with idempotent sync, and the full offline license/device
-activation system described in §9.
+offline viewing + offline collection queueing with idempotent sync, the full offline license/device activation
+system described in §9, and a working Windows installer (unsigned — see below) verified against four independent
+app instances covering the 3-device cap and its rejection paths.
 
 Not implemented (flagged honestly rather than guessed at): live/real-time bidding (the brief explicitly defers this
 — current auctions are staff-recorded bids); PDF export (CSV is implemented; receipts are print-to-PDF via the
 browser); merge-mode restore (only full replace, by design, to avoid inventing untested conflict-resolution logic);
-offline write support for modules beyond collections; a built/signed `.exe` installer (needs a real portable PHP
-binary supplied at build time — nothing code-side is missing, see `electron/README.md`).
+offline write support for modules beyond collections; code-signing the installer (needs a paid certificate, not a
+code change); and **data sync between a license's multiple authorized devices** (§9) — each stays fully
+independent, which is worth setting expectations on before describing this as "3 PCs working together."
