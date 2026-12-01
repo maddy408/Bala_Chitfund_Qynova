@@ -44,6 +44,10 @@ class MessageTemplateService
             'label' => 'Prize Approval / Completion Notification',
             'text' => "Dear {member_name},\n\nYour prize payment of {amount} for {group_name} (Ticket #{ticket_number}) has been processed.\n\nRegards,\n{company_name}",
         ],
+        'payment_confirmation' => [
+            'label' => 'Payment Confirmation',
+            'text' => "Dear {member_name},\n\nWe have received your payment of {amount} (Receipt #{receipt_number}) for {group_name} (Ticket #{ticket_number}, Installment #{installment_number}). Thank you!\n\nRegards,\n{company_name}",
+        ],
     ];
 
     public function __construct(
@@ -203,6 +207,24 @@ class MessageTemplateService
             $params['ticket_number'] = $auction['winning_ticket_number'];
             $params['amount'] = '₹' . number_format((float) $auction['prize_amount'], 2);
             $phone = $auction['winning_member_phone'];
+        } elseif ($key === 'payment_confirmation') {
+            if (empty($context['payment_id'])) {
+                throw new InvalidArgumentException('payment_id is required for this template');
+            }
+            $payment = $this->findPaymentWithContext((int) $context['payment_id']);
+            if (!$payment) {
+                throw new InvalidArgumentException('Payment not found');
+            }
+            if ($payment['status'] !== 'completed') {
+                throw new InvalidArgumentException('Cannot send confirmation for a cancelled or reversed payment');
+            }
+            $params['member_name'] = $payment['member_name'];
+            $params['group_name'] = $payment['group_name'] ?? '-';
+            $params['ticket_number'] = $payment['ticket_number'] ?? '-';
+            $params['installment_number'] = $payment['installment_number'] ?? '-';
+            $params['receipt_number'] = $payment['receipt_number'] ?? ('#' . $payment['id']);
+            $params['amount'] = '₹' . number_format((float) $payment['amount'], 2);
+            $phone = $payment['member_phone'];
         }
 
         $template = $this->settings->get(self::SETTING_PREFIX . $key) ?? self::DEFAULTS[$key]['text'];
@@ -373,6 +395,24 @@ class MessageTemplateService
     {
         $stmt = Database::connection()->prepare('SELECT * FROM members WHERE id = :id');
         $stmt->execute(['id' => $memberId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    private function findPaymentWithContext(int $paymentId): ?array
+    {
+        $stmt = Database::connection()->prepare(
+            'SELECT p.*, m.name AS member_name, m.phone AS member_phone,
+                    g.name AS group_name, gt.ticket_number,
+                    i.installment_number
+             FROM payments p
+             JOIN members m ON m.id = p.member_id
+             LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
+             LEFT JOIN chit_groups g ON g.id = gt.group_id
+             LEFT JOIN installments i ON i.id = p.installment_id
+             WHERE p.id = :id'
+        );
+        $stmt->execute(['id' => $paymentId]);
         $row = $stmt->fetch();
         return $row ?: null;
     }

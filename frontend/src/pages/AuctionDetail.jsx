@@ -5,12 +5,13 @@ import { useAuth } from '../context/AuthContext';
 import { formatCurrency } from '../utils/format';
 import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
+import WhatsAppModal from '../components/WhatsAppModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
-import { TrashIcon } from '../components/ActionIcons';
+import { TrashIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 export default function AuctionDetail() {
   const { id } = useParams();
@@ -42,6 +43,7 @@ export default function AuctionDetail() {
   const [divLoading, setDivLoading] = useState(false);
 
   const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
+  const [whatsAppCtx, setWhatsAppCtx] = useState(null);
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [bidForm, setBidForm] = useState({ group_ticket_id: '', bid_amount: '' });
@@ -131,9 +133,16 @@ export default function AuctionDetail() {
     setFinalizeError('');
     setBusy(true);
     try {
-      await api.post(`/auctions/${id}/finalize`, { winning_bid_id: Number(selectedWinner) });
+      const finalized = await api.post(`/auctions/${id}/finalize`, { winning_bid_id: Number(selectedWinner) });
       loadAuction();
       loadBids();
+      const winningBid = bids.find((b) => String(b.id) === String(selectedWinner));
+      setWhatsAppCtx({
+        templateKey: 'auction_winner',
+        context: { auction_id: Number(id) },
+        memberId: finalized?.winning_member_id || winningBid?.member_id || null,
+        groupTicketId: finalized?.winning_ticket_id || winningBid?.group_ticket_id || null,
+      });
     } catch (err) {
       setFinalizeError(err.message);
     } finally {
@@ -210,6 +219,24 @@ export default function AuctionDetail() {
               Cancel Auction
             </button>
           )}
+          {auction.status === 'completed' && auction.winning_member_name && (
+            <button
+              type="button"
+              className="icon-btn"
+              title="Send Winner WhatsApp Notification"
+              aria-label="Send Winner WhatsApp Notification"
+              onClick={() =>
+                setWhatsAppCtx({
+                  templateKey: 'auction_winner',
+                  context: { auction_id: Number(id) },
+                  memberId: auction.winning_member_id || null,
+                  groupTicketId: auction.winning_ticket_id || null,
+                })
+              }
+            >
+              <WhatsAppLogoIcon />
+            </button>
+          )}
           <Link to="/auctions" className="btn btn-secondary">Back to Auctions</Link>
         </div>
       </div>
@@ -222,15 +249,15 @@ export default function AuctionDetail() {
         <Stat label="Status" value={auction.status} />
         <Stat label="Chit Value" value={formatCurrency(auction.chit_value)} />
         <Stat
-          label="Min Starting Amount"
+          label="Min Auction Bid"
           value={auction.min_starting_amount != null ? formatCurrency(auction.min_starting_amount) : '-'}
         />
         <Stat
-          label="Max Starting Amount"
+          label="Max Auction Bid"
           value={auction.max_starting_amount != null ? formatCurrency(auction.max_starting_amount) : '-'}
         />
         <Stat
-          label="Expected Discount"
+          label="Expected Bid"
           value={auction.expected_discount_amount != null ? formatCurrency(auction.expected_discount_amount) : '-'}
         />
         {auction.discount_amount != null && <Stat label="Actual Discount" value={formatCurrency(auction.discount_amount)} />}
@@ -426,6 +453,16 @@ export default function AuctionDetail() {
           memberId={auction.winning_member_id}
           groupTicketId={auction.winning_ticket_id}
           onClose={() => setShowWinnerNotify(false)}
+        />
+      )}
+
+      {whatsAppCtx && (
+        <WhatsAppModal
+          templateKey={whatsAppCtx.templateKey}
+          context={whatsAppCtx.context}
+          memberId={whatsAppCtx.memberId}
+          groupTicketId={whatsAppCtx.groupTicketId}
+          onClose={() => setWhatsAppCtx(null)}
         />
       )}
 

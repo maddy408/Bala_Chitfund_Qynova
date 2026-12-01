@@ -11,7 +11,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GiftIcon } from '../components/ThemeIcons';
-import { BanknoteIcon, MessageSquareIcon, PrinterIcon, RotateCcwIcon, XCircleIcon } from '../components/ActionIcons';
+import { BanknoteIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon, XCircleIcon } from '../components/ActionIcons';
 
 const STATUS_LABEL = {
   pending_approval: 'Pending Owner Approval',
@@ -231,11 +231,11 @@ export default function PrizePayments() {
                           <button
                             type="button"
                             className="icon-btn"
-                            title="Notify via WhatsApp"
-                            aria-label="Notify via WhatsApp"
+                            title="Send WhatsApp Message"
+                            aria-label="Send WhatsApp Message"
                             onClick={() => setNotifyRow(r)}
                           >
-                            <MessageSquareIcon />
+                            <WhatsAppLogoIcon />
                           </button>
                           {user.role === 'owner' && r.payment_id && r.group_status !== 'completed' && (
                             <button
@@ -273,7 +273,12 @@ export default function PrizePayments() {
         <DisburseModal
           row={disburseRow}
           onClose={() => setDisburseRow(null)}
-          onSaved={() => { setDisburseRow(null); load(); }}
+          onSaved={() => {
+            const disbursed = disburseRow;
+            setDisburseRow(null);
+            load();
+            setNotifyRow(disbursed);
+          }}
         />
       )}
 

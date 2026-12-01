@@ -17,7 +17,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { RupeeIcon } from '../components/ThemeIcons';
-import { PrinterIcon, RotateCcwIcon, MessageSquareIcon } from '../components/ActionIcons';
+import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 const STATUS_FILTERS = [
   { value: '', label: 'All Due (pending/partial/overdue)' },
@@ -61,7 +61,7 @@ export default function Collections() {
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [selectedInstallment, setSelectedInstallment] = useState(null);
   const [lastReceipt, setLastReceipt] = useState(null);
-  const [reminderInstallment, setReminderInstallment] = useState(null);
+  const [whatsAppCtx, setWhatsAppCtx] = useState(null);
   const [outbox, setOutbox] = useState({ entries: [], pendingCount: 0, failedCount: 0 });
   const [retryAmounts, setRetryAmounts] = useState({});
   const [syncError, setSyncError] = useState('');
@@ -129,10 +129,26 @@ export default function Collections() {
   }, [loadAll]);
 
   function handleSaved(payment) {
+    const inst = selectedInstallment;
     setSelectedInstallment(null);
     setLastReceipt(payment);
     if (!payment.queued) {
       loadAll();
+      if (inst && Number(inst.due_amount) - Number(inst.paid_amount) - Number(payment.amount) > 0.009) {
+        setWhatsAppCtx({
+          templateKey: 'partial_payment_reminder',
+          context: { installment_id: payment.installment_id || inst.id },
+          memberId: inst.member_id,
+          groupTicketId: inst.group_ticket_id,
+        });
+      } else if (payment.id) {
+        setWhatsAppCtx({
+          templateKey: 'payment_confirmation',
+          context: { payment_id: payment.id },
+          memberId: payment.member_id || inst?.member_id,
+          groupTicketId: payment.group_ticket_id || inst?.group_ticket_id,
+        });
+      }
     }
   }
 
@@ -382,11 +398,23 @@ export default function Collections() {
                         <button
                           type="button"
                           className="icon-btn"
-                          title="Send WhatsApp Reminder"
+                          title="Send WhatsApp Message"
                           aria-label={`Send WhatsApp reminder to ${i.member_name}`}
-                          onClick={() => setReminderInstallment(i)}
+                          onClick={() =>
+                            setWhatsAppCtx({
+                              templateKey:
+                                i.status === 'partial'
+                                  ? 'partial_payment_reminder'
+                                  : i.status === 'overdue'
+                                    ? 'overdue_reminder'
+                                    : 'due_reminder',
+                              context: { installment_id: i.id },
+                              memberId: i.member_id,
+                              groupTicketId: i.group_ticket_id,
+                            })
+                          }
                         >
-                          <MessageSquareIcon />
+                          <WhatsAppLogoIcon />
                         </button>
                       </div>
                     </td>
@@ -533,6 +561,25 @@ export default function Collections() {
                     <PrinterIcon />
                   </Link>
 
+                  {p.status === 'completed' && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Send WhatsApp Message"
+                      aria-label={`Send WhatsApp confirmation to ${p.member_name}`}
+                      onClick={() =>
+                        setWhatsAppCtx({
+                          templateKey: 'payment_confirmation',
+                          context: { payment_id: p.id },
+                          memberId: p.member_id,
+                          groupTicketId: p.group_ticket_id,
+                        })
+                      }
+                    >
+                      <WhatsAppLogoIcon />
+                    </button>
+                  )}
+
                   {isOwner && p.status === 'completed' && (
                     <button
                       type="button"
@@ -577,19 +624,13 @@ export default function Collections() {
   />
 )}
 
-{reminderInstallment && (
+{whatsAppCtx && (
   <WhatsAppModal
-    templateKey={
-      reminderInstallment.status === 'partial'
-        ? 'partial_payment_reminder'
-        : reminderInstallment.status === 'overdue'
-          ? 'overdue_reminder'
-          : 'due_reminder'
-    }
-    context={{ installment_id: reminderInstallment.id }}
-    memberId={reminderInstallment.member_id}
-    groupTicketId={reminderInstallment.group_ticket_id}
-    onClose={() => setReminderInstallment(null)}
+    templateKey={whatsAppCtx.templateKey}
+    context={whatsAppCtx.context}
+    memberId={whatsAppCtx.memberId}
+    groupTicketId={whatsAppCtx.groupTicketId}
+    onClose={() => setWhatsAppCtx(null)}
   />
 )}
 
