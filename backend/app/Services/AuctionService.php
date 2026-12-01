@@ -70,16 +70,16 @@ class AuctionService
 
     public function schedule(array $data, ?int $userId): array
     {
-        $minStartingAmount = $this->parseAmount($data['min_starting_amount'] ?? null, 'Minimum starting amount', true);
-        $maxStartingAmount = $this->parseAmount($data['max_starting_amount'] ?? null, 'Maximum starting amount', true);
-        $expectedDiscountAmount = $this->parseAmount($data['expected_discount_amount'] ?? null, 'Expected discount amount', false);
+        $minStartingAmount = $this->parseAmount($data['min_starting_amount'] ?? null, 'Minimum auction bid', true);
+        $maxStartingAmount = $this->parseAmount($data['max_starting_amount'] ?? null, 'Maximum auction bid', true);
+        $expectedDiscountAmount = $this->parseAmount($data['expected_discount_amount'] ?? null, 'Expected bid', false);
 
         if ($maxStartingAmount < $minStartingAmount) {
-            throw new InvalidArgumentException('Maximum starting amount must be greater than or equal to minimum starting amount');
+            throw new InvalidArgumentException('Maximum auction bid must be greater than or equal to minimum auction bid');
         }
 
         if ($expectedDiscountAmount !== null && ($expectedDiscountAmount < $minStartingAmount || $expectedDiscountAmount > $maxStartingAmount)) {
-            throw new InvalidArgumentException('Expected discount amount must be between the minimum and maximum starting amounts');
+            throw new InvalidArgumentException('Expected bid must be between the minimum and maximum auction bids');
         }
 
         $group = $this->groups->find((int) $data['group_id']);
@@ -106,6 +106,67 @@ class AuctionService
         $id = $this->auctions->create($data, $userId);
         Audit::log($userId, 'schedule', 'auction', $id, [
             'group_id' => $data['group_id'],
+            'min_starting_amount' => $minStartingAmount,
+            'max_starting_amount' => $maxStartingAmount,
+            'expected_discount_amount' => $expectedDiscountAmount,
+        ]);
+
+        return $this->auctions->find($id);
+    }
+
+    public function update(int $id, array $data, ?int $userId): array
+    {
+        $auction = $this->auctions->find($id);
+        if (!$auction) {
+            throw new InvalidArgumentException('Auction not found');
+        }
+        if (($auction['group_status'] ?? 'active') !== 'active') {
+            throw new InvalidArgumentException('Cannot edit an auction belonging to a closed or cancelled chit group');
+        }
+        if ($auction['status'] !== 'scheduled') {
+            throw new InvalidArgumentException("Only scheduled auctions can be edited (current status: {$auction['status']}). Use cancellation or reversal workflows instead.");
+        }
+
+        $minStartingAmount = $this->parseAmount($data['min_starting_amount'] ?? null, 'Minimum auction bid', true);
+        $maxStartingAmount = $this->parseAmount($data['max_starting_amount'] ?? null, 'Maximum auction bid', true);
+        $expectedDiscountAmount = $this->parseAmount($data['expected_discount_amount'] ?? null, 'Expected bid', false);
+
+        if ($maxStartingAmount < $minStartingAmount) {
+            throw new InvalidArgumentException('Maximum auction bid must be greater than or equal to minimum auction bid');
+        }
+        if ($expectedDiscountAmount !== null && ($expectedDiscountAmount < $minStartingAmount || $expectedDiscountAmount > $maxStartingAmount)) {
+            throw new InvalidArgumentException('Expected bid must be between the minimum and maximum auction bids');
+        }
+
+        $group = $this->groups->find((int) $auction['group_id']);
+        $installmentNumber = isset($data['installment_number']) ? (int) $data['installment_number'] : (int) $auction['installment_number'];
+        if ($group && ($installmentNumber < 1 || $installmentNumber > (int) $group['duration_months'])) {
+            throw new InvalidArgumentException("Installment number must be between 1 and {$group['duration_months']}");
+        }
+        if ($installmentNumber !== (int) $auction['installment_number'] && $this->auctions->isInstallmentNumberUsed((int) $auction['group_id'], $installmentNumber)) {
+            throw new InvalidArgumentException("An auction for installment #$installmentNumber already exists in this group");
+        }
+
+        $existingBids = $this->bids->forAuction($id);
+        foreach ($existingBids as $bid) {
+            $amt = (float) $bid['bid_amount'];
+            if ($amt < $minStartingAmount || $amt > $maxStartingAmount) {
+                throw new InvalidArgumentException("Existing bid of {$amt} falls outside the new auction bid range ({$minStartingAmount} – {$maxStartingAmount}).");
+            }
+        }
+
+        $this->auctions->update($id, [
+            'installment_number' => $installmentNumber,
+            'auction_date' => $data['auction_date'] ?? $auction['auction_date'],
+            'auction_time' => $data['auction_time'] ?? $auction['auction_time'],
+            'auction_type' => $data['auction_type'] ?? $auction['auction_type'],
+            'min_starting_amount' => $minStartingAmount,
+            'max_starting_amount' => $maxStartingAmount,
+            'expected_discount_amount' => $expectedDiscountAmount,
+            'notes' => $data['notes'] ?? $auction['notes'],
+        ]);
+
+        Audit::log($userId, 'update', 'auction', $id, [
             'min_starting_amount' => $minStartingAmount,
             'max_starting_amount' => $maxStartingAmount,
             'expected_discount_amount' => $expectedDiscountAmount,
@@ -191,6 +252,14 @@ class AuctionService
         $bidAmount = (float) $data['bid_amount'];
         if ($bidAmount <= 0 || $bidAmount >= (float) $auction['chit_value']) {
             throw new InvalidArgumentException('Bid amount must be greater than zero and less than the chit value');
+        }
+        $minBid = $auction['min_starting_amount'] !== null ? (float) $auction['min_starting_amount'] : null;
+        $maxBid = $auction['max_starting_amount'] !== null ? (float) $auction['max_starting_amount'] : null;
+        if ($minBid !== null && $bidAmount < $minBid) {
+            throw new InvalidArgumentException("Bid amount cannot be less than the minimum auction bid ({$minBid})");
+        }
+        if ($maxBid !== null && $maxBid > 0 && $bidAmount > $maxBid) {
+            throw new InvalidArgumentException("Bid amount cannot exceed the maximum auction bid ({$maxBid})");
         }
 
         $id = $this->bids->create([

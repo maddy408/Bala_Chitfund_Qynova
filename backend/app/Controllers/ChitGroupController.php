@@ -80,6 +80,11 @@ class ChitGroupController extends Controller
     {
         $data = $this->validate($request->body, [
             'name' => 'required|max:150',
+            'chit_value' => 'numeric',
+            'ticket_count' => 'integer',
+            'duration_months' => 'integer',
+            'monthly_installment' => 'numeric',
+            'start_date' => 'date',
             'status' => 'in:active,completed,cancelled',
             'auction_day_of_month' => 'integer',
         ]);
@@ -118,5 +123,18 @@ class ChitGroupController extends Controller
         }
 
         Response::success($group, 'Chit group cancelled');
+    }
+
+    public function restore(Request $request): void
+    {
+        $reason = trim((string) $request->input('reason', ''));
+        try {
+            $group = $this->service->restore((int) $request->params['id'], $request->user['user_id'] ?? null, $reason);
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($group, 'Chit group restored');
     }
 }

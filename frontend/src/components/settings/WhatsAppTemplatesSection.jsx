@@ -27,6 +27,7 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
+  const [draftTitle, setDraftTitle] = useState('');
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -74,6 +75,10 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
   useEffect(loadLogs, [loadLogs]);
 
   async function save(key) {
+    if (!draftTitle.trim()) {
+      setError('Message title cannot be empty.');
+      return;
+    }
     if (!draft.trim()) {
       setError('Template message cannot be empty.');
       return;
@@ -81,7 +86,7 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
     setError('');
     setSaving(true);
     try {
-      await api.put(`/message-templates/${key}`, { text: draft });
+      await api.put(`/message-templates/${key}`, { label: draftTitle.trim(), text: draft });
       setEditing(null);
       setSavedKey(key);
       setTimeout(() => setSavedKey(''), 2500);
@@ -153,6 +158,7 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
                         onClick={() => {
                           setError('');
                           setEditing(t.key);
+                          setDraftTitle(t.label || '');
                           setDraft(t.text);
                         }}
                       >
@@ -175,12 +181,23 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
 
                 {isEditing ? (
                   <div className="compact-form">
-                    <textarea
-                      rows={4}
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      aria-label={`Edit ${t.label}`}
-                    />
+                    <div className="field">
+                      <label>Message Title *</label>
+                      <input
+                        value={draftTitle}
+                        onChange={(e) => setDraftTitle(e.target.value)}
+                        aria-label={`Edit title for ${t.label}`}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Message Text *</label>
+                      <textarea
+                        rows={4}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        aria-label={`Edit ${t.label}`}
+                      />
+                    </div>
                     {placeholders.length > 0 && (
                       <div className="field-hint">
                         Available placeholders:{' '}

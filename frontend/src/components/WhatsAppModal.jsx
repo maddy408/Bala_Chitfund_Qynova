@@ -38,7 +38,7 @@ export default function WhatsAppModal({ templateKey, context, memberId, groupTic
   }
 
   return (
-    <Modal title="WhatsApp Reminder" onClose={onClose} width={500}>
+    <Modal title={preview?.title || 'WhatsApp Reminder'} onClose={onClose} width={500}>
       {error && <div className="banner-error">{error}</div>}
       {!error && !preview && <div className="empty-state">Loading preview...</div>}
       {preview && (

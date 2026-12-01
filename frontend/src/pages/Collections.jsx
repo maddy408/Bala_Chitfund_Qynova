@@ -17,7 +17,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { RupeeIcon } from '../components/ThemeIcons';
-import { PrinterIcon, RotateCcwIcon } from '../components/ActionIcons';
+import { PrinterIcon, RotateCcwIcon, MessageSquareIcon } from '../components/ActionIcons';
 
 const STATUS_FILTERS = [
   { value: '', label: 'All Due (pending/partial/overdue)' },
@@ -375,12 +375,20 @@ export default function Collections() {
                     <td>{formatCurrency(i.due_amount - i.paid_amount)}</td>
                     <td><span className="badge">{i.status}</span></td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <button className="btn" onClick={() => setSelectedInstallment(i)} style={{ marginRight: 8 }}>
-                        Collect
-                      </button>
-                      <button className="btn btn-secondary" onClick={() => setReminderInstallment(i)}>
-                        Remind
-                      </button>
+                      <div className="row-actions">
+                        <button className="btn btn-sm" onClick={() => setSelectedInstallment(i)}>
+                          Collect
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Send WhatsApp Reminder"
+                          aria-label={`Send WhatsApp reminder to ${i.member_name}`}
+                          onClick={() => setReminderInstallment(i)}
+                        >
+                          <MessageSquareIcon />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

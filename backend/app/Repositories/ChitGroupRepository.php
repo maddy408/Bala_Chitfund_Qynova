@@ -140,7 +140,18 @@ class ChitGroupRepository
     {
         $fields = [];
         $params = ['id' => $id];
-        $allowed = ['name', 'auction_day_of_month', 'status', 'notes'];
+        $allowed = [
+            'name',
+            'chit_value',
+            'ticket_count',
+            'duration_months',
+            'monthly_installment',
+            'start_date',
+            'auction_day_of_month',
+            'commission_percent',
+            'status',
+            'notes',
+        ];
         foreach ($allowed as $field) {
             if (array_key_exists($field, $data)) {
                 $fields[] = "$field = :$field";
@@ -169,6 +180,12 @@ class ChitGroupRepository
         $pdo->prepare("UPDATE chit_groups SET status = 'cancelled', updated_at = NOW() WHERE id = :id")
             ->execute(['id' => $id]);
         $pdo->prepare("UPDATE auctions SET status = 'cancelled', updated_at = NOW() WHERE group_id = :id AND status = 'scheduled'")
+            ->execute(['id' => $id]);
+    }
+
+    public function restore(\PDO $pdo, int $id): void
+    {
+        $pdo->prepare("UPDATE chit_groups SET status = 'active', updated_at = NOW() WHERE id = :id")
             ->execute(['id' => $id]);
     }
 

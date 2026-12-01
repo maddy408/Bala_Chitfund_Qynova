@@ -62,6 +62,7 @@ $router->post('/api/groups', [ChitGroupController::class, 'store'], [$license, $
 $router->put('/api/groups/{id}', [ChitGroupController::class, 'update'], [$license, $auth]);
 $router->delete('/api/groups/{id}', [ChitGroupController::class, 'destroy'], [$license, $auth, $ownerOnly]);
 $router->post('/api/groups/{id}/cancel', [ChitGroupController::class, 'cancel'], [$license, $auth, $ownerOnly]);
+$router->post('/api/groups/{id}/restore', [ChitGroupController::class, 'restore'], [$license, $auth, $ownerOnly]);
 
 // ---- Tickets ----
 $router->get('/api/groups/{groupId}/tickets', [GroupTicketController::class, 'index'], [$license, $auth]);
@@ -86,6 +87,7 @@ $router->get('/api/auctions/{id}', [AuctionController::class, 'show'], [$license
 $router->get('/api/auctions/{id}/bids', [AuctionController::class, 'bids'], [$license, $auth]);
 $router->get('/api/auctions/{id}/dividends', [AuctionController::class, 'dividends'], [$license, $auth]);
 $router->post('/api/auctions', [AuctionController::class, 'store'], [$license, $auth]);
+$router->put('/api/auctions/{id}', [AuctionController::class, 'update'], [$license, $auth]);
 $router->delete('/api/auctions/{id}', [AuctionController::class, 'destroy'], [$license, $auth, $ownerOnly]);
 $router->post('/api/auctions/{id}/cancel', [AuctionController::class, 'cancel'], [$license, $auth, $ownerOnly]);
 $router->post('/api/auctions/{id}/bids', [AuctionController::class, 'addBid'], [$license, $auth]);

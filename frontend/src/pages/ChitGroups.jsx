@@ -12,7 +12,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GroupsIcon } from '../components/ThemeIcons';
-import { ChevronRightIcon, TrashIcon, XCircleIcon } from '../components/ActionIcons';
+import { ChevronRightIcon, PencilIcon, RotateCcwIcon, TrashIcon, XCircleIcon } from '../components/ActionIcons';
 
 export default function ChitGroups() {
   const navigate = useNavigate();
@@ -45,6 +45,7 @@ export default function ChitGroups() {
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [editGroup, setEditGroup] = useState(null);
   const [createdGroupPrompt, setCreatedGroupPrompt] = useState(null);
   const [assignGroup, setAssignGroup] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'cancel', group }
@@ -80,6 +81,9 @@ export default function ChitGroups() {
     } else if (type === 'cancel') {
       await api.post(`/groups/${group.id}/cancel`, { reason });
       setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was cancelled.`);
+    } else if (type === 'restore') {
+      await api.post(`/groups/${group.id}/restore`, { reason });
+      setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was restored to active.`);
     }
     setConfirmAction(null);
     load();
@@ -172,6 +176,34 @@ export default function ChitGroups() {
                     </td>
                     <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                       <div className="row-actions">
+                        {g.status === 'active' && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Edit Group"
+                            aria-label={`Edit ${g.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditGroup(g);
+                            }}
+                          >
+                            <PencilIcon />
+                          </button>
+                        )}
+                        {isOwner && g.status === 'cancelled' && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Restore Group"
+                            aria-label={`Restore ${g.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmAction({ type: 'restore', group: g });
+                            }}
+                          >
+                            <RotateCcwIcon />
+                          </button>
+                        )}
                         {isOwner && g.can_delete && (
                           <button
                             type="button"
@@ -223,13 +255,18 @@ export default function ChitGroups() {
         />
       </div>
 
-      {showModal && (
+      {(showModal || editGroup) && (
         <GroupFormModal
-          onClose={() => setShowModal(false)}
+          group={editGroup}
+          onClose={() => { setShowModal(false); setEditGroup(null); }}
           onSaved={(savedGroup) => {
+            const wasEdit = Boolean(editGroup);
             setShowModal(false);
+            setEditGroup(null);
             load();
-            if (savedGroup && Number(savedGroup.ticket_count) > 0) {
+            if (wasEdit) {
+              setBannerSuccess(`Chit group "${savedGroup.name}" updated.`);
+            } else if (savedGroup && Number(savedGroup.ticket_count) > 0) {
               setCreatedGroupPrompt(savedGroup);
             }
           }}
@@ -285,13 +322,27 @@ export default function ChitGroups() {
 
       {confirmAction && (
         <ConfirmDialog
-          title={confirmAction.type === 'delete' ? 'Delete Chit Group' : 'Cancel Chit Group'}
+          title={
+            confirmAction.type === 'delete'
+              ? 'Delete Chit Group'
+              : confirmAction.type === 'restore'
+                ? 'Restore Chit Group'
+                : 'Cancel Chit Group'
+          }
           message={
             confirmAction.type === 'delete'
               ? `Permanently delete chit group "${confirmAction.group.name}" (${confirmAction.group.group_code})?`
-              : `Cancel chit group "${confirmAction.group.name}" (${confirmAction.group.group_code})? This marks the group and any scheduled auctions cancelled while preserving records.`
+              : confirmAction.type === 'restore'
+                ? `Restore cancelled chit group "${confirmAction.group.name}" (${confirmAction.group.group_code}) back to active status? Existing tickets and records will be preserved.`
+                : `Cancel chit group "${confirmAction.group.name}" (${confirmAction.group.group_code})? This marks the group and any scheduled auctions cancelled while preserving records.`
           }
-          confirmLabel={confirmAction.type === 'delete' ? 'Delete Group' : 'Cancel Group'}
+          confirmLabel={
+            confirmAction.type === 'delete'
+              ? 'Delete Group'
+              : confirmAction.type === 'restore'
+                ? 'Restore Group'
+                : 'Cancel Group'
+          }
           onConfirm={executeGroupAction}
           onClose={() => setConfirmAction(null)}
         />

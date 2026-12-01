@@ -32,17 +32,18 @@ function parseAmountField(raw, label, required) {
   return { value: Math.round(num * 100) / 100 };
 }
 
-export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
+export default function ScheduleAuctionModal({ groups, auction = null, onClose, onSaved }) {
+  const isEdit = Boolean(auction);
   const [form, setForm] = useState({
-    group_id: '',
-    installment_number: '',
-    auction_date: '',
-    auction_time: '',
-    auction_type: 'physical',
-    min_starting_amount: '',
-    max_starting_amount: '',
-    expected_discount_amount: '',
-    notes: '',
+    group_id: auction?.group_id ? String(auction.group_id) : '',
+    installment_number: auction?.installment_number != null ? String(auction.installment_number) : '',
+    auction_date: auction?.auction_date || '',
+    auction_time: auction?.auction_time || '',
+    auction_type: auction?.auction_type || 'physical',
+    min_starting_amount: auction?.min_starting_amount != null ? String(auction.min_starting_amount) : '',
+    max_starting_amount: auction?.max_starting_amount != null ? String(auction.max_starting_amount) : '',
+    expected_discount_amount: auction?.expected_discount_amount != null ? String(auction.expected_discount_amount) : '',
+    notes: auction?.notes || '',
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -51,24 +52,24 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
     e.preventDefault();
     setError('');
 
-    const minRes = parseAmountField(form.min_starting_amount, 'Minimum Starting Amount', true);
+    const minRes = parseAmountField(form.min_starting_amount, 'Minimum Auction Bid', true);
     if (minRes.error) {
       setError(minRes.error);
       return;
     }
 
-    const maxRes = parseAmountField(form.max_starting_amount, 'Maximum Starting Amount', true);
+    const maxRes = parseAmountField(form.max_starting_amount, 'Maximum Auction Bid', true);
     if (maxRes.error) {
       setError(maxRes.error);
       return;
     }
 
     if (maxRes.value < minRes.value) {
-      setError('Maximum Starting Amount must be greater than or equal to Minimum Starting Amount.');
+      setError('Maximum Auction Bid must be greater than or equal to Minimum Auction Bid.');
       return;
     }
 
-    const expectedRes = parseAmountField(form.expected_discount_amount, 'Expected Discount Amount', false);
+    const expectedRes = parseAmountField(form.expected_discount_amount, 'Expected Bid', false);
     if (expectedRes.error) {
       setError(expectedRes.error);
       return;
@@ -78,7 +79,7 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
       expectedRes.value !== null &&
       (expectedRes.value < minRes.value || expectedRes.value > maxRes.value)
     ) {
-      setError('Expected Discount Amount must be between Minimum Starting Amount and Maximum Starting Amount.');
+      setError('Expected Bid must be between Minimum Auction Bid and Maximum Auction Bid.');
       return;
     }
 
@@ -90,8 +91,10 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
         max_starting_amount: maxRes.value,
         expected_discount_amount: expectedRes.value,
       };
-      const auction = await api.post('/auctions', payload);
-      onSaved(auction);
+      const saved = isEdit
+        ? await api.put(`/auctions/${auction.id}`, payload)
+        : await api.post('/auctions', payload);
+      onSaved(saved);
     } catch (err) {
       const firstFieldErr = err.errors ? Object.values(err.errors).flat()[0] : null;
       setError(firstFieldErr || err.message);
@@ -101,7 +104,7 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
   }
 
   return (
-    <Modal title="Schedule Auction" onClose={onClose} width={600}>
+    <Modal title={isEdit ? `Edit Auction #${auction.installment_number}` : 'Schedule Auction'} onClose={onClose} width={600}>
       <form className="modal-form compact-form" onSubmit={handleSubmit}>
         <div className="form-fields">
           {error && <div className="banner-error">{error}</div>}
@@ -113,6 +116,7 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
                 value={form.group_id}
                 onChange={(e) => setForm((f) => ({ ...f, group_id: e.target.value }))}
                 required
+                disabled={isEdit}
               >
                 <option value="">Select group...</option>
                 {groups
@@ -167,7 +171,7 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
 
           <div className="form-grid form-grid-2">
             <div className="field">
-              <label>Minimum Starting Amount (₹) *</label>
+              <label>Minimum Auction Bid (₹) *</label>
               <input
                 type="number"
                 min="0"
@@ -178,7 +182,7 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
               />
             </div>
             <div className="field">
-              <label>Maximum Starting Amount (₹) *</label>
+              <label>Maximum Auction Bid (₹) *</label>
               <input
                 type="number"
                 min="0"
@@ -191,14 +195,14 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
           </div>
 
           <div className="field">
-            <label>Expected Discount Amount (₹)</label>
+            <label>Expected Bid (₹)</label>
             <input
               type="number"
               min="0"
               step="0.01"
               value={form.expected_discount_amount}
               onChange={(e) => setForm((f) => ({ ...f, expected_discount_amount: e.target.value }))}
-              placeholder="Optional — within min and max starting range"
+              placeholder="Optional — within min and max auction bid range"
             />
           </div>
         </div>
@@ -208,7 +212,7 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
             Cancel
           </button>
           <button className="btn" type="submit" disabled={submitting}>
-            {submitting ? 'Scheduling...' : 'Schedule Auction'}
+            {submitting ? (isEdit ? 'Saving...' : 'Scheduling...') : (isEdit ? 'Save Auction' : 'Schedule Auction')}
           </button>
         </div>
       </form>

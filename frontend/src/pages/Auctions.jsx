@@ -10,7 +10,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
-import { ChevronRightIcon, TrashIcon, XCircleIcon } from '../components/ActionIcons';
+import { ChevronRightIcon, PencilIcon, TrashIcon, XCircleIcon } from '../components/ActionIcons';
 
 export default function Auctions() {
   const navigate = useNavigate();
@@ -44,6 +44,7 @@ export default function Auctions() {
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [editAuction, setEditAuction] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'cancel', auction }
 
   const queryStr = buildQuery();
@@ -156,9 +157,9 @@ export default function Auctions() {
                   <SortableTh label="Date" column="auction_date" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <th>Type</th>
                   <SortableTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th>Min Starting</th>
-                  <th>Max Starting</th>
-                  <th>Expected Discount</th>
+                  <th>Min Bid</th>
+                  <th>Max Bid</th>
+                  <th>Expected Bid</th>
                   <th>Winner</th>
                   <SortableTh label="Actual Discount" column="discount_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <th style={{ textAlign: 'right' }}>Actions</th>
@@ -194,6 +195,20 @@ export default function Auctions() {
                     <td>{a.discount_amount != null ? formatCurrency(a.discount_amount) : '-'}</td>
                     <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                       <div className="row-actions">
+                        {a.status === 'scheduled' && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Edit Auction"
+                            aria-label={`Edit auction #${a.installment_number}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditAuction(a);
+                            }}
+                          >
+                            <PencilIcon />
+                          </button>
+                        )}
                         {isOwner && a.can_delete && (
                           <button
                             type="button"
@@ -245,11 +260,18 @@ export default function Auctions() {
         />
       </div>
 
-      {showModal && (
+      {(showModal || editAuction) && (
         <ScheduleAuctionModal
           groups={groups}
-          onClose={() => setShowModal(false)}
-          onSaved={() => { setShowModal(false); load(); }}
+          auction={editAuction}
+          onClose={() => { setShowModal(false); setEditAuction(null); }}
+          onSaved={() => {
+            const wasEdit = Boolean(editAuction);
+            setShowModal(false);
+            setEditAuction(null);
+            if (wasEdit) setBannerSuccess('Auction updated.');
+            load();
+          }}
         />
       )}
 

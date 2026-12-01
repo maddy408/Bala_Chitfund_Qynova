@@ -150,6 +150,34 @@ class AuctionRepository
         return (int) Database::connection()->lastInsertId();
     }
 
+    public function update(int $id, array $data): void
+    {
+        $fields = [];
+        $params = ['id' => $id];
+        $allowed = [
+            'installment_number',
+            'auction_date',
+            'auction_time',
+            'auction_type',
+            'min_starting_amount',
+            'max_starting_amount',
+            'expected_discount_amount',
+            'notes',
+        ];
+        foreach ($allowed as $field) {
+            if (array_key_exists($field, $data)) {
+                $fields[] = "$field = :$field";
+                $params[$field] = $data[$field] === '' ? null : $data[$field];
+            }
+        }
+        if (empty($fields)) {
+            return;
+        }
+        $fields[] = 'updated_at = NOW()';
+        $sql = 'UPDATE auctions SET ' . implode(', ', $fields) . ' WHERE id = :id';
+        Database::connection()->prepare($sql)->execute($params);
+    }
+
     public function finalize(PDO $pdo, int $auctionId, array $data, int $userId): void
     {
         $stmt = $pdo->prepare(

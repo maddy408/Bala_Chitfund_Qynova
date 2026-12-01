@@ -13,6 +13,7 @@ use InvalidArgumentException;
 class MessageTemplateService
 {
     private const SETTING_PREFIX = 'wa_template:';
+    private const SETTING_TITLE_PREFIX = 'wa_template_title:';
 
     private const DEFAULTS = [
         'auction_upcoming' => [
@@ -56,22 +57,30 @@ class MessageTemplateService
         $result = [];
         foreach (self::DEFAULTS as $key => $def) {
             $override = $this->settings->get(self::SETTING_PREFIX . $key);
+            $titleOverride = $this->settings->get(self::SETTING_TITLE_PREFIX . $key);
             $result[] = [
                 'key' => $key,
-                'label' => $def['label'],
+                'label' => ($titleOverride !== null && trim($titleOverride) !== '') ? $titleOverride : $def['label'],
                 'text' => $override ?? $def['text'],
-                'is_customized' => $override !== null,
+                'is_customized' => $override !== null || $titleOverride !== null,
             ];
         }
         return $result;
     }
 
-    public function update(string $key, string $text): array
+    public function update(string $key, string $text, ?string $label = null): array
     {
         if (!isset(self::DEFAULTS[$key])) {
             throw new InvalidArgumentException('Unknown template key');
         }
         $this->settings->set(self::SETTING_PREFIX . $key, $text);
+        if ($label !== null) {
+            $trimmedLabel = trim($label);
+            if ($trimmedLabel === '') {
+                throw new InvalidArgumentException('Message title cannot be empty');
+            }
+            $this->settings->set(self::SETTING_TITLE_PREFIX . $key, $trimmedLabel);
+        }
         foreach ($this->list() as $row) {
             if ($row['key'] === $key) {
                 return $row;
@@ -86,11 +95,17 @@ class MessageTemplateService
             throw new InvalidArgumentException('Unknown template key');
         }
         $override = $this->settings->get(self::SETTING_PREFIX . $key);
-        if ($override === null) {
+        $titleOverride = $this->settings->get(self::SETTING_TITLE_PREFIX . $key);
+        if ($override === null && $titleOverride === null) {
             throw new InvalidArgumentException('This template is already using the default text');
         }
 
-        $this->settings->delete(self::SETTING_PREFIX . $key);
+        if ($override !== null) {
+            $this->settings->delete(self::SETTING_PREFIX . $key);
+        }
+        if ($titleOverride !== null) {
+            $this->settings->delete(self::SETTING_TITLE_PREFIX . $key);
+        }
         Audit::log($userId, 'reset_template', 'app_settings', null, [
             'template_key' => $key,
             'reason' => trim($reason) !== '' ? trim($reason) : 'Reset template to default',
@@ -191,12 +206,15 @@ class MessageTemplateService
         }
 
         $template = $this->settings->get(self::SETTING_PREFIX . $key) ?? self::DEFAULTS[$key]['text'];
+        $title = $this->settings->get(self::SETTING_TITLE_PREFIX . $key);
+        $resolvedTitle = ($title !== null && trim($title) !== '') ? $title : self::DEFAULTS[$key]['label'];
         $text = $this->render($template, $params);
         $waLink = ($phone !== null && Validator::validatePhone($phone, true) === null)
             ? $this->buildWaLink($phone, $text)
             : null;
 
         return [
+            'title' => $resolvedTitle,
             'text' => $text,
             'phone' => $phone,
             'wa_link' => $waLink,

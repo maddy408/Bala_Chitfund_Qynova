@@ -25,12 +25,20 @@ class MessageTemplateController extends Controller
 
     public function update(Request $request): void
     {
-        $data = $this->validate($request->body, ['text' => 'required']);
+        $data = $this->validate($request->body, [
+            'text' => 'required',
+            'label' => 'max:150',
+        ]);
 
         try {
-            $template = $this->service->update((string) $request->params['key'], $data['text']);
+            $template = $this->service->update(
+                (string) $request->params['key'],
+                $data['text'],
+                array_key_exists('label', $request->body) ? (string) $request->body['label'] : null
+            );
         } catch (InvalidArgumentException $e) {
-            Response::error($e->getMessage(), 404);
+            $code = str_contains(strtolower($e->getMessage()), 'unknown') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
         }
 
         Response::success($template, 'Template updated');

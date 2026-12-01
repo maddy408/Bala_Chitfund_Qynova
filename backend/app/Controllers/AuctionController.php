@@ -108,6 +108,27 @@ class AuctionController extends Controller
         Response::success($auction, 'Auction scheduled', 201);
     }
 
+    public function update(Request $request): void
+    {
+        $data = $this->validate($request->body, [
+            'installment_number' => 'integer',
+            'auction_date' => 'required|date',
+            'auction_type' => 'in:physical,online',
+            'min_starting_amount' => 'required|numeric',
+            'max_starting_amount' => 'required|numeric',
+            'expected_discount_amount' => 'numeric',
+        ]);
+
+        try {
+            $auction = $this->service->update((int) $request->params['id'], $data, $request->user['user_id'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($auction, 'Auction updated');
+    }
+
     public function addBid(Request $request): void
     {
         $data = $this->validate($request->body, [

@@ -76,8 +76,25 @@ class ChitGroupService
 
     public function update(int $id, array $data, ?int $userId): array
     {
-        if (!$this->groups->find($id)) {
+        $group = $this->groups->find($id);
+        if (!$group) {
             throw new InvalidArgumentException('Chit group not found');
+        }
+        if ($group['status'] !== 'active') {
+            throw new InvalidArgumentException("Only active chit groups can be edited (current status: {$group['status']}).");
+        }
+
+        if (isset($data['chit_value']) && (float) $data['chit_value'] <= 0) {
+            throw new InvalidArgumentException('Chit value must be greater than zero');
+        }
+        if (isset($data['ticket_count']) && (int) $data['ticket_count'] < 1) {
+            throw new InvalidArgumentException('Ticket count must be at least 1');
+        }
+        if (isset($data['duration_months']) && (int) $data['duration_months'] < 1) {
+            throw new InvalidArgumentException('Duration must be at least 1 month');
+        }
+        if (isset($data['monthly_installment']) && (float) $data['monthly_installment'] <= 0) {
+            throw new InvalidArgumentException('Monthly installment must be greater than zero');
         }
         if (isset($data['auction_day_of_month']) && $data['auction_day_of_month'] !== '' && $data['auction_day_of_month'] !== null) {
             $day = (int) $data['auction_day_of_month'];
@@ -85,6 +102,31 @@ class ChitGroupService
                 throw new InvalidArgumentException('Auction day of month must be between 1 and 31');
             }
         }
+
+        $hasFinancialHistory = ((int) ($group['completed_auctions_count'] ?? 0)) > 0
+            || ((int) ($group['active_payments_count'] ?? 0)) > 0;
+        $allocatedTickets = (int) ($group['allocated_tickets'] ?? 0);
+
+        if ($allocatedTickets > 0 && isset($data['ticket_count']) && (int) $data['ticket_count'] < $allocatedTickets) {
+            throw new InvalidArgumentException("Ticket count cannot be less than already allocated tickets ({$allocatedTickets}).");
+        }
+
+        if ($hasFinancialHistory) {
+            $immutable = ['chit_value', 'ticket_count', 'duration_months', 'monthly_installment', 'start_date'];
+            foreach ($immutable as $field) {
+                if (isset($data[$field]) && (string) $data[$field] !== (string) $group[$field]) {
+                    throw new InvalidArgumentException('Cannot modify core financial terms (chit value, ticket count, duration, installment, or start date) because this group already has payments or completed auctions.');
+                }
+            }
+        } elseif ($allocatedTickets > 0) {
+            $scheduleFields = ['duration_months', 'monthly_installment', 'start_date'];
+            foreach ($scheduleFields as $field) {
+                if (isset($data[$field]) && (string) $data[$field] !== (string) $group[$field]) {
+                    throw new InvalidArgumentException('Cannot modify duration, monthly installment, or start date after tickets have been allocated.');
+                }
+            }
+        }
+
         $this->groups->update($id, $data);
         Audit::log($userId, 'update', 'chit_group', $id);
         return $this->groups->find($id);
@@ -135,6 +177,35 @@ class ChitGroupService
             'group_code' => $group['group_code'],
             'name' => $group['name'],
             'reason' => trim($reason) !== '' ? trim($reason) : 'Cancelled by owner',
+        ]);
+
+        return $this->groups->find($id);
+    }
+
+    public function restore(int $id, ?int $userId, string $reason = ''): array
+    {
+        $group = $this->groups->find($id);
+        if (!$group) {
+            throw new InvalidArgumentException('Chit group not found');
+        }
+        if ($group['status'] !== 'cancelled') {
+            throw new InvalidArgumentException("Only cancelled chit groups can be restored (current status: {$group['status']}).");
+        }
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $this->groups->restore($pdo, $id);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'restore', 'chit_group', $id, [
+            'group_code' => $group['group_code'],
+            'name' => $group['name'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Restored by owner',
         ]);
 
         return $this->groups->find($id);
