@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import MemberFormModal from '../components/MemberFormModal';
@@ -9,8 +9,10 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { MembersIcon } from '../components/ThemeIcons';
+import { PencilIcon, TrashIcon, UserXIcon, UserCheckIcon } from '../components/ActionIcons';
 
 export default function Members() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const isOwner = user?.role === 'owner';
 
@@ -150,7 +152,18 @@ export default function Members() {
                 {items.map((m) => {
                   const isActive = Boolean(Number(m.is_active));
                   return (
-                    <tr key={m.id}>
+                    <tr
+                      key={m.id}
+                      className="clickable-row"
+                      tabIndex={0}
+                      onClick={() => navigate(`/members/${m.id}/ledger`)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          navigate(`/members/${m.id}/ledger`);
+                        }
+                      }}
+                    >
                       <td>{m.member_code}</td>
                       <td>{m.name}</td>
                       <td>{m.phone}</td>
@@ -160,43 +173,60 @@ export default function Members() {
                           {isActive ? 'Active' : 'Inactive'}
                         </span>
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
-                          <Link className="btn btn-secondary btn-sm" to={`/members/${m.id}/ledger`}>
-                            Ledger
-                          </Link>
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        <div className="row-actions">
                           <button
                             type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setModalMember(m)}
+                            className="icon-btn"
+                            title="Edit"
+                            aria-label={`Edit ${m.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setModalMember(m);
+                            }}
                           >
-                            Edit
+                            <PencilIcon />
                           </button>
                           {isOwner && m.can_delete && (
                             <button
                               type="button"
-                              className="btn btn-danger-outline btn-sm"
-                              onClick={() => setConfirmAction({ type: 'delete', member: m })}
+                              className="icon-btn icon-btn-danger"
+                              title="Delete"
+                              aria-label={`Delete ${m.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmAction({ type: 'delete', member: m });
+                              }}
                             >
-                              Delete
+                              <TrashIcon />
                             </button>
                           )}
                           {isOwner && !m.can_delete && m.can_deactivate && (
                             <button
                               type="button"
-                              className="btn btn-danger-outline btn-sm"
-                              onClick={() => setConfirmAction({ type: 'deactivate', member: m })}
+                              className="icon-btn icon-btn-danger"
+                              title="Deactivate"
+                              aria-label={`Deactivate ${m.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmAction({ type: 'deactivate', member: m });
+                              }}
                             >
-                              Deactivate
+                              <UserXIcon />
                             </button>
                           )}
                           {isOwner && !isActive && (
                             <button
                               type="button"
-                              className="btn btn-success-outline btn-sm"
-                              onClick={() => setConfirmAction({ type: 'activate', member: m })}
+                              className="icon-btn"
+                              title="Activate"
+                              aria-label={`Activate ${m.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmAction({ type: 'activate', member: m });
+                              }}
                             >
-                              Activate
+                              <UserCheckIcon />
                             </button>
                           )}
                         </div>

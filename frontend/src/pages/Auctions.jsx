@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
@@ -10,8 +10,10 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
+import { TrashIcon, XCircleIcon } from '../components/ActionIcons';
 
 export default function Auctions() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const isOwner = user?.role === 'owner';
   const {
@@ -164,7 +166,18 @@ export default function Auctions() {
               </thead>
               <tbody>
                 {auctions.map((a) => (
-                  <tr key={a.id}>
+                  <tr
+                    key={a.id}
+                    className="clickable-row"
+                    tabIndex={0}
+                    onClick={() => navigate(`/auctions/${a.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate(`/auctions/${a.id}`);
+                      }
+                    }}
+                  >
                     <td>{a.group_name} ({a.group_code})</td>
                     <td>{a.installment_number}</td>
                     <td>{formatDate(a.auction_date)}</td>
@@ -179,27 +192,34 @@ export default function Auctions() {
                     <td>{a.expected_discount_amount != null ? formatCurrency(a.expected_discount_amount) : '-'}</td>
                     <td>{a.winning_member_name ? `${a.winning_member_name} #${a.winning_ticket_number}` : '-'}</td>
                     <td>{a.discount_amount != null ? formatCurrency(a.discount_amount) : '-'}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
-                        <Link className="btn btn-secondary btn-sm" to={`/auctions/${a.id}`}>
-                          Manage
-                        </Link>
+                    <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                      <div className="row-actions">
                         {isOwner && a.can_delete && (
                           <button
                             type="button"
-                            className="btn btn-danger-outline btn-sm"
-                            onClick={() => setConfirmAction({ type: 'delete', auction: a })}
+                            className="icon-btn icon-btn-danger"
+                            title="Delete"
+                            aria-label={`Delete auction #${a.installment_number}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmAction({ type: 'delete', auction: a });
+                            }}
                           >
-                            Delete
+                            <TrashIcon />
                           </button>
                         )}
                         {isOwner && !a.can_delete && a.can_cancel && (
                           <button
                             type="button"
-                            className="btn btn-danger-outline btn-sm"
-                            onClick={() => setConfirmAction({ type: 'cancel', auction: a })}
+                            className="icon-btn icon-btn-danger"
+                            title="Cancel Auction"
+                            aria-label={`Cancel auction #${a.installment_number}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmAction({ type: 'cancel', auction: a });
+                            }}
                           >
-                            Cancel Auction
+                            <XCircleIcon />
                           </button>
                         )}
                       </div>

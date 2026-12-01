@@ -17,6 +17,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { RupeeIcon } from '../components/ThemeIcons';
+import { PrinterIcon, RotateCcwIcon } from '../components/ActionIcons';
 
 const STATUS_FILTERS = [
   { value: '', label: 'All Due (pending/partial/overdue)' },
@@ -513,19 +514,23 @@ export default function Collections() {
                 </span>
               </td>
               <td>
-                <div className="table-actions collections-row-actions">
+                <div className="row-actions">
                   <Link
-                    className="btn btn-secondary btn-sm"
+                    className="icon-btn"
+                    title="Receipt"
+                    aria-label="View Receipt"
                     to={`/payments/${p.id}/receipt`}
                     target="_blank"
                   >
-                    Receipt
+                    <PrinterIcon />
                   </Link>
 
                   {isOwner && p.status === 'completed' && (
                     <button
                       type="button"
-                      className="btn btn-danger-outline btn-sm"
+                      className="icon-btn icon-btn-danger"
+                      title="Reverse Payment"
+                      aria-label="Reverse Payment"
                       onClick={() =>
                         setConfirmAction({
                           type: 'reverse_payment',
@@ -533,7 +538,7 @@ export default function Collections() {
                         })
                       }
                     >
-                      Reverse
+                      <RotateCcwIcon />
                     </button>
                   )}
                 </div>

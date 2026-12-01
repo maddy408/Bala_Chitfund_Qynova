@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
@@ -12,8 +12,10 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GroupsIcon } from '../components/ThemeIcons';
+import { TrashIcon, XCircleIcon } from '../components/ActionIcons';
 
 export default function ChitGroups() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const isOwner = user?.role === 'owner';
   const {
@@ -145,7 +147,18 @@ export default function ChitGroups() {
               </thead>
               <tbody>
                 {groups.map((g) => (
-                  <tr key={g.id}>
+                  <tr
+                    key={g.id}
+                    className="clickable-row"
+                    tabIndex={0}
+                    onClick={() => navigate(`/groups/${g.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate(`/groups/${g.id}`);
+                      }
+                    }}
+                  >
                     <td>{g.group_code}</td>
                     <td>{g.name}</td>
                     <td>{formatCurrency(g.chit_value)}</td>
@@ -157,27 +170,34 @@ export default function ChitGroups() {
                         {g.status}
                       </span>
                     </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
-                        <Link className="btn btn-secondary btn-sm" to={`/groups/${g.id}`}>
-                          Manage
-                        </Link>
+                    <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                      <div className="row-actions">
                         {isOwner && g.can_delete && (
                           <button
                             type="button"
-                            className="btn btn-danger-outline btn-sm"
-                            onClick={() => setConfirmAction({ type: 'delete', group: g })}
+                            className="icon-btn icon-btn-danger"
+                            title="Delete"
+                            aria-label={`Delete ${g.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmAction({ type: 'delete', group: g });
+                            }}
                           >
-                            Delete
+                            <TrashIcon />
                           </button>
                         )}
                         {isOwner && !g.can_delete && g.can_cancel && (
                           <button
                             type="button"
-                            className="btn btn-danger-outline btn-sm"
-                            onClick={() => setConfirmAction({ type: 'cancel', group: g })}
+                            className="icon-btn icon-btn-danger"
+                            title="Cancel Group"
+                            aria-label={`Cancel ${g.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmAction({ type: 'cancel', group: g });
+                            }}
                           >
-                            Cancel Group
+                            <XCircleIcon />
                           </button>
                         )}
                       </div>
