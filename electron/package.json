@@ -1,0 +1,38 @@
+{
+  "name": "chit-fund-desktop",
+  "version": "1.0.0",
+  "description": "Auction Chit Fund Management System — offline desktop app",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.qynova.chitfund",
+    "productName": "Chit Fund Manager",
+    "directories": {
+      "output": "dist-installer"
+    },
+    "files": [
+      "main.js",
+      "preload.js"
+    ],
+    "extraResources": [
+      { "from": "../backend", "to": "backend", "filter": ["**/*", "!storage/documents/*", "!storage/receipts/*", "!storage/backups/*", "!storage/database.sqlite", "!.env", "!vendor"] },
+      { "from": "../frontend/dist", "to": "frontend" },
+      { "from": "resources/php", "to": "php" }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

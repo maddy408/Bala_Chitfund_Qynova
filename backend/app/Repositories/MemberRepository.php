@@ -49,12 +49,18 @@ class MemberRepository
 
     public function nextMemberCode(): string
     {
-        $pdo = Database::connection();
-        $max = $pdo->query(
-            "SELECT MAX(CAST(SUBSTRING(member_code, 2) AS UNSIGNED)) FROM members WHERE member_code LIKE 'M%'"
-        )->fetchColumn();
-        $next = ((int) $max) + 1;
-        return 'M' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+        // Computed in PHP rather than SQL (SUBSTRING/CAST AS UNSIGNED syntax
+        // differs between MySQL and SQLite) so this works unmodified on both.
+        $codes = Database::connection()
+            ->query("SELECT member_code FROM members WHERE member_code LIKE 'M%'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+
+        $max = 0;
+        foreach ($codes as $code) {
+            $max = max($max, (int) substr($code, 1));
+        }
+
+        return 'M' . str_pad((string) ($max + 1), 4, '0', STR_PAD_LEFT);
     }
 
     public function create(array $data, ?int $createdBy): int

@@ -4,8 +4,9 @@
  * Minimal migration runner. Run from the backend/ directory:
  *   php database/migrate.php
  *
- * Applies any .sql file in database/migrations/ that is not yet recorded
- * in the schema_migrations table, in filename order.
+ * Applies any .sql file in database/migrations/ (MySQL) or
+ * database/migrations_sqlite/ (SQLite — selected by DB_CONNECTION in .env)
+ * that is not yet recorded in the schema_migrations table, in filename order.
  */
 
 define('BASE_PATH', dirname(__DIR__));
@@ -28,9 +29,15 @@ use App\Config\Database;
 Env::load(BASE_PATH . '/.env');
 
 $pdo = Database::connection();
+$driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
 
-$pdo->exec(
-    'CREATE TABLE IF NOT EXISTS schema_migrations (
+$pdo->exec($driver === 'sqlite'
+    ? "CREATE TABLE IF NOT EXISTS schema_migrations (
+        id INTEGER PRIMARY KEY,
+        migration TEXT NOT NULL UNIQUE,
+        applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )"
+    : 'CREATE TABLE IF NOT EXISTS schema_migrations (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         migration VARCHAR(191) NOT NULL UNIQUE,
         applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -39,7 +46,8 @@ $pdo->exec(
 
 $applied = $pdo->query('SELECT migration FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN);
 
-$migrationsDir = __DIR__ . '/migrations';
+$migrationsDir = __DIR__ . ($driver === 'sqlite' ? '/migrations_sqlite' : '/migrations');
+echo "Driver: $driver ($migrationsDir)\n";
 $files = glob($migrationsDir . '/*.sql');
 sort($files);
 

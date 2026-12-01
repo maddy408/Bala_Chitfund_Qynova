@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api, getToken } from '../services/api';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost/pos/chit-fund/backend/public/api';
+import { API_URL } from '../config.js';
 
 const REPORT_TYPES = [
   { key: 'collections', label: 'Group Collections' },
@@ -25,7 +24,140 @@ export default function Settings() {
       {user.role === 'owner' && <CompanySettingsSection />}
       <WhatsAppTemplatesSection canEdit={user.role === 'owner'} />
       {user.role === 'owner' && <StaffSection />}
+      {user.role === 'owner' && <LicenseSection />}
       {user.role === 'owner' && <BackupSection />}
+    </div>
+  );
+}
+
+function LicenseSection() {
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState('');
+  const [file, setFile] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [nameInput, setNameInput] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  function load() {
+    fetch(`${API_URL}/license/status`)
+      .then((r) => r.json())
+      .then((res) => {
+        setStatus(res.data);
+        setNameInput(res.data.device_name || '');
+      })
+      .catch((err) => setError(err.message));
+  }
+
+  useEffect(load, []);
+
+  function copyDeviceId() {
+    navigator.clipboard?.writeText(status.device_id);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function saveDeviceName() {
+    await fetch(`${API_URL}/license/device-name`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: nameInput }),
+    });
+    load();
+  }
+
+  async function handleImport(e) {
+    e.preventDefault();
+    if (!file) return;
+    setError('');
+    setImporting(true);
+    try {
+      const formData = new FormData();
+      formData.append('license', file);
+      const res = await fetch(`${API_URL}/license/import`, { method: 'POST', body: formData });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message);
+      setFile(null);
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  if (!status) return null;
+
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <h3>License & Device Management</h3>
+      {error && <div className="banner-error">{error}</div>}
+
+      {status.license && (
+        <div className="stat-grid">
+          <Stat label="Customer" value={status.license.customer_name} />
+          <Stat label="License Key" value={status.license.license_key_masked} />
+          <Stat label="Type" value={status.license.license_type} />
+          <Stat label="Status" value={status.license.status} />
+          <Stat label="Expiry" value={status.license.expiry_date || 'Lifetime'} />
+          <Stat label="Devices" value={`${status.devices.filter((d) => d.status === 'authorized').length} / ${status.license.device_limit}`} sub={`${status.remaining_slots} slot(s) remaining`} />
+        </div>
+      )}
+
+      <h4>This Device</h4>
+      <div className="grid-2" style={{ marginBottom: 16 }}>
+        <div className="field">
+          <label>Device ID (send to Qynova for activation/replacement requests)</label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input readOnly value={status.device_id} style={{ fontFamily: 'monospace', fontSize: 12 }} />
+            <button type="button" className="btn btn-secondary" onClick={copyDeviceId}>{copied ? 'Copied!' : 'Copy'}</button>
+          </div>
+        </div>
+        <div className="field">
+          <label>Device Name</label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} />
+            <button type="button" className="btn btn-secondary" onClick={saveDeviceName}>Save</button>
+          </div>
+        </div>
+      </div>
+
+      <h4>Authorized Devices</h4>
+      <table style={{ marginBottom: 16 }}>
+        <thead><tr><th>Device ID</th><th>Name</th><th>Status</th><th>Activated</th></tr></thead>
+        <tbody>
+          {status.devices.map((d) => (
+            <tr key={d.device_id} style={d.is_this_device ? { background: '#e8f5e9' } : undefined}>
+              <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{d.device_id}</td>
+              <td>{d.device_name} {d.is_this_device && <span className="badge">this device</span>}</td>
+              <td><span className="badge">{d.status}</span></td>
+              <td>{d.activation_date}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h4>Import / Reissue License File</h4>
+      <p style={{ fontSize: 13, color: 'var(--color-muted)' }}>
+        Use this to activate a renewed, replaced, or device-limit-increased license file from Qynova.
+      </p>
+      <form onSubmit={handleImport}>
+        <div className="field">
+          <input type="file" accept=".qlf,.json" onChange={(e) => setFile(e.target.files[0])} />
+        </div>
+        <button className="btn" type="submit" disabled={!file || importing}>
+          {importing ? 'Importing...' : 'Import License File'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function Stat({ label, value, sub }) {
+  return (
+    <div className="card stat-card">
+      <div className="stat-label">{label}</div>
+      <div className="stat-value" style={{ fontSize: 16 }}>{value}</div>
+      {sub && <div className="stat-sub">{sub}</div>}
     </div>
   );
 }

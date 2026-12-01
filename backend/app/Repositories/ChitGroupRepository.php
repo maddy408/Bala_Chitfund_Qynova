@@ -26,12 +26,18 @@ class ChitGroupRepository
 
     public function nextGroupCode(): string
     {
-        $pdo = Database::connection();
-        $max = $pdo->query(
-            "SELECT MAX(CAST(SUBSTRING(group_code, 2) AS UNSIGNED)) FROM chit_groups WHERE group_code LIKE 'G%'"
-        )->fetchColumn();
-        $next = ((int) $max) + 1;
-        return 'G' . str_pad((string) $next, 3, '0', STR_PAD_LEFT);
+        // Computed in PHP rather than SQL (SUBSTRING/CAST AS UNSIGNED syntax
+        // differs between MySQL and SQLite) so this works unmodified on both.
+        $codes = Database::connection()
+            ->query("SELECT group_code FROM chit_groups WHERE group_code LIKE 'G%'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+
+        $max = 0;
+        foreach ($codes as $code) {
+            $max = max($max, (int) substr($code, 1));
+        }
+
+        return 'G' . str_pad((string) ($max + 1), 3, '0', STR_PAD_LEFT);
     }
 
     public function create(array $data, ?int $createdBy): int

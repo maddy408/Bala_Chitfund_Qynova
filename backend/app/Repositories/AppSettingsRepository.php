@@ -26,11 +26,17 @@ class AppSettingsRepository
 
     public function set(string $key, ?string $value): void
     {
-        $stmt = Database::connection()->prepare(
-            'INSERT INTO app_settings (setting_key, setting_value, updated_at)
-             VALUES (:k, :v, NOW())
-             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()'
-        );
+        // Check-then-write instead of an upsert, since MySQL's "ON DUPLICATE
+        // KEY UPDATE" and SQLite's "ON CONFLICT" use incompatible syntax.
+        $pdo = Database::connection();
+        $exists = $pdo->prepare('SELECT 1 FROM app_settings WHERE setting_key = :k');
+        $exists->execute(['k' => $key]);
+
+        if ($exists->fetchColumn()) {
+            $stmt = $pdo->prepare('UPDATE app_settings SET setting_value = :v, updated_at = NOW() WHERE setting_key = :k');
+        } else {
+            $stmt = $pdo->prepare('INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (:k, :v, NOW())');
+        }
         $stmt->execute(['k' => $key, 'v' => $value]);
     }
 
