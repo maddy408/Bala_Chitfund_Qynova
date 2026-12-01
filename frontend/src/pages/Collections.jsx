@@ -330,9 +330,26 @@ export default function Collections() {
         </div>
 
         {dueLoading ? (
-          <div className="empty-state">Loading...</div>
+          <div className="empty-state empty-state-compact">Loading...</div>
         ) : due.length === 0 ? (
-          <div className="empty-state">Nothing due. All caught up!</div>
+          <div className="empty-state empty-state-compact">
+            <svg
+              className="empty-state-icon"
+              width="28"
+              height="28"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+            <span>Nothing due. All caught up!</span>
+          </div>
         ) : (
           <div className="table-wrap">
             <table>
@@ -383,13 +400,11 @@ export default function Collections() {
       </div>
 
    
-<div className="card collections-transactions-card">
-  <div className="collections-card-header">
-    <h3>Recent Collections &amp; Transactions</h3>
-  </div>
+<div className="card">
+  <h3>Recent Collections &amp; Transactions</h3>
 
-  <div className="collections-toolbar compact-form">
-    <div className="field collections-search">
+  <div className="list-toolbar compact-form">
+    <div className="field list-toolbar-search">
       <label>Search</label>
       <input
         placeholder="Search receipt #, member, group or reference..."
@@ -398,7 +413,7 @@ export default function Collections() {
       />
     </div>
 
-    <div className="field collections-filter">
+    <div className="field list-toolbar-filter">
       <label>Transaction Type</label>
       <select
         value={payParams.filters.payment_type}
@@ -411,7 +426,7 @@ export default function Collections() {
       </select>
     </div>
 
-    <div className="field collections-filter">
+    <div className="field list-toolbar-filter">
       <label>Mode</label>
       <select
         value={payParams.filters.payment_mode}

@@ -702,6 +702,20 @@ tbody tr:hover td {
   font-size: 14px;
 }
 
+.empty-state-compact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 16px;
+}
+
+.empty-state-icon {
+  color: var(--color-primary);
+  opacity: 0.75;
+}
+
 /* Login / Setup / Activation */
 .login-wrap {
   min-height: 100dvh;
@@ -1960,6 +1974,7 @@ tbody tr.row-danger td {
 /* Reusable Pagination Bar & Filter Toolbar */
 .list-toolbar {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 10px 12px;
@@ -1974,6 +1989,20 @@ tbody tr.row-danger td {
 .list-toolbar-filter {
   flex: 0 1 190px;
   min-width: 140px;
+}
+
+@media (max-width: 640px) {
+  .list-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .list-toolbar-search,
+  .list-toolbar-filter {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+  }
 }
 
 .list-toolbar-actions {
