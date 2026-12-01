@@ -1,18 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { useCompanySettings } from '../context/CompanySettingsContext';
 import { api } from '../services/api';
 import { outboxGet } from '../offline/db';
 import { formatCurrency, formatDate } from '../utils/format';
 
 export default function Receipt() {
   const { id, uuid } = useParams();
+  const { companyName, settings } = useCompanySettings();
   const [payment, setPayment] = useState(null);
-  const [settings, setSettings] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get('/settings').then(setSettings).catch(() => {});
-
     if (uuid) {
       outboxGet(uuid)
         .then((entry) => {
@@ -45,15 +44,19 @@ export default function Receipt() {
   if (error) return <div className="banner-error" style={{ margin: 24 }}>{error}</div>;
   if (!payment) return <div className="empty-state">Loading...</div>;
 
-  const companyName = settings?.company_name?.trim() || 'Chit Fund Manager';
   const footerNote = settings?.receipt_footer_note?.trim() || 'This is a system-generated receipt.';
 
   return (
-    <div style={{ maxWidth: 480, margin: '40px auto', fontFamily: 'monospace' }}>
+    <div className="receipt-wrap">
       <div className="card">
         <div style={{ textAlign: 'center', marginBottom: 16 }}>
           <h2 style={{ margin: 0 }}>{companyName}</h2>
           <div>{payment.is_offline ? 'Provisional Offline Receipt' : 'Payment Receipt'}</div>
+          {payment.status === 'cancelled' && (
+            <div className="banner-error" style={{ marginTop: 10, marginBottom: 0 }}>
+              <strong>CANCELLED / REVERSED</strong> — This payment has been reversed and is no longer valid.
+            </div>
+          )}
         </div>
 
         <hr />
@@ -96,7 +99,7 @@ export default function Receipt() {
 
         <hr />
 
-        <div style={{ textAlign: 'center', fontSize: 12, color: '#6b7a7b', marginTop: 12 }}>
+        <div className="receipt-footer-note">
           {footerNote}
         </div>
 

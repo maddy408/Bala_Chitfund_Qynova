@@ -35,6 +35,8 @@ class SetupController extends Controller
         $data = $this->validate($request->body, [
             'name' => 'required|max:100',
             'username' => 'required|max:50',
+            'email' => 'email|max:150',
+            'phone' => 'phone',
             'password' => 'required|min:6',
         ]);
 
@@ -42,6 +44,8 @@ class SetupController extends Controller
         $id = $users->create([
             'name' => $data['name'],
             'username' => $data['username'],
+            'email' => $data['email'] ?? null,
+            'phone' => $data['phone'] ?? null,
             'password' => $data['password'],
             'role' => 'owner',
         ]);

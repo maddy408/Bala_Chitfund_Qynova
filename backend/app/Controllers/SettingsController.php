@@ -22,6 +22,13 @@ class SettingsController extends Controller
         $this->settings = new AppSettingsRepository();
     }
 
+    public function publicBranding(Request $request): void
+    {
+        Response::success([
+            'company_name' => $this->settings->getCompanyName(),
+        ]);
+    }
+
     public function index(Request $request): void
     {
         $all = $this->settings->all();
@@ -34,11 +41,19 @@ class SettingsController extends Controller
 
     public function update(Request $request): void
     {
+        $validated = $this->validate($request->body, [
+            'company_phone' => 'phone',
+            'company_email' => 'email|max:150',
+        ]);
+
         $values = [];
         foreach (self::KEYS as $key) {
-            if (array_key_exists($key, $request->body)) {
-                $values[$key] = $request->body[$key];
+            if (array_key_exists($key, $validated)) {
+                $values[$key] = $validated[$key];
             }
+        }
+        if (array_key_exists('company_name', $values) && is_string($values['company_name'])) {
+            $values['company_name'] = trim($values['company_name']);
         }
 
         $this->settings->setMany($values);

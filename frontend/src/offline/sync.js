@@ -77,6 +77,17 @@ export async function syncOutbox() {
       if (entry.status === 'failed') {
         continue;
       }
+      // Only collection creation is permitted via the offline outbox; block any tampered/destructive operations.
+      if (entry.endpoint !== '/payments') {
+        await outboxAdd({
+          ...entry,
+          status: 'failed',
+          error_message: 'Unauthorized offline operation blocked during synchronization.',
+          error_status: 403,
+          failed_at: new Date().toISOString(),
+        });
+        continue;
+      }
       try {
         await api.post(entry.endpoint, entry.body);
         await outboxRemove(entry.uuid);

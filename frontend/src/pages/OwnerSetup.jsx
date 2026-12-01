@@ -32,30 +32,32 @@ export default function OwnerSetup({ onDone }) {
 
   return (
     <div className="login-wrap">
-      <form className="login-card" onSubmit={handleSubmit}>
+      <form className="login-card compact-form" style={{ width: 440 }} onSubmit={handleSubmit}>
         <h1>Welcome</h1>
         <p className="subtitle">Your license is active. Create the Owner account to get started.</p>
 
         {error && <div className="banner-error">{error}</div>}
 
-        <div className="field">
-          <label>Full Name</label>
-          <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required />
-        </div>
-        <div className="field">
-          <label>Username</label>
-          <input value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} required />
-        </div>
-        <div className="field">
-          <label>Password</label>
-          <input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} required minLength={6} />
-        </div>
-        <div className="field">
-          <label>Confirm Password</label>
-          <input type="password" value={form.confirmPassword} onChange={(e) => setForm((f) => ({ ...f, confirmPassword: e.target.value }))} required />
+        <div className="form-grid form-grid-2">
+          <div className="field">
+            <label>Full Name</label>
+            <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required />
+          </div>
+          <div className="field">
+            <label>Username</label>
+            <input value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} required />
+          </div>
+          <div className="field">
+            <label>Password</label>
+            <input type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} required minLength={6} />
+          </div>
+          <div className="field">
+            <label>Confirm Password</label>
+            <input type="password" value={form.confirmPassword} onChange={(e) => setForm((f) => ({ ...f, confirmPassword: e.target.value }))} required />
+          </div>
         </div>
 
-        <button className="btn btn-block" type="submit" disabled={submitting}>
+        <button className="btn btn-block" style={{ marginTop: 4 }} type="submit" disabled={submitting}>
           {submitting ? 'Creating...' : 'Create Owner Account'}
         </button>
       </form>

@@ -1,71 +1,225 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import ScheduleAuctionModal from '../components/ScheduleAuctionModal';
+import ConfirmDialog from '../components/ConfirmDialog';
+import Pagination from '../components/Pagination';
+import SortableTh from '../components/SortableTh';
+import CachedDataBanner from '../components/CachedDataBanner';
+import { usePaginatedParams } from '../hooks/usePaginatedParams';
+import { GavelIcon } from '../components/ThemeIcons';
 
 export default function Auctions() {
+  const { user } = useAuth();
+  const isOwner = user?.role === 'owner';
+  const {
+    page,
+    limit,
+    searchInput,
+    setSearchInput,
+    sortBy,
+    sortDir,
+    filters,
+    setPage,
+    setLimit,
+    setFilter,
+    setSort,
+    buildQuery,
+  } = usePaginatedParams({
+    defaultSortBy: 'auction_date',
+    defaultSortDir: 'desc',
+    defaultLimit: 10,
+    defaultFilters: { group_id: '', status: '', auction_type: '' },
+  });
+
   const [auctions, setAuctions] = useState([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
+  const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
   const [groups, setGroups] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [bannerSuccess, setBannerSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'cancel', auction }
 
-  function load() {
-    Promise.all([api.get('/auctions'), api.get('/groups')])
-      .then(([a, g]) => { setAuctions(a); setGroups(g); })
-      .catch((err) => setError(err.message));
+  const queryStr = buildQuery();
+
+  useEffect(() => {
+    api.get('/groups/options').then(setGroups).catch(() => {});
+  }, []);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError('');
+    api
+      .getWithMeta(`/auctions?${queryStr}`)
+      .then(({ data, fromCache, cachedAt }) => {
+        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
+          setPage(data.pagination.total_pages);
+          return;
+        }
+        setAuctions(data.items || []);
+        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setCacheInfo({ fromCache, cachedAt });
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, [queryStr, page, limit, setPage]);
+
+  useEffect(load, [load]);
+
+  async function executeAuctionAction(reason) {
+    if (!confirmAction) return;
+    const { type, auction } = confirmAction;
+    if (type === 'delete') {
+      await api.delete(`/auctions/${auction.id}`, { reason });
+      setBannerSuccess(`Scheduled auction (${auction.group_name} Month #${auction.installment_number}) was deleted.`);
+    } else if (type === 'cancel') {
+      await api.post(`/auctions/${auction.id}/cancel`, { reason });
+      setBannerSuccess(`Auction (${auction.group_name} Month #${auction.installment_number}) was cancelled.`);
+    }
+    setConfirmAction(null);
+    load();
   }
-
-  useEffect(load, []);
 
   return (
     <div>
       <div className="page-header">
-        <h2>Auctions</h2>
+        <div className="page-header-title">
+          <span className="page-header-icon">
+            <GavelIcon size={18} />
+          </span>
+          <h2>Auctions</h2>
+        </div>
         <button className="btn" onClick={() => setShowModal(true)}>+ Schedule Auction</button>
       </div>
 
+      <div className="card compact-form" style={{ marginBottom: 16, padding: '12px 16px' }}>
+        <div className="list-toolbar" style={{ marginBottom: 0 }}>
+          <div className="field list-toolbar-search">
+            <label>Search</label>
+            <input
+              placeholder="Search group name, code, or winner..."
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>Chit Group</label>
+            <select value={filters.group_id} onChange={(e) => setFilter('group_id', e.target.value)}>
+              <option value="">All Groups</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
+              ))}
+            </select>
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>Status</label>
+            <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
+              <option value="">All Statuses</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>Type</label>
+            <select value={filters.auction_type} onChange={(e) => setFilter('auction_type', e.target.value)}>
+              <option value="">All Types</option>
+              <option value="physical">Physical</option>
+              <option value="online">Online</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
+      {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
       <div className="card">
-        {auctions.length === 0 ? (
-          <div className="empty-state">No auctions scheduled yet.</div>
+        {loading ? (
+          <div className="empty-state">Loading...</div>
+        ) : auctions.length === 0 ? (
+          <div className="empty-state">No auctions found.</div>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Group</th>
-                <th>Month #</th>
-                <th>Date</th>
-                <th>Type</th>
-                <th>Status</th>
-                <th>Min Starting</th>
-                <th>Max Starting</th>
-                <th>Expected Discount</th>
-                <th>Winner</th>
-                <th>Actual Discount</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {auctions.map((a) => (
-                <tr key={a.id}>
-                  <td>{a.group_name} ({a.group_code})</td>
-                  <td>{a.installment_number}</td>
-                  <td>{formatDate(a.auction_date)}</td>
-                  <td>{a.auction_type}</td>
-                  <td><span className="badge">{a.status}</span></td>
-                  <td>{a.min_starting_amount != null ? formatCurrency(a.min_starting_amount) : '-'}</td>
-                  <td>{a.max_starting_amount != null ? formatCurrency(a.max_starting_amount) : '-'}</td>
-                  <td>{a.expected_discount_amount != null ? formatCurrency(a.expected_discount_amount) : '-'}</td>
-                  <td>{a.winning_member_name ? `${a.winning_member_name} #${a.winning_ticket_number}` : '-'}</td>
-                  <td>{a.discount_amount != null ? formatCurrency(a.discount_amount) : '-'}</td>
-                  <td><Link to={`/auctions/${a.id}`}>Manage</Link></td>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <SortableTh label="Group" column="group_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Month #" column="installment_number" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Date" column="auction_date" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>Type</th>
+                  <SortableTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>Min Starting</th>
+                  <th>Max Starting</th>
+                  <th>Expected Discount</th>
+                  <th>Winner</th>
+                  <SortableTh label="Actual Discount" column="discount_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {auctions.map((a) => (
+                  <tr key={a.id}>
+                    <td>{a.group_name} ({a.group_code})</td>
+                    <td>{a.installment_number}</td>
+                    <td>{formatDate(a.auction_date)}</td>
+                    <td>{a.auction_type}</td>
+                    <td>
+                      <span className={`badge ${a.status === 'cancelled' ? 'badge-danger' : a.status === 'completed' ? 'badge-success' : ''}`}>
+                        {a.status}
+                      </span>
+                    </td>
+                    <td>{a.min_starting_amount != null ? formatCurrency(a.min_starting_amount) : '-'}</td>
+                    <td>{a.max_starting_amount != null ? formatCurrency(a.max_starting_amount) : '-'}</td>
+                    <td>{a.expected_discount_amount != null ? formatCurrency(a.expected_discount_amount) : '-'}</td>
+                    <td>{a.winning_member_name ? `${a.winning_member_name} #${a.winning_ticket_number}` : '-'}</td>
+                    <td>{a.discount_amount != null ? formatCurrency(a.discount_amount) : '-'}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                        <Link className="btn btn-secondary btn-sm" to={`/auctions/${a.id}`}>
+                          Manage
+                        </Link>
+                        {isOwner && a.can_delete && (
+                          <button
+                            type="button"
+                            className="btn btn-danger-outline btn-sm"
+                            onClick={() => setConfirmAction({ type: 'delete', auction: a })}
+                          >
+                            Delete
+                          </button>
+                        )}
+                        {isOwner && !a.can_delete && a.can_cancel && (
+                          <button
+                            type="button"
+                            className="btn btn-danger-outline btn-sm"
+                            onClick={() => setConfirmAction({ type: 'cancel', auction: a })}
+                          >
+                            Cancel Auction
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
+
+        <Pagination
+          page={pagination.page}
+          limit={pagination.limit}
+          totalRecords={pagination.total_records}
+          totalPages={pagination.total_pages}
+          onPageChange={setPage}
+          onLimitChange={setLimit}
+          disabled={loading}
+        />
       </div>
 
       {showModal && (
@@ -73,6 +227,23 @@ export default function Auctions() {
           groups={groups}
           onClose={() => setShowModal(false)}
           onSaved={() => { setShowModal(false); load(); }}
+        />
+      )}
+
+      {confirmAction && (
+        <ConfirmDialog
+          title={confirmAction.type === 'delete' ? 'Delete Scheduled Auction' : 'Cancel Auction'}
+          message={
+            confirmAction.type === 'delete'
+              ? `Permanently delete the scheduled auction for "${confirmAction.auction.group_name}" (Month #${confirmAction.auction.installment_number}, ${formatDate(confirmAction.auction.auction_date)})?`
+              : confirmAction.auction.status === 'completed'
+                ? `Cancel completed auction for "${confirmAction.auction.group_name}" (Month #${confirmAction.auction.installment_number})? This reverses its winning ticket status and dividend allocations while preserving audit history.`
+                : `Cancel scheduled auction for "${confirmAction.auction.group_name}" (Month #${confirmAction.auction.installment_number})?`
+          }
+          confirmLabel={confirmAction.type === 'delete' ? 'Delete Auction' : 'Cancel Auction'}
+          requireReason={confirmAction.type === 'cancel' && confirmAction.auction.status === 'completed'}
+          onConfirm={executeAuctionAction}
+          onClose={() => setConfirmAction(null)}
         />
       )}
     </div>

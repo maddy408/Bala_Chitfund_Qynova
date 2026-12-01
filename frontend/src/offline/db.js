@@ -43,13 +43,30 @@ export async function cachePut(key, data) {
   }
 }
 
-export async function cacheGet(key) {
+export async function cacheGetEntry(key) {
   try {
     const store = await tx('cache', 'readonly');
     const result = await wrapRequest(store.get(key));
-    return result?.data ?? null;
+    if (!result || result.data === undefined || result.data === null) {
+      return null;
+    }
+    return { data: result.data, cachedAt: result.cachedAt ?? null };
   } catch {
     return null;
+  }
+}
+
+export async function cacheGet(key) {
+  const entry = await cacheGetEntry(key);
+  return entry?.data ?? null;
+}
+
+export async function cacheClear() {
+  try {
+    const store = await tx('cache', 'readwrite');
+    await wrapRequest(store.clear());
+  } catch {
+    // Ignore storage errors
   }
 }
 

@@ -76,4 +76,18 @@ class BackupController extends Controller
 
         Response::success($result, 'Restore completed');
     }
+
+    public function destroy(Request $request): void
+    {
+        $reason = trim((string) $request->input('reason', ''));
+        try {
+            $this->service->delete((string) $request->params['filename'], $request->user['user_id'] ?? null, $reason);
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 404);
+        } catch (RuntimeException $e) {
+            Response::error($e->getMessage(), 500);
+        }
+
+        Response::success(null, 'Backup deleted');
+    }
 }

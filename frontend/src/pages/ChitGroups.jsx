@@ -1,74 +1,219 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import GroupFormModal from '../components/GroupFormModal';
+import ConfirmDialog from '../components/ConfirmDialog';
+import Pagination from '../components/Pagination';
+import SortableTh from '../components/SortableTh';
+import CachedDataBanner from '../components/CachedDataBanner';
+import { usePaginatedParams } from '../hooks/usePaginatedParams';
+import { GroupsIcon } from '../components/ThemeIcons';
 
 export default function ChitGroups() {
+  const { user } = useAuth();
+  const isOwner = user?.role === 'owner';
+  const {
+    page,
+    limit,
+    searchInput,
+    setSearchInput,
+    sortBy,
+    sortDir,
+    filters,
+    setPage,
+    setLimit,
+    setFilter,
+    setSort,
+    buildQuery,
+  } = usePaginatedParams({
+    defaultSortBy: 'created_at',
+    defaultSortDir: 'desc',
+    defaultLimit: 10,
+    defaultFilters: { status: '' },
+  });
+
   const [groups, setGroups] = useState([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
+  const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [bannerSuccess, setBannerSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'cancel', group }
 
-  function load() {
+  const queryStr = buildQuery();
+
+  const load = useCallback(() => {
     setLoading(true);
-    api.get('/groups').then(setGroups).catch((err) => setError(err.message)).finally(() => setLoading(false));
-  }
+    setError('');
+    api
+      .getWithMeta(`/groups?${queryStr}`)
+      .then(({ data, fromCache, cachedAt }) => {
+        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
+          setPage(data.pagination.total_pages);
+          return;
+        }
+        setGroups(data.items || []);
+        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setCacheInfo({ fromCache, cachedAt });
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, [queryStr, page, limit, setPage]);
 
-  useEffect(load, []);
+  useEffect(load, [load]);
+
+  async function executeGroupAction(reason) {
+    if (!confirmAction) return;
+    const { type, group } = confirmAction;
+    if (type === 'delete') {
+      await api.delete(`/groups/${group.id}`, { reason });
+      setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was deleted.`);
+    } else if (type === 'cancel') {
+      await api.post(`/groups/${group.id}/cancel`, { reason });
+      setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was cancelled.`);
+    }
+    setConfirmAction(null);
+    load();
+  }
 
   return (
     <div>
       <div className="page-header">
-        <h2>Chit Groups</h2>
+        <div className="page-header-title">
+          <span className="page-header-icon">
+            <GroupsIcon size={18} />
+          </span>
+          <h2>Chit Groups</h2>
+        </div>
         <button className="btn" onClick={() => setShowModal(true)}>
           + New Group
         </button>
       </div>
 
+      <div className="card compact-form" style={{ marginBottom: 16, padding: '12px 16px' }}>
+        <div className="list-toolbar" style={{ marginBottom: 0 }}>
+          <div className="field list-toolbar-search">
+            <label>Search</label>
+            <input
+              placeholder="Search by group name or code..."
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>Status</label>
+            <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
+              <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
+      {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
       <div className="card">
         {loading ? (
           <div className="empty-state">Loading...</div>
         ) : groups.length === 0 ? (
-          <div className="empty-state">No chit groups yet. Create one to get started.</div>
+          <div className="empty-state">No chit groups found.</div>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Name</th>
-                <th>Chit Value</th>
-                <th>Tickets</th>
-                <th>Duration</th>
-                <th>Start Date</th>
-                <th>Status</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map((g) => (
-                <tr key={g.id}>
-                  <td>{g.group_code}</td>
-                  <td>{g.name}</td>
-                  <td>{formatCurrency(g.chit_value)}</td>
-                  <td>{g.allocated_tickets} / {g.ticket_count}</td>
-                  <td>{g.duration_months} months</td>
-                  <td>{formatDate(g.start_date)}</td>
-                  <td><span className="badge">{g.status}</span></td>
-                  <td><Link to={`/groups/${g.id}`}>Manage</Link></td>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <SortableTh label="Code" column="group_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Name" column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Chit Value" column="chit_value" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>Tickets</th>
+                  <th>Duration</th>
+                  <SortableTh label="Start Date" column="start_date" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {groups.map((g) => (
+                  <tr key={g.id}>
+                    <td>{g.group_code}</td>
+                    <td>{g.name}</td>
+                    <td>{formatCurrency(g.chit_value)}</td>
+                    <td>{g.allocated_tickets} / {g.ticket_count}</td>
+                    <td>{g.duration_months} months</td>
+                    <td>{formatDate(g.start_date)}</td>
+                    <td>
+                      <span className={`badge ${g.status === 'cancelled' ? 'badge-danger' : g.status === 'completed' ? 'badge-success' : ''}`}>
+                        {g.status}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                        <Link className="btn btn-secondary btn-sm" to={`/groups/${g.id}`}>
+                          Manage
+                        </Link>
+                        {isOwner && g.can_delete && (
+                          <button
+                            type="button"
+                            className="btn btn-danger-outline btn-sm"
+                            onClick={() => setConfirmAction({ type: 'delete', group: g })}
+                          >
+                            Delete
+                          </button>
+                        )}
+                        {isOwner && !g.can_delete && g.can_cancel && (
+                          <button
+                            type="button"
+                            className="btn btn-danger-outline btn-sm"
+                            onClick={() => setConfirmAction({ type: 'cancel', group: g })}
+                          >
+                            Cancel Group
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
+
+        <Pagination
+          page={pagination.page}
+          limit={pagination.limit}
+          totalRecords={pagination.total_records}
+          totalPages={pagination.total_pages}
+          onPageChange={setPage}
+          onLimitChange={setLimit}
+          disabled={loading}
+        />
       </div>
 
       {showModal && (
         <GroupFormModal
           onClose={() => setShowModal(false)}
           onSaved={() => { setShowModal(false); load(); }}
+        />
+      )}
+
+      {confirmAction && (
+        <ConfirmDialog
+          title={confirmAction.type === 'delete' ? 'Delete Chit Group' : 'Cancel Chit Group'}
+          message={
+            confirmAction.type === 'delete'
+              ? `Permanently delete chit group "${confirmAction.group.name}" (${confirmAction.group.group_code})?`
+              : `Cancel chit group "${confirmAction.group.name}" (${confirmAction.group.group_code})? This marks the group and any scheduled auctions cancelled while preserving records.`
+          }
+          confirmLabel={confirmAction.type === 'delete' ? 'Delete Group' : 'Cancel Group'}
+          onConfirm={executeGroupAction}
+          onClose={() => setConfirmAction(null)}
         />
       )}
     </div>

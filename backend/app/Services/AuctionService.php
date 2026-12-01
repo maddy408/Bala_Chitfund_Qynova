@@ -22,9 +22,36 @@ class AuctionService
     ) {
     }
 
-    public function list(?int $groupId): array
-    {
-        return $this->auctions->list($groupId);
+    public function list(
+        array $filters = [],
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'a.auction_date',
+        string $sortDir = 'DESC'
+    ): array {
+        return $this->auctions->paginate($filters, $page, $limit, $sortExpr, $sortDir);
+    }
+
+    public function bids(
+        int $auctionId,
+        string $search = '',
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'b.bid_amount',
+        string $sortDir = 'DESC'
+    ): array {
+        return $this->bids->forAuctionPaginated($auctionId, $search, $page, $limit, $sortExpr, $sortDir);
+    }
+
+    public function dividends(
+        int $auctionId,
+        string $search = '',
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'gt.ticket_number',
+        string $sortDir = 'ASC'
+    ): array {
+        return $this->dividends->forAuctionPaginated($auctionId, $search, $page, $limit, $sortExpr, $sortDir);
     }
 
     public function find(int $id): ?array
@@ -58,6 +85,9 @@ class AuctionService
         $group = $this->groups->find((int) $data['group_id']);
         if (!$group) {
             throw new InvalidArgumentException('Chit group not found');
+        }
+        if ($group['status'] !== 'active') {
+            throw new InvalidArgumentException('Auctions can only be scheduled for an active chit group');
         }
 
         $installmentNumber = (int) $data['installment_number'];
@@ -143,6 +173,9 @@ class AuctionService
         if (!$auction) {
             throw new InvalidArgumentException('Auction not found');
         }
+        if (($auction['group_status'] ?? 'active') !== 'active') {
+            throw new InvalidArgumentException('Bids cannot be recorded for a closed or cancelled chit group');
+        }
         if ($auction['status'] !== 'scheduled') {
             throw new InvalidArgumentException('Bids can only be recorded on a scheduled auction');
         }
@@ -183,6 +216,9 @@ class AuctionService
         $auction = $this->auctions->find($auctionId);
         if (!$auction) {
             throw new InvalidArgumentException('Auction not found');
+        }
+        if (($auction['group_status'] ?? 'active') !== 'active') {
+            throw new InvalidArgumentException('Cannot finalize an auction in a closed or cancelled chit group');
         }
         if ($auction['status'] !== 'scheduled') {
             throw new InvalidArgumentException('This auction has already been finalized or cancelled');
@@ -241,5 +277,118 @@ class AuctionService
         ]);
 
         return $this->find($auctionId);
+    }
+
+    public function delete(int $id, ?int $userId, string $reason = ''): void
+    {
+        $auction = $this->auctions->find($id);
+        if (!$auction) {
+            throw new InvalidArgumentException('Auction not found');
+        }
+        if ($auction['status'] !== 'scheduled') {
+            throw new InvalidArgumentException('Completed or cancelled auctions cannot be permanently deleted. Use controlled cancellation instead.');
+        }
+        if ((int) ($auction['bids_count'] ?? 0) > 0) {
+            throw new InvalidArgumentException('Cannot delete an auction that already has bids recorded. Cancel the auction or remove bids first.');
+        }
+
+        $this->auctions->delete($id);
+        Audit::log($userId, 'delete', 'auction', $id, [
+            'group_id' => (int) $auction['group_id'],
+            'group_code' => $auction['group_code'],
+            'installment_number' => (int) $auction['installment_number'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Removed unused scheduled auction',
+        ]);
+    }
+
+    public function cancel(int $id, ?int $userId, string $reason = ''): array
+    {
+        $auction = $this->auctions->find($id);
+        if (!$auction) {
+            throw new InvalidArgumentException('Auction not found');
+        }
+        if ($auction['status'] === 'cancelled') {
+            throw new InvalidArgumentException('Auction is already cancelled');
+        }
+        if (($auction['group_status'] ?? 'active') === 'completed') {
+            throw new InvalidArgumentException('Cannot cancel an auction in a completed chit group');
+        }
+
+        $cleanReason = trim($reason);
+        if ($auction['status'] === 'scheduled') {
+            $this->auctions->cancelScheduled($id);
+            Audit::log($userId, 'cancel', 'auction', $id, [
+                'group_id' => (int) $auction['group_id'],
+                'group_code' => $auction['group_code'],
+                'installment_number' => (int) $auction['installment_number'],
+                'reason' => $cleanReason !== '' ? $cleanReason : 'Scheduled auction cancelled',
+            ]);
+            return $this->find($id);
+        }
+
+        // Completed auction: controlled reversal/cancellation with strict prize check and audit snapshot
+        if ($cleanReason === '') {
+            throw new InvalidArgumentException('A reason is required to cancel a completed auction');
+        }
+        if ((int) ($auction['active_prize_payments_count'] ?? 0) > 0) {
+            throw new InvalidArgumentException('Cannot cancel this auction because the prize has already been disbursed. Reverse the prize payment first.');
+        }
+
+        $existingDividends = $this->dividends->forAuction($id);
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            if (!empty($auction['winning_ticket_id'])) {
+                $this->tickets->resetWin($pdo, (int) $auction['winning_ticket_id']);
+            }
+            $this->bids->clearWinnerForAuction($pdo, $id);
+            $this->dividends->deleteForAuction($pdo, $id);
+            $this->auctions->cancelCompleted($pdo, $id);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'cancel_completed', 'auction', $id, [
+            'group_id' => (int) $auction['group_id'],
+            'group_code' => $auction['group_code'],
+            'installment_number' => (int) $auction['installment_number'],
+            'previous_winning_ticket_id' => $auction['winning_ticket_id'] ? (int) $auction['winning_ticket_id'] : null,
+            'previous_discount_amount' => $auction['discount_amount'],
+            'previous_prize_amount' => $auction['prize_amount'],
+            'reversed_dividends_count' => count($existingDividends),
+            'reason' => $cleanReason,
+        ]);
+
+        return $this->find($id);
+    }
+
+    public function deleteBid(int $auctionId, int $bidId, ?int $userId, string $reason = ''): void
+    {
+        $auction = $this->auctions->find($auctionId);
+        if (!$auction) {
+            throw new InvalidArgumentException('Auction not found');
+        }
+        if ($auction['status'] !== 'scheduled') {
+            throw new InvalidArgumentException('Bids can only be removed from a scheduled auction before finalization');
+        }
+
+        $bid = $this->bids->find($bidId);
+        if (!$bid || (int) $bid['auction_id'] !== $auctionId) {
+            throw new InvalidArgumentException('Bid not found for this auction');
+        }
+        if ((int) $bid['is_winner'] === 1) {
+            throw new InvalidArgumentException('Winning bids cannot be deleted');
+        }
+
+        $this->bids->delete($bidId);
+        Audit::log($userId, 'delete', 'auction_bid', $bidId, [
+            'auction_id' => $auctionId,
+            'group_ticket_id' => (int) $bid['group_ticket_id'],
+            'bid_amount' => (float) $bid['bid_amount'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Removed mistaken bid before finalization',
+        ]);
     }
 }

@@ -1,25 +1,62 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { subscribeOutboxState, syncOutbox } from '../../offline/sync';
+import {
+  BrandPeopleIcon,
+  HomeIcon,
+  MembersIcon,
+  GroupsIcon,
+  RupeeIcon,
+  GavelIcon,
+  GiftIcon,
+  SettingsIcon,
+  LogoutIcon,
+  SidebarWave,
+} from '../ThemeIcons';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', end: true },
-  { to: '/members', label: 'Members' },
-  { to: '/groups', label: 'Chit Groups' },
-  { to: '/collections', label: 'Collections' },
-  { to: '/auctions', label: 'Auctions' },
-  { to: '/prize-payments', label: 'Prize Payments' },
-  { to: '/reports', label: 'Reports & Settings' },
+  { to: '/', label: 'Dashboard', end: true, Icon: HomeIcon },
+  { to: '/members', label: 'Members', Icon: MembersIcon },
+  { to: '/groups', label: 'Chit Groups', Icon: GroupsIcon },
+  { to: '/collections', label: 'Collections', Icon: RupeeIcon },
+  { to: '/auctions', label: 'Auctions', Icon: GavelIcon },
+  { to: '/prize-payments', label: 'Prize Payments', Icon: GiftIcon },
+  { to: '/reports', label: 'Reports & Settings', Icon: SettingsIcon },
 ];
 
 export default function AppLayout() {
   const { user, logout } = useAuth();
+  const { companyName } = useCompanySettings();
   const isOnline = useOnlineStatus();
   const location = useLocation();
   const [outboxState, setOutboxState] = useState({ pendingCount: 0, failedCount: 0 });
   const [menuOpen, setMenuOpen] = useState(false);
+  const shellRef = useRef(null);
+  const topbarRef = useRef(null);
+
+  useEffect(() => {
+    const shellEl = shellRef.current;
+    const topbarEl = topbarRef.current;
+    if (!shellEl || !topbarEl) return;
+
+    const updateTopbarHeight = () => {
+      shellEl.style.setProperty('--topbar-height', `${topbarEl.offsetHeight}px`);
+    };
+
+    updateTopbarHeight();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateTopbarHeight);
+      observer.observe(topbarEl);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', updateTopbarHeight);
+    return () => window.removeEventListener('resize', updateTopbarHeight);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = subscribeOutboxState(({ pendingCount, failedCount }) => {
@@ -34,21 +71,30 @@ export default function AppLayout() {
   }, [location.pathname]);
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" ref={shellRef}>
       {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} />}
       <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
-        <div className="brand">Chit Fund Manager</div>
+        <div className="brand">
+          <span className="brand-icon">
+            <BrandPeopleIcon size={22} />
+          </span>
+          <span>{companyName}</span>
+        </div>
         <nav>
-          {NAV_ITEMS.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end}>
-              {item.label}
+          {NAV_ITEMS.map(({ to, label, end, Icon }) => (
+            <NavLink key={to} to={to} end={end}>
+              <span className="sidebar-nav-icon">
+                <Icon size={18} />
+              </span>
+              <span>{label}</span>
             </NavLink>
           ))}
         </nav>
+        <SidebarWave />
       </aside>
       <div className="main-content">
-        <header className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <header className="topbar" ref={topbarRef}>
+          <div className="topbar-left">
             <button
               type="button"
               className="btn btn-secondary mobile-menu-btn"
@@ -57,25 +103,30 @@ export default function AppLayout() {
             >
               ☰ Menu
             </button>
+            <span className="topbar-company">{companyName}</span>
             <span className={`status-pill ${isOnline ? '' : 'offline'}`}>
+              <span className="status-dot" />
               {isOnline ? 'Online' : 'Offline'}
             </span>
             {outboxState.pendingCount > 0 && (
               <Link to="/collections" className="status-pill pending">
+                <span className="status-dot" />
                 {outboxState.pendingCount} Pending Sync
               </Link>
             )}
             {outboxState.failedCount > 0 && (
               <Link to="/collections" className="status-pill offline">
+                <span className="status-dot" />
                 {outboxState.failedCount} Failed / Needs Attention
               </Link>
             )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span>
+          <div className="topbar-right">
+            <span className="topbar-user">
               {user?.name} <span className="badge">{user?.role}</span>
             </span>
-            <button className="btn btn-secondary" onClick={logout}>
+            <button className="btn" onClick={logout}>
+              <LogoutIcon size={15} />
               Logout
             </button>
           </div>

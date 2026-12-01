@@ -92,11 +92,28 @@ class BackupService
     public function path(string $filename): string
     {
         $safeName = basename($filename);
+        if (!str_ends_with(strtolower($safeName), '.zip')) {
+            throw new InvalidArgumentException('Invalid backup filename');
+        }
         $path = $this->backupDir . '/' . $safeName;
         if (!is_file($path)) {
             throw new InvalidArgumentException('Backup file not found');
         }
         return $path;
+    }
+
+    public function delete(string $filename, ?int $userId, string $reason = ''): void
+    {
+        $path = $this->path($filename);
+        $safeName = basename($path);
+        if (!@unlink($path)) {
+            throw new RuntimeException('Could not delete backup file');
+        }
+
+        Audit::log($userId, 'delete', 'backup', null, [
+            'filename' => $safeName,
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Backup file deleted by owner',
+        ]);
     }
 
     /** Validates an uploaded backup and returns a preview (no changes made). */

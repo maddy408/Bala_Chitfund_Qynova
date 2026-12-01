@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Config\Database;
 use App\Helpers\Audit;
 use App\Repositories\ChitGroupRepository;
 use InvalidArgumentException;
@@ -12,9 +13,19 @@ class ChitGroupService
     {
     }
 
-    public function list(): array
+    public function list(
+        array $filters = [],
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'g.created_at',
+        string $sortDir = 'DESC'
+    ): array {
+        return $this->groups->paginate($filters, $page, $limit, $sortExpr, $sortDir);
+    }
+
+    public function options(): array
     {
-        return $this->groups->all();
+        return $this->groups->options();
     }
 
     public function find(int $id): ?array
@@ -76,6 +87,56 @@ class ChitGroupService
         }
         $this->groups->update($id, $data);
         Audit::log($userId, 'update', 'chit_group', $id);
+        return $this->groups->find($id);
+    }
+
+    public function delete(int $id, ?int $userId, string $reason = ''): void
+    {
+        $group = $this->groups->find($id);
+        if (!$group) {
+            throw new InvalidArgumentException('Chit group not found');
+        }
+        if (!$group['can_delete']) {
+            throw new InvalidArgumentException('Cannot delete chit group because it has allocated tickets or auctions. Cancel the group instead if no active transactions exist.');
+        }
+
+        $this->groups->delete($id);
+        Audit::log($userId, 'delete', 'chit_group', $id, [
+            'group_code' => $group['group_code'],
+            'name' => $group['name'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Removed unused chit group',
+        ]);
+    }
+
+    public function cancel(int $id, ?int $userId, string $reason = ''): array
+    {
+        $group = $this->groups->find($id);
+        if (!$group) {
+            throw new InvalidArgumentException('Chit group not found');
+        }
+        if ($group['status'] !== 'active') {
+            throw new InvalidArgumentException("Only active chit groups can be cancelled (current status: {$group['status']})");
+        }
+        if ($group['completed_auctions_count'] > 0 || $group['active_payments_count'] > 0) {
+            throw new InvalidArgumentException('Cannot cancel chit group because it has completed auctions or active payment records.');
+        }
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $this->groups->cancel($pdo, $id);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'cancel', 'chit_group', $id, [
+            'group_code' => $group['group_code'],
+            'name' => $group['name'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Cancelled by owner',
+        ]);
+
         return $this->groups->find($id);
     }
 }

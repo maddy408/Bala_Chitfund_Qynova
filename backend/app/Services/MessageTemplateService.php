@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Config\Database;
 use App\Helpers\Audit;
+use App\Helpers\Paginator;
+use App\Helpers\Validator;
 use App\Repositories\AppSettingsRepository;
 use App\Repositories\InstallmentRepository;
 use InvalidArgumentException;
@@ -78,6 +80,30 @@ class MessageTemplateService
         throw new InvalidArgumentException('Template not found');
     }
 
+    public function resetTemplate(string $key, ?int $userId, string $reason = ''): array
+    {
+        if (!isset(self::DEFAULTS[$key])) {
+            throw new InvalidArgumentException('Unknown template key');
+        }
+        $override = $this->settings->get(self::SETTING_PREFIX . $key);
+        if ($override === null) {
+            throw new InvalidArgumentException('This template is already using the default text');
+        }
+
+        $this->settings->delete(self::SETTING_PREFIX . $key);
+        Audit::log($userId, 'reset_template', 'app_settings', null, [
+            'template_key' => $key,
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Reset template to default',
+        ]);
+
+        foreach ($this->list() as $row) {
+            if ($row['key'] === $key) {
+                return $row;
+            }
+        }
+        throw new InvalidArgumentException('Template not found');
+    }
+
     /**
      * Builds the final message text + wa.me link for one template + context.
      * Always computes the REAL remaining balance server-side — never trusts
@@ -90,7 +116,7 @@ class MessageTemplateService
             throw new InvalidArgumentException('Unknown template key');
         }
 
-        $companyName = $this->settings->get('company_name', 'Chit Fund Manager');
+        $companyName = $this->settings->getCompanyName();
         $params = ['company_name' => $companyName];
         $phone = null;
 
@@ -166,12 +192,89 @@ class MessageTemplateService
 
         $template = $this->settings->get(self::SETTING_PREFIX . $key) ?? self::DEFAULTS[$key]['text'];
         $text = $this->render($template, $params);
+        $waLink = ($phone !== null && Validator::validatePhone($phone, true) === null)
+            ? $this->buildWaLink($phone, $text)
+            : null;
 
         return [
             'text' => $text,
             'phone' => $phone,
-            'wa_link' => $phone ? $this->buildWaLink($phone, $text) : null,
+            'wa_link' => $waLink,
         ];
+    }
+
+    public function paginateLogs(
+        array $filters,
+        int $page,
+        int $limit,
+        string $sortExpr = 'ml.created_at',
+        string $sortDir = 'DESC'
+    ): array {
+        $pdo = Database::connection();
+        $offset = ($page - 1) * $limit;
+
+        $where = [];
+        $params = [];
+
+        if (!empty($filters['template_key']) && $filters['template_key'] !== 'all') {
+            $where[] = 'ml.template_key = :template_key';
+            $params['template_key'] = $filters['template_key'];
+        }
+        if (!empty($filters['status']) && $filters['status'] !== 'all') {
+            $where[] = 'ml.status = :status';
+            $params['status'] = $filters['status'];
+        }
+
+        $search = trim((string) ($filters['search'] ?? ''));
+        $needsJoinsForCount = false;
+        if ($search !== '') {
+            $like = "%$search%";
+            $where[] = '(m.name LIKE :s1 OR m.member_code LIKE :s2 OR ml.phone LIKE :s3 OR ml.message_text LIKE :s4 OR ml.template_key LIKE :s5 OR g.name LIKE :s6)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $params['s4'] = $like;
+            $params['s5'] = $like;
+            $params['s6'] = $like;
+            $needsJoinsForCount = true;
+        }
+
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+        $countJoins = $needsJoinsForCount
+            ? 'JOIN members m ON m.id = ml.member_id LEFT JOIN group_tickets gt ON gt.id = ml.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id'
+            : '';
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM message_logs ml $countJoins $whereSql");
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
+        }
+
+        $sql = "SELECT ml.id, ml.member_id, ml.group_ticket_id, ml.template_key, ml.message_text,
+                       ml.phone, ml.status, ml.created_at,
+                       m.name AS member_name, m.member_code,
+                       gt.ticket_number, g.name AS group_name, g.group_code,
+                       u.name AS sent_by_name
+                FROM message_logs ml
+                JOIN members m ON m.id = ml.member_id
+                LEFT JOIN group_tickets gt ON gt.id = ml.group_ticket_id
+                LEFT JOIN chit_groups g ON g.id = gt.group_id
+                LEFT JOIN users u ON u.id = ml.created_by
+                $whereSql
+                ORDER BY $sortExpr $sortDir, ml.id DESC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        Paginator::bindAndExecute($stmt, $params, $limit, $offset);
+
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$row) {
+            $row['template_label'] = self::DEFAULTS[$row['template_key']]['label'] ?? $row['template_key'];
+        }
+
+        return ['data' => $rows, 'total' => $total];
     }
 
     public function logSent(array $data, ?int $userId): void
@@ -190,6 +293,25 @@ class MessageTemplateService
             'created_by' => $userId,
         ]);
         Audit::log($userId, 'whatsapp_send', 'message_log', null, ['template_key' => $data['template_key']]);
+    }
+
+    public function deleteLog(int $id, ?int $userId, string $reason = ''): void
+    {
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare('SELECT * FROM message_logs WHERE id = :id');
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            throw new InvalidArgumentException('Notification log not found');
+        }
+
+        $pdo->prepare('DELETE FROM message_logs WHERE id = :id')->execute(['id' => $id]);
+        Audit::log($userId, 'delete', 'message_log', $id, [
+            'member_id' => (int) $row['member_id'],
+            'template_key' => $row['template_key'],
+            'phone' => $row['phone'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Deleted notification log',
+        ]);
     }
 
     private function render(string $template, array $params): string

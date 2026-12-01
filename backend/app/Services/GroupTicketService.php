@@ -20,9 +20,15 @@ class GroupTicketService
     ) {
     }
 
-    public function list(int $groupId): array
-    {
-        return $this->tickets->forGroup($groupId);
+    public function list(
+        int $groupId,
+        array $filters = [],
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'gt.ticket_number',
+        string $sortDir = 'ASC'
+    ): array {
+        return $this->tickets->forGroupPaginated($groupId, $filters, $page, $limit, $sortExpr, $sortDir);
     }
 
     public function allocate(int $groupId, array $data, ?int $userId): array
@@ -96,5 +102,56 @@ class GroupTicketService
         Audit::log($userId, 'allocate', 'group_ticket', $ticketId, ['group_id' => $groupId, 'ticket_number' => $ticketNumber]);
 
         return $this->tickets->find($ticketId);
+    }
+
+    public function delete(int $groupId, int $ticketId, ?int $userId, string $reason = ''): void
+    {
+        $group = $this->groups->find($groupId);
+        if (!$group) {
+            throw new InvalidArgumentException('Chit group not found');
+        }
+        if ($group['status'] !== 'active') {
+            throw new InvalidArgumentException('Tickets can only be removed from an active chit group');
+        }
+
+        $ticket = $this->tickets->find($ticketId);
+        if (!$ticket || (int) $ticket['group_id'] !== $groupId) {
+            throw new InvalidArgumentException('Ticket not found in this chit group');
+        }
+        if ($ticket['status'] !== 'active') {
+            throw new InvalidArgumentException("Cannot remove a ticket with status '{$ticket['status']}'");
+        }
+
+        $deps = $this->tickets->dependencyCounts($ticketId);
+        if ($deps['payments'] > 0 || $deps['paid_installments'] > 0) {
+            throw new InvalidArgumentException('Cannot remove ticket because it has recorded installment payments.');
+        }
+        if ($deps['bids'] > 0) {
+            throw new InvalidArgumentException('Cannot remove ticket because it has recorded auction bids.');
+        }
+        if ($deps['dividends'] > 0) {
+            throw new InvalidArgumentException('Cannot remove ticket because it has recorded auction dividends.');
+        }
+
+        $member = $this->members->find((int) $ticket['member_id']);
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $this->tickets->deleteWithInstallments($pdo, $ticketId);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'delete', 'group_ticket', $ticketId, [
+            'group_id' => $groupId,
+            'group_code' => $group['group_code'],
+            'ticket_number' => (int) $ticket['ticket_number'],
+            'member_id' => (int) $ticket['member_id'],
+            'member_name' => $member['name'] ?? null,
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Removed unutilized ticket allocation',
+        ]);
     }
 }

@@ -3,40 +3,114 @@
 namespace App\Repositories;
 
 use App\Config\Database;
+use App\Helpers\Paginator;
+use PDO;
 
 class MemberRepository
 {
-    public function paginate(string $search, int $page, int $perPage): array
-    {
+    public function paginate(
+        string $search,
+        int $page,
+        int $limit,
+        string $sortExpr = 'm.name',
+        string $sortDir = 'ASC',
+        ?int $isActive = 1,
+        ?int $cursor = null
+    ): array {
         $pdo = Database::connection();
-        $offset = ($page - 1) * $perPage;
-        $like = "%$search%";
+        $offset = ($page - 1) * $limit;
 
-        $where = $search !== ''
-            ? 'WHERE is_active = 1 AND (name LIKE :s1 OR phone LIKE :s2 OR member_code LIKE :s3)'
-            : 'WHERE is_active = 1';
+        $whereParts = [];
+        $params = [];
 
-        $countSql = "SELECT COUNT(*) FROM members $where";
-        $countStmt = $pdo->prepare($countSql);
-        if ($search !== '') {
-            $countStmt->execute(['s1' => $like, 's2' => $like, 's3' => $like]);
-        } else {
-            $countStmt->execute();
+        if ($isActive !== null) {
+            $whereParts[] = 'm.is_active = :is_active';
+            $params['is_active'] = $isActive;
         }
+
+        if ($search !== '') {
+            $like = "%$search%";
+            $whereParts[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR m.member_code LIKE :s3 OR m.email LIKE :s4)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $params['s4'] = $like;
+        }
+
+        $whereSql = $whereParts ? ('WHERE ' . implode(' AND ', $whereParts)) : '';
+
+        $countSql = "SELECT COUNT(*) FROM members m $whereSql";
+        $countStmt = $pdo->prepare($countSql);
+        $countStmt->execute($params);
         $total = (int) $countStmt->fetchColumn();
 
-        $sql = "SELECT * FROM members $where ORDER BY name ASC LIMIT :limit OFFSET :offset";
-        $stmt = $pdo->prepare($sql);
-        if ($search !== '') {
-            $stmt->bindValue('s1', $like);
-            $stmt->bindValue('s2', $like);
-            $stmt->bindValue('s3', $like);
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
         }
-        $stmt->bindValue('limit', $perPage, \PDO::PARAM_INT);
-        $stmt->bindValue('offset', $offset, \PDO::PARAM_INT);
-        $stmt->execute();
 
-        return ['data' => $stmt->fetchAll(), 'total' => $total];
+        if ($cursor !== null && $cursor > 0) {
+            $cmp = $sortDir === 'ASC' ? '>' : '<';
+            $cursorWhere = $whereParts;
+            $cursorWhere[] = "m.id $cmp :cursor";
+            $cursorParams = $params;
+            $cursorParams['cursor'] = $cursor;
+            $cursorSqlWhere = 'WHERE ' . implode(' AND ', $cursorWhere);
+
+            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.email, m.is_active, m.created_at
+                    FROM members m
+                    $cursorSqlWhere
+                    ORDER BY m.id $sortDir
+                    LIMIT :limit";
+            $stmt = $pdo->prepare($sql);
+            foreach ($cursorParams as $k => $v) {
+                $stmt->bindValue($k, $v, is_int($v) ? PDO::PARAM_INT : PDO::PARAM_STR);
+            }
+            $stmt->bindValue('limit', $limit, PDO::PARAM_INT);
+            $stmt->execute();
+            return ['data' => $this->attachFlags($stmt->fetchAll()), 'total' => $total];
+        }
+
+        if ($offset >= 500) {
+            // Deferred join: scan only the index for IDs, then fetch row columns for the final page.
+            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.email, m.is_active, m.created_at
+                    FROM members m
+                    JOIN (
+                        SELECT m.id
+                        FROM members m
+                        $whereSql
+                        ORDER BY $sortExpr $sortDir, m.id $sortDir
+                        LIMIT :limit OFFSET :offset
+                    ) page_ids ON page_ids.id = m.id
+                    ORDER BY $sortExpr $sortDir, m.id $sortDir";
+        } else {
+            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.email, m.is_active, m.created_at
+                    FROM members m
+                    $whereSql
+                    ORDER BY $sortExpr $sortDir, m.id $sortDir
+                    LIMIT :limit OFFSET :offset";
+        }
+
+        $stmt = $pdo->prepare($sql);
+        Paginator::bindAndExecute($stmt, $params, $limit, $offset);
+
+        return ['data' => $this->attachFlags($stmt->fetchAll()), 'total' => $total];
+    }
+
+    public function options(string $search = ''): array
+    {
+        $pdo = Database::connection();
+        $params = [];
+        $where = 'WHERE is_active = 1';
+        if ($search !== '') {
+            $like = "%$search%";
+            $where .= ' AND (name LIKE :s1 OR phone LIKE :s2 OR member_code LIKE :s3)';
+            $params = ['s1' => $like, 's2' => $like, 's3' => $like];
+        }
+        $stmt = $pdo->prepare(
+            "SELECT id, member_code, name, phone FROM members $where ORDER BY name ASC"
+        );
+        $stmt->execute($params);
+        return $stmt->fetchAll();
     }
 
     public function find(int $id): ?array
@@ -44,7 +118,10 @@ class MemberRepository
         $stmt = Database::connection()->prepare('SELECT * FROM members WHERE id = :id');
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch();
-        return $row ?: null;
+        if (!$row) {
+            return null;
+        }
+        return $this->attachFlags([$row])[0];
     }
 
     public function nextMemberCode(): string
@@ -130,6 +207,99 @@ class MemberRepository
             ->execute(['id' => $id]);
     }
 
+    public function activate(int $id): void
+    {
+        Database::connection()
+            ->prepare('UPDATE members SET is_active = 1, updated_at = NOW() WHERE id = :id')
+            ->execute(['id' => $id]);
+    }
+
+    public function delete(int $id): void
+    {
+        Database::connection()
+            ->prepare('DELETE FROM members WHERE id = :id')
+            ->execute(['id' => $id]);
+    }
+
+    /**
+     * Attaches participation and financial history counts plus can_delete / can_deactivate flags.
+     */
+    private function attachFlags(array $rows): array
+    {
+        if (empty($rows)) {
+            return $rows;
+        }
+
+        $pdo = Database::connection();
+        $ids = array_values(array_unique(array_map(fn ($r) => (int) $r['id'], $rows)));
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+
+        $fetchMap = function (string $sql) use ($pdo, $ids): array {
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($ids);
+            $map = [];
+            foreach ($stmt->fetchAll() as $row) {
+                $map[(int) $row['member_id']] = (int) $row['cnt'];
+            }
+            return $map;
+        };
+
+        $tickets = $fetchMap("SELECT member_id, COUNT(*) AS cnt FROM group_tickets WHERE member_id IN ($placeholders) GROUP BY member_id");
+        $payments = $fetchMap("SELECT member_id, COUNT(*) AS cnt FROM payments WHERE member_id IN ($placeholders) GROUP BY member_id");
+        $bids = $fetchMap("SELECT gt.member_id, COUNT(*) AS cnt FROM auction_bids b JOIN group_tickets gt ON gt.id = b.group_ticket_id WHERE gt.member_id IN ($placeholders) GROUP BY gt.member_id");
+        $activeTickets = $fetchMap(
+            "SELECT gt.member_id, COUNT(*) AS cnt
+             FROM group_tickets gt
+             JOIN chit_groups g ON g.id = gt.group_id
+             WHERE gt.member_id IN ($placeholders) AND g.status = 'active' AND gt.status IN ('active', 'won')
+             GROUP BY gt.member_id"
+        );
+        $unpaidInstallments = $fetchMap(
+            "SELECT gt.member_id, COUNT(*) AS cnt
+             FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             JOIN chit_groups g ON g.id = gt.group_id
+             WHERE gt.member_id IN ($placeholders) AND g.status != 'cancelled' AND i.status IN ('pending', 'partial', 'overdue')
+             GROUP BY gt.member_id"
+        );
+        $undisbursedWins = $fetchMap(
+            "SELECT gt.member_id, COUNT(*) AS cnt
+             FROM auctions a
+             JOIN group_tickets gt ON gt.id = a.winning_ticket_id
+             WHERE gt.member_id IN ($placeholders) AND a.status = 'completed'
+               AND NOT EXISTS (
+                   SELECT 1 FROM payments p
+                   WHERE p.auction_id = a.id AND p.payment_type = 'prize' AND p.status = 'completed'
+               )
+             GROUP BY gt.member_id"
+        );
+
+        foreach ($rows as &$row) {
+            $id = (int) $row['id'];
+            $tCount = $tickets[$id] ?? 0;
+            $pCount = $payments[$id] ?? 0;
+            $bCount = $bids[$id] ?? 0;
+            $aCount = $activeTickets[$id] ?? 0;
+            $uCount = $unpaidInstallments[$id] ?? 0;
+            $wCount = $undisbursedWins[$id] ?? 0;
+
+            $hasHistory = ($tCount > 0 || $pCount > 0 || $bCount > 0);
+            $hasActiveParticipation = ($aCount > 0 || $uCount > 0 || $wCount > 0);
+            $isActive = (bool) (int) ($row['is_active'] ?? 1);
+
+            $row['tickets_count'] = $tCount;
+            $row['payments_count'] = $pCount;
+            $row['active_tickets_count'] = $aCount;
+            $row['unpaid_installments_count'] = $uCount;
+            $row['has_financial_history'] = $hasHistory;
+            $row['has_active_participation'] = $hasActiveParticipation;
+            $row['can_delete'] = !$hasHistory;
+            $row['can_deactivate'] = $isActive && !$hasActiveParticipation;
+        }
+
+        return $rows;
+    }
+
     public function findByClientUuid(string $uuid): ?array
     {
         $stmt = Database::connection()->prepare('SELECT * FROM members WHERE client_uuid = :u');
@@ -138,11 +308,9 @@ class MemberRepository
         return $row ?: null;
     }
 
-    public function ledger(int $memberId): array
+    public function ledgerTickets(int $memberId): array
     {
-        $pdo = Database::connection();
-
-        $tickets = $pdo->prepare(
+        $tickets = Database::connection()->prepare(
             'SELECT gt.id, gt.ticket_number, gt.status, g.id AS group_id, g.name AS group_name, g.group_code,
                     g.chit_value, g.monthly_installment
              FROM group_tickets gt
@@ -151,9 +319,81 @@ class MemberRepository
              ORDER BY g.name, gt.ticket_number'
         );
         $tickets->execute(['member_id' => $memberId]);
+        return $tickets->fetchAll();
+    }
+
+    public function ledgerPaymentsPaginate(
+        int $memberId,
+        array $filters,
+        int $page,
+        int $limit,
+        string $sortExpr = 'p.payment_date',
+        string $sortDir = 'DESC'
+    ): array {
+        $pdo = Database::connection();
+        $offset = ($page - 1) * $limit;
+
+        $where = ['p.member_id = :member_id'];
+        $params = ['member_id' => $memberId];
+
+        if (!empty($filters['payment_type'])) {
+            $where[] = 'p.payment_type = :payment_type';
+            $params['payment_type'] = $filters['payment_type'];
+        }
+        if (!empty($filters['payment_mode'])) {
+            $where[] = 'p.payment_mode = :payment_mode';
+            $params['payment_mode'] = $filters['payment_mode'];
+        }
+
+        $search = trim((string) ($filters['search'] ?? ''));
+        $needsGroupJoinForCount = false;
+        if ($search !== '') {
+            $like = "%$search%";
+            $where[] = '(p.receipt_number LIKE :s1 OR p.transaction_reference LIKE :s2 OR g.name LIKE :s3 OR g.group_code LIKE :s4)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $params['s4'] = $like;
+            $needsGroupJoinForCount = true;
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $countJoin = $needsGroupJoinForCount
+            ? 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id'
+            : '';
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM payments p $countJoin $whereSql");
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
+        }
+
+        $sql = "SELECT p.id, p.payment_type, p.amount, p.payment_mode, p.transaction_reference,
+                       p.payment_date, p.receipt_number, p.status, p.created_at,
+                       gt.ticket_number, g.name AS group_name, g.group_code
+                FROM payments p
+                LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
+                LEFT JOIN chit_groups g ON g.id = gt.group_id
+                $whereSql
+                ORDER BY $sortExpr $sortDir, p.id $sortDir
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        Paginator::bindAndExecute($stmt, $params, $limit, $offset);
+
+        return ['data' => $stmt->fetchAll(), 'total' => $total];
+    }
+
+    public function ledger(int $memberId): array
+    {
+        $pdo = Database::connection();
 
         $payments = $pdo->prepare(
-            'SELECT p.*, gt.ticket_number, g.name AS group_name
+            'SELECT p.id, p.payment_type, p.amount, p.payment_mode, p.transaction_reference,
+                    p.payment_date, p.receipt_number, p.status, p.created_at,
+                    gt.ticket_number, g.name AS group_name, g.group_code
              FROM payments p
              LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
              LEFT JOIN chit_groups g ON g.id = gt.group_id
@@ -163,7 +403,7 @@ class MemberRepository
         $payments->execute(['member_id' => $memberId]);
 
         return [
-            'tickets' => $tickets->fetchAll(),
+            'tickets' => $this->ledgerTickets($memberId),
             'payments' => $payments->fetchAll(),
         ];
     }

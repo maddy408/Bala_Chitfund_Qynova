@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useCompanySettings } from '../context/CompanySettingsContext';
 
 export default function Login() {
   const { login } = useAuth();
+  const { companyName } = useCompanySettings();
   const navigate = useNavigate();
   const [form, setForm] = useState({ username: '', password: '' });
   const [error, setError] = useState('');
@@ -25,8 +27,8 @@ export default function Login() {
 
   return (
     <div className="login-wrap">
-      <form className="login-card" onSubmit={handleSubmit}>
-        <h1>Chit Fund Manager</h1>
+      <form className="login-card compact-form" onSubmit={handleSubmit}>
+        <h1>{companyName}</h1>
         <p className="subtitle">Sign in with your staff account</p>
 
         {error && <div className="banner-error">{error}</div>}
@@ -51,7 +53,7 @@ export default function Login() {
           />
         </div>
 
-        <button className="btn btn-block" type="submit" disabled={submitting}>
+        <button className="btn btn-block" style={{ marginTop: 4 }} type="submit" disabled={submitting}>
           {submitting ? 'Signing in...' : 'Sign In'}
         </button>
       </form>

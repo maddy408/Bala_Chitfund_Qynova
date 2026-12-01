@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Core\Controller;
 use App\Core\Request;
 use App\Core\Response;
+use App\Helpers\Paginator;
 use App\Services\GroupTicketService;
 use InvalidArgumentException;
 
@@ -19,7 +20,28 @@ class GroupTicketController extends Controller
 
     public function index(Request $request): void
     {
-        Response::success($this->service->list((int) $request->params['groupId']));
+        $p = Paginator::fromRequest($request, [
+            'ticket_number' => 'gt.ticket_number',
+            'member_name' => 'm.name',
+            'status' => 'gt.status',
+            'allocated_at' => 'gt.allocated_at',
+        ], 'ticket_number', 'ASC');
+
+        $status = trim((string) $request->input('status', ''));
+        if ($status !== '' && !in_array($status, ['active', 'won', 'completed', 'all'], true)) {
+            $status = '';
+        }
+
+        $result = $this->service->list(
+            (int) $request->params['groupId'],
+            ['search' => $p['search'], 'status' => $status],
+            $p['page'],
+            $p['limit'],
+            $p['sort_expr'],
+            $p['sort_dir']
+        );
+
+        Response::success(Paginator::format($result['data'], $result['total'], $p['page'], $p['limit']));
     }
 
     public function store(Request $request): void
@@ -35,5 +57,23 @@ class GroupTicketController extends Controller
         }
 
         Response::success($ticket, 'Ticket allocated', 201);
+    }
+
+    public function destroy(Request $request): void
+    {
+        $reason = trim((string) $request->input('reason', ''));
+        try {
+            $this->service->delete(
+                (int) $request->params['groupId'],
+                (int) $request->params['ticketId'],
+                $request->user['user_id'] ?? null,
+                $reason
+            );
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success(null, 'Ticket removed');
     }
 }

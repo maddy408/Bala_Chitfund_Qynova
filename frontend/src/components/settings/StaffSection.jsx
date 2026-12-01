@@ -1,0 +1,292 @@
+import { useEffect, useState, useCallback } from 'react';
+import { api } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { MembersIcon, PlusIcon } from '../ThemeIcons';
+import SectionCard from './SectionCard';
+import StaffFormModal from './StaffFormModal';
+import ConfirmDialog from '../ConfirmDialog';
+import Pagination from '../Pagination';
+import SortableTh from '../SortableTh';
+import CachedDataBanner from '../CachedDataBanner';
+import { usePaginatedParams } from '../../hooks/usePaginatedParams';
+
+export default function StaffSection() {
+  const { user: currentUser } = useAuth();
+  const {
+    page,
+    limit,
+    searchInput,
+    setSearchInput,
+    sortBy,
+    sortDir,
+    filters,
+    setPage,
+    setLimit,
+    setFilter,
+    setSort,
+    buildQuery,
+  } = usePaginatedParams({
+    defaultSortBy: 'name',
+    defaultSortDir: 'asc',
+    defaultLimit: 10,
+    defaultFilters: { role: '', status: '' },
+  });
+
+  const [users, setUsers] = useState([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
+  const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [bannerSuccess, setBannerSuccess] = useState('');
+  const [togglingId, setTogglingId] = useState(null);
+  // undefined = closed, null = creating new staff, object = editing existing staff
+  const [modalStaff, setModalStaff] = useState(undefined);
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'deactivate'|'activate', staff }
+
+  const queryStr = buildQuery();
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api
+      .getWithMeta(`/users?${queryStr}`)
+      .then(({ data, fromCache, cachedAt }) => {
+        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
+          setPage(data.pagination.total_pages);
+          return;
+        }
+        setUsers(data.items || []);
+        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setCacheInfo({ fromCache, cachedAt });
+        setError('');
+      })
+      .catch((err) => setError(err.message || 'Failed to load staff accounts'))
+      .finally(() => setLoading(false));
+  }, [queryStr, page, limit, setPage]);
+
+  useEffect(load, [load]);
+
+  async function handleToggleActive(staffMember) {
+    const currentlyActive = Boolean(Number(staffMember.is_active));
+    setConfirmAction({
+      type: currentlyActive ? 'deactivate' : 'activate',
+      staff: staffMember,
+    });
+  }
+
+  async function executeStaffAction(reason) {
+    if (!confirmAction) return;
+    const { type, staff } = confirmAction;
+    setError('');
+    setTogglingId(staff.id);
+    try {
+      if (type === 'delete') {
+        await api.delete(`/users/${staff.id}`, { reason });
+        setBannerSuccess(`User "${staff.name}" (${staff.username}) was deleted.`);
+      } else if (type === 'deactivate') {
+        await api.post(`/users/${staff.id}/deactivate`, { reason });
+        setBannerSuccess(`User "${staff.name}" (${staff.username}) was deactivated.`);
+      } else if (type === 'activate') {
+        await api.post(`/users/${staff.id}/activate`, { reason });
+        setBannerSuccess(`User "${staff.name}" (${staff.username}) was activated.`);
+      }
+      setConfirmAction(null);
+      load();
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  function handleSaved() {
+    setModalStaff(undefined);
+    load();
+  }
+
+  return (
+    <SectionCard
+      id="section-staff"
+      title="Staff Management"
+      description="Create accounts, update roles, and activate or deactivate staff access."
+      icon={MembersIcon}
+      action={
+        <button
+          type="button"
+          className="btn btn-on-header"
+          onClick={() => setModalStaff(null)}
+        >
+          <PlusIcon size={15} />
+          <span>Add Staff</span>
+        </button>
+      }
+    >
+      <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
+      {error && <div className="banner-error">{error}</div>}
+      {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
+
+      <div className="list-toolbar compact-form">
+        <div className="field list-toolbar-search">
+          <label>Search</label>
+          <input
+            placeholder="Search name, username, email or phone..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+        </div>
+        <div className="field list-toolbar-filter">
+          <label>Role</label>
+          <select value={filters.role} onChange={(e) => setFilter('role', e.target.value)}>
+            <option value="">All Roles</option>
+            <option value="owner">Owner</option>
+            <option value="staff">Staff</option>
+          </select>
+        </div>
+        <div className="field list-toolbar-filter">
+          <label>Status</label>
+          <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
+            <option value="">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="empty-state">Loading staff accounts...</div>
+      ) : users.length === 0 ? (
+        <div className="empty-state">No staff accounts found.</div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <SortableTh label="Name" column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <SortableTh label="Username" column="username" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <SortableTh label="Role" column="role" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <SortableTh label="Status" column="is_active" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => {
+                const isSelf = Number(u.id) === Number(currentUser?.id);
+                const isActive = Boolean(Number(u.is_active));
+                const isOwner = u.role === 'owner';
+                const isBusy = togglingId === u.id;
+
+                return (
+                  <tr key={u.id}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 600 }}>{u.name}</span>
+                        {isSelf && <span className="badge">You</span>}
+                      </div>
+                    </td>
+                    <td>
+                      <code>{u.username}</code>
+                    </td>
+                    <td>
+                      <span className={`badge ${isOwner ? 'badge-owner' : 'badge-staff'}`}>
+                        {isOwner ? 'Owner' : 'Staff'}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={`badge badge-with-dot ${isActive ? 'badge-success' : 'badge-neutral'}`}
+                      >
+                        <span className="badge-dot" aria-hidden="true" />
+                        {isActive ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setModalStaff(u)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${isActive ? 'btn-danger-outline' : 'btn-success-outline'}`}
+                          disabled={isSelf || isBusy || (isActive && Boolean(u.is_last_active_owner))}
+                          title={
+                            isSelf
+                              ? 'You cannot deactivate your own account'
+                              : isActive && u.is_last_active_owner
+                                ? 'Cannot deactivate the last active owner'
+                                : undefined
+                          }
+                          onClick={() => handleToggleActive(u)}
+                        >
+                          {isBusy ? 'Updating...' : isActive ? 'Deactivate' : 'Activate'}
+                        </button>
+                        {!isSelf && Boolean(u.can_delete) && (
+                          <button
+                            type="button"
+                            className="btn btn-danger-outline btn-sm"
+                            disabled={isBusy}
+                            onClick={() => setConfirmAction({ type: 'delete', staff: u })}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Pagination
+        page={pagination.page}
+        limit={pagination.limit}
+        totalRecords={pagination.total_records}
+        totalPages={pagination.total_pages}
+        onPageChange={setPage}
+        onLimitChange={setLimit}
+        disabled={loading}
+      />
+
+      {modalStaff !== undefined && (
+        <StaffFormModal
+          staff={modalStaff}
+          isSelf={Boolean(modalStaff && Number(modalStaff.id) === Number(currentUser?.id))}
+          onClose={() => setModalStaff(undefined)}
+          onSaved={handleSaved}
+        />
+      )}
+
+      {confirmAction && (
+        <ConfirmDialog
+          title={
+            confirmAction.type === 'delete'
+              ? 'Delete User Account'
+              : confirmAction.type === 'deactivate'
+                ? 'Deactivate User Account'
+                : 'Activate User Account'
+          }
+          message={
+            confirmAction.type === 'delete'
+              ? `Permanently delete user "${confirmAction.staff.name}" (${confirmAction.staff.username})?`
+              : confirmAction.type === 'deactivate'
+                ? `Deactivate "${confirmAction.staff.name}" (${confirmAction.staff.username})? They will no longer be able to sign in, while preserving all audit and transaction attribution.`
+                : `Reactivate "${confirmAction.staff.name}" (${confirmAction.staff.username})? They will be able to sign in again.`
+          }
+          confirmLabel={
+            confirmAction.type === 'delete'
+              ? 'Delete User'
+              : confirmAction.type === 'deactivate'
+                ? 'Deactivate'
+                : 'Activate'
+          }
+          confirmVariant={confirmAction.type === 'activate' ? 'primary' : 'danger'}
+          onConfirm={executeStaffAction}
+          onClose={() => setConfirmAction(null)}
+        />
+      )}
+    </SectionCard>
+  );
+}

@@ -42,34 +42,34 @@ export default function LicenseActivation({ onActivated }) {
 
   return (
     <div className="login-wrap">
-      <form className="login-card" style={{ width: 480 }} onSubmit={handleActivate}>
+      <form className="login-card compact-form" style={{ width: 480 }} onSubmit={handleActivate}>
         <h1>Activate Chit Fund Manager</h1>
         <p className="subtitle">This application works fully offline, but needs a one-time activation.</p>
 
         {error && <div className="banner-error">{error}</div>}
 
-        <div className="card" style={{ background: '#f4f6f7', marginBottom: 16 }}>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>Step 1 — Your Device ID</div>
-          <div style={{ fontSize: 13, color: 'var(--color-muted)', marginBottom: 8 }}>
+        <div className="card card-subtle" style={{ padding: '10px 12px' }}>
+          <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 2 }}>Step 1 — Your Device ID</div>
+          <div style={{ fontSize: 12, color: 'var(--color-muted)', marginBottom: 6 }}>
             Send this ID to Qynova (phone, email, WhatsApp) to request activation for this computer.
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <input readOnly value={deviceId} style={{ fontFamily: 'monospace', fontSize: 13 }} />
+            <input readOnly value={deviceId} style={{ fontFamily: 'monospace', fontSize: 12 }} />
             <button type="button" className="btn btn-secondary" onClick={copyDeviceId}>
               {copied ? 'Copied!' : 'Copy'}
             </button>
           </div>
         </div>
 
-        <div className="card" style={{ background: '#f4f6f7', marginBottom: 16 }}>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>Step 2 — Import Your License File</div>
-          <div style={{ fontSize: 13, color: 'var(--color-muted)', marginBottom: 8 }}>
+        <div className="card card-subtle" style={{ padding: '10px 12px' }}>
+          <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 2 }}>Step 2 — Import Your License File</div>
+          <div style={{ fontSize: 12, color: 'var(--color-muted)', marginBottom: 6 }}>
             Qynova will send back a signed <code>.qlf</code> license file. Select it below.
           </div>
           <input type="file" accept=".qlf,.json" onChange={(e) => setFile(e.target.files[0])} />
         </div>
 
-        <button className="btn btn-block" type="submit" disabled={!file || submitting}>
+        <button className="btn btn-block" style={{ marginTop: 4 }} type="submit" disabled={!file || submitting}>
           {submitting ? 'Activating...' : 'Activate'}
         </button>
       </form>

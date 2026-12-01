@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import {
   subscribeOutboxState,
@@ -10,6 +11,12 @@ import {
 } from '../offline/sync';
 import PaymentModal from '../components/PaymentModal';
 import WhatsAppModal from '../components/WhatsAppModal';
+import ConfirmDialog from '../components/ConfirmDialog';
+import Pagination from '../components/Pagination';
+import SortableTh from '../components/SortableTh';
+import CachedDataBanner from '../components/CachedDataBanner';
+import { usePaginatedParams } from '../hooks/usePaginatedParams';
+import { RupeeIcon } from '../components/ThemeIcons';
 
 const STATUS_FILTERS = [
   { value: '', label: 'All Due (pending/partial/overdue)' },
@@ -19,49 +26,112 @@ const STATUS_FILTERS = [
 ];
 
 export default function Collections() {
+  const { user } = useAuth();
+  const isOwner = user?.role === 'owner';
+
+  const dueParams = usePaginatedParams({
+    prefix: 'due_',
+    defaultSortBy: 'due_date',
+    defaultSortDir: 'asc',
+    defaultLimit: 10,
+    defaultFilters: { status: '', group_id: '' },
+  });
+
+  const payParams = usePaginatedParams({
+    prefix: 'pay_',
+    defaultSortBy: 'created_at',
+    defaultSortDir: 'desc',
+    defaultLimit: 10,
+    defaultFilters: { payment_type: 'collection', payment_mode: '' },
+  });
+
   const [due, setDue] = useState([]);
+  const [duePagination, setDuePagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
+  const [dueLoading, setDueLoading] = useState(true);
+  const [dueCache, setDueCache] = useState({ fromCache: false, cachedAt: null });
+
   const [payments, setPayments] = useState([]);
-  const [status, setStatus] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [payPagination, setPayPagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
+  const [payLoading, setPayLoading] = useState(true);
+  const [payCache, setPayCache] = useState({ fromCache: false, cachedAt: null });
+
+  const [groups, setGroups] = useState([]);
   const [error, setError] = useState('');
+  const [bannerSuccess, setBannerSuccess] = useState('');
   const [selectedInstallment, setSelectedInstallment] = useState(null);
   const [lastReceipt, setLastReceipt] = useState(null);
   const [reminderInstallment, setReminderInstallment] = useState(null);
   const [outbox, setOutbox] = useState({ entries: [], pendingCount: 0, failedCount: 0 });
   const [retryAmounts, setRetryAmounts] = useState({});
   const [syncError, setSyncError] = useState('');
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'reverse_payment'|'discard_outbox', payment?, entry? }
 
-  const load = useCallback(() => {
-    setLoading(true);
-    Promise.all([
-      api.get(`/installments/due${status ? `?status=${status}` : ''}`),
-      api.get('/payments?payment_type=collection'),
-    ])
-      .then(([d, p]) => {
-        setDue(d);
-        setPayments(p);
+  const dueQueryStr = dueParams.buildQuery();
+  const payQueryStr = payParams.buildQuery();
+
+  useEffect(() => {
+    api.get('/groups/options').then(setGroups).catch(() => {});
+  }, []);
+
+  const loadDue = useCallback(() => {
+    setDueLoading(true);
+    setError('');
+    api
+      .getWithMeta(`/installments/due?${dueQueryStr}`)
+      .then(({ data, fromCache, cachedAt }) => {
+        if (data.pagination?.total_pages > 0 && dueParams.page > data.pagination.total_pages) {
+          dueParams.setPage(data.pagination.total_pages);
+          return;
+        }
+        setDue(data.items || []);
+        setDuePagination(data.pagination || { page: dueParams.page, limit: dueParams.limit, total_records: 0, total_pages: 0 });
+        setDueCache({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [status]);
+      .finally(() => setDueLoading(false));
+  }, [dueQueryStr, dueParams.page, dueParams.limit, dueParams.setPage]);
 
-  useEffect(load, [load]);
+  const loadPayments = useCallback(() => {
+    setPayLoading(true);
+    setError('');
+    api
+      .getWithMeta(`/payments?${payQueryStr}`)
+      .then(({ data, fromCache, cachedAt }) => {
+        if (data.pagination?.total_pages > 0 && payParams.page > data.pagination.total_pages) {
+          payParams.setPage(data.pagination.total_pages);
+          return;
+        }
+        setPayments(data.items || []);
+        setPayPagination(data.pagination || { page: payParams.page, limit: payParams.limit, total_records: 0, total_pages: 0 });
+        setPayCache({ fromCache, cachedAt });
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setPayLoading(false));
+  }, [payQueryStr, payParams.page, payParams.limit, payParams.setPage]);
+
+  const loadAll = useCallback(() => {
+    loadDue();
+    loadPayments();
+  }, [loadDue, loadPayments]);
+
+  useEffect(loadDue, [loadDue]);
+  useEffect(loadPayments, [loadPayments]);
 
   useEffect(() => {
     const unsubscribe = subscribeOutboxState(setOutbox);
-    const onSynced = () => load();
+    const onSynced = () => loadAll();
     window.addEventListener('chitfund:outbox-synced', onSynced);
     return () => {
       unsubscribe();
       window.removeEventListener('chitfund:outbox-synced', onSynced);
     };
-  }, [load]);
+  }, [loadAll]);
 
   function handleSaved(payment) {
     setSelectedInstallment(null);
     setLastReceipt(payment);
     if (!payment.queued) {
-      load();
+      loadAll();
     }
   }
 
@@ -73,30 +143,54 @@ export default function Collections() {
         ? customAmount
         : null;
       await retryOutboxEntry(entry.uuid, nextAmt);
-      load();
+      loadAll();
     } catch (err) {
       setSyncError(err.message || 'Retry failed');
     }
   }
 
   async function handleDiscard(entry) {
-    if (!window.confirm('Discard this failed offline transaction from the local queue? This cannot be undone and will NOT be sent to the server.')) {
+    setConfirmAction({ type: 'discard_outbox', entry });
+  }
+
+  async function executeConfirm(reason) {
+    if (!confirmAction) return;
+    if (confirmAction.type === 'discard_outbox') {
+      await discardOutboxEntry(confirmAction.entry.uuid);
+      setBannerSuccess('Discarded failed offline queue item.');
+      setConfirmAction(null);
       return;
     }
-    await discardOutboxEntry(entry.uuid);
+    if (confirmAction.type === 'reverse_payment') {
+      const p = confirmAction.payment;
+      await api.post(`/payments/${p.id}/reverse`, { reason });
+      setBannerSuccess(`Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) was reversed.`);
+      setConfirmAction(null);
+      loadAll();
+    }
   }
+
+  const isFromCache = dueCache.fromCache || payCache.fromCache;
+  const cachedAt = dueCache.cachedAt || payCache.cachedAt;
 
   return (
     <div>
       <div className="page-header">
-        <h2>Collections</h2>
+        <div className="page-header-title">
+          <span className="page-header-icon">
+            <RupeeIcon size={18} />
+          </span>
+          <h2>Collections</h2>
+        </div>
       </div>
 
+      <CachedDataBanner fromCache={isFromCache} cachedAt={cachedAt} />
       {error && <div className="banner-error">{error}</div>}
+      {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
       {lastReceipt && lastReceipt.queued && (
-        <div className="card" style={{ marginBottom: 16, background: '#fff8e1' }}>
-          You're offline — payment of {formatCurrency(lastReceipt.amount)} has been queued and will sync automatically once you're back online.{' '}
+        <div className="banner-warning">
+          You&apos;re offline — payment of {formatCurrency(lastReceipt.amount)} has been queued and will sync automatically once you&apos;re back online.{' '}
           {lastReceipt.offline_uuid && (
             <Link to={`/offline-receipts/${lastReceipt.offline_uuid}`} target="_blank">
               View / Print Provisional Receipt
@@ -105,15 +199,15 @@ export default function Collections() {
         </div>
       )}
       {lastReceipt && !lastReceipt.queued && (
-        <div className="card" style={{ marginBottom: 16, background: '#e8f5e9' }}>
+        <div className="banner-success">
           Payment of {formatCurrency(lastReceipt.amount)} recorded successfully.{' '}
           <Link to={`/payments/${lastReceipt.id}/receipt`} target="_blank">View / Print Receipt</Link>
         </div>
       )}
 
       {outbox.entries.length > 0 && (
-        <div className="card" style={{ marginBottom: 16, borderColor: outbox.failedCount > 0 ? 'var(--color-danger)' : 'var(--color-warning)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
+        <div className="card card-section" style={{ marginBottom: 16, borderColor: outbox.failedCount > 0 ? 'var(--color-danger)' : 'var(--color-warning)' }}>
+          <div className="card-header-bar">
             <h3 style={{ margin: 0 }}>
               Offline Sync Queue ({outbox.pendingCount} pending, {outbox.failedCount} failed)
             </h3>
@@ -123,99 +217,119 @@ export default function Collections() {
               </button>
             )}
           </div>
-          {syncError && <div className="banner-error">{syncError}</div>}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Status</th>
-                  <th>Member / Group</th>
-                  <th>Amount (₹)</th>
-                  <th>Mode / Date</th>
-                  <th>Details / Reason</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {outbox.entries.map((entry) => {
-                  const isFailed = entry.status === 'failed';
-                  const displayAmt = retryAmounts[entry.uuid] ?? String(entry.body.amount);
-                  return (
-                    <tr key={entry.uuid} style={isFailed ? { background: '#fdecea' } : { background: '#fff8e1' }}>
-                      <td>
-                        <span className="badge" style={isFailed ? { background: '#c62828', color: '#fff' } : { background: '#b26a00', color: '#fff' }}>
-                          {isFailed ? 'Failed / Needs Attention' : 'Pending Sync'}
-                        </span>
-                      </td>
-                      <td>
-                        {entry.meta?.member_name || `Installment #${entry.body.installment_id}`}
-                        {entry.meta?.group_name ? ` · ${entry.meta.group_name} #${entry.meta.ticket_number}` : ''}
-                      </td>
-                      <td>
-                        {isFailed ? (
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            style={{ width: 110, padding: '6px 8px' }}
-                            value={displayAmt}
-                            onChange={(e) => setRetryAmounts((m) => ({ ...m, [entry.uuid]: e.target.value }))}
-                            aria-label="Adjusted retry amount"
-                          />
-                        ) : (
-                          formatCurrency(entry.body.amount)
-                        )}
-                      </td>
-                      <td>{entry.body.payment_mode} · {formatDate(entry.body.payment_date)}</td>
-                      <td style={{ fontSize: 13 }}>
-                        {isFailed ? (
-                          <span style={{ color: 'var(--color-danger)' }}>
-                            {entry.error_message || 'Rejected by server'} (HTTP {entry.error_status})
+          <div className="card-section-body">
+            {syncError && <div className="banner-error">{syncError}</div>}
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th>Member / Group</th>
+                    <th>Amount (₹)</th>
+                    <th>Mode / Date</th>
+                    <th>Details / Reason</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {outbox.entries.map((entry) => {
+                    const isFailed = entry.status === 'failed';
+                    const displayAmt = retryAmounts[entry.uuid] ?? String(entry.body.amount);
+                    return (
+                      <tr key={entry.uuid} className={isFailed ? 'row-danger' : 'row-warning'}>
+                        <td>
+                          <span className={`badge ${isFailed ? 'badge-danger' : 'badge-warning'}`}>
+                            {isFailed ? 'Failed / Needs Attention' : 'Pending Sync'}
                           </span>
-                        ) : (
-                          <span style={{ color: 'var(--color-muted)' }}>
-                            {entry.error_message ? `Waiting (${entry.error_message})` : 'Queued locally'}
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <Link to={`/offline-receipts/${entry.uuid}`} target="_blank" style={{ marginRight: 8 }}>
-                          Receipt
-                        </Link>
-                        {isFailed && (
-                          <>
-                            <button className="btn" style={{ marginRight: 6, padding: '6px 10px' }} onClick={() => handleRetry(entry)}>
-                              Retry
-                            </button>
-                            <button className="btn btn-secondary" style={{ padding: '6px 10px' }} onClick={() => handleDiscard(entry)}>
-                              Discard
-                            </button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        </td>
+                        <td>
+                          {entry.meta?.member_name || `Installment #${entry.body.installment_id}`}
+                          {entry.meta?.group_name ? ` · ${entry.meta.group_name} #${entry.meta.ticket_number}` : ''}
+                        </td>
+                        <td>
+                          {isFailed ? (
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              style={{ width: 110, padding: '6px 8px' }}
+                              value={displayAmt}
+                              onChange={(e) => setRetryAmounts((m) => ({ ...m, [entry.uuid]: e.target.value }))}
+                              aria-label="Adjusted retry amount"
+                            />
+                          ) : (
+                            formatCurrency(entry.body.amount)
+                          )}
+                        </td>
+                        <td>{entry.body.payment_mode} · {formatDate(entry.body.payment_date)}</td>
+                        <td style={{ fontSize: 13 }}>
+                          {isFailed ? (
+                            <span style={{ color: 'var(--color-danger)' }}>
+                              {entry.error_message || 'Rejected by server'} (HTTP {entry.error_status})
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--color-muted)' }}>
+                              {entry.error_message ? `Waiting (${entry.error_message})` : 'Queued locally'}
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <Link to={`/offline-receipts/${entry.uuid}`} target="_blank" style={{ marginRight: 8 }}>
+                            Receipt
+                          </Link>
+                          {isFailed && (
+                            <>
+                              <button className="btn" style={{ marginRight: 6, padding: '6px 10px' }} onClick={() => handleRetry(entry)}>
+                                Retry
+                              </button>
+                              <button className="btn btn-secondary" style={{ padding: '6px 10px' }} onClick={() => handleDiscard(entry)}>
+                                Discard
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="field" style={{ maxWidth: 320, marginBottom: 0 }}>
-          <label>Filter</label>
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            {STATUS_FILTERS.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <div className="card" style={{ marginBottom: 16 }}>
         <h3>Due Installments</h3>
-        {loading ? (
+
+        <div className="list-toolbar compact-form">
+          <div className="field list-toolbar-search">
+            <label>Search</label>
+            <input
+              placeholder="Search member, phone, code or group..."
+              value={dueParams.searchInput}
+              onChange={(e) => dueParams.setSearchInput(e.target.value)}
+            />
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>Status</label>
+            <select value={dueParams.filters.status} onChange={(e) => dueParams.setFilter('status', e.target.value)}>
+              {STATUS_FILTERS.map((s) => (
+                <option key={s.value} value={s.value}>{s.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>Chit Group</label>
+            <select value={dueParams.filters.group_id} onChange={(e) => dueParams.setFilter('group_id', e.target.value)}>
+              <option value="">All Groups</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {dueLoading ? (
           <div className="empty-state">Loading...</div>
         ) : due.length === 0 ? (
           <div className="empty-state">Nothing due. All caught up!</div>
@@ -224,12 +338,12 @@ export default function Collections() {
             <table>
               <thead>
                 <tr>
-                  <th>Member</th>
-                  <th>Group / Ticket</th>
-                  <th>Installment #</th>
-                  <th>Due Date</th>
-                  <th>Remaining</th>
-                  <th>Status</th>
+                  <SortableTh label="Member" column="member_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                  <SortableTh label="Group / Ticket" column="group_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                  <SortableTh label="Installment #" column="installment_number" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                  <SortableTh label="Due Date" column="due_date" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                  <SortableTh label="Remaining" column="due_amount" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                  <SortableTh label="Status" column="status" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
                   <th></th>
                 </tr>
               </thead>
@@ -256,61 +370,233 @@ export default function Collections() {
             </table>
           </div>
         )}
+
+        <Pagination
+          page={duePagination.page}
+          limit={duePagination.limit}
+          totalRecords={duePagination.total_records}
+          totalPages={duePagination.total_pages}
+          onPageChange={dueParams.setPage}
+          onLimitChange={dueParams.setLimit}
+          disabled={dueLoading}
+        />
       </div>
 
-      <div className="card">
-        <h3>Recent Collections</h3>
-        {payments.length === 0 ? (
-          <div className="empty-state">No collections recorded yet.</div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Receipt #</th>
-                  <th>Member</th>
-                  <th>Group / Ticket</th>
-                  <th>Amount</th>
-                  <th>Mode</th>
-                  <th>Date</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((p) => (
-                  <tr key={p.id}>
-                    <td>{p.receipt_number}</td>
-                    <td>{p.member_name}</td>
-                    <td>{p.group_name ? `${p.group_name} #${p.ticket_number}` : '-'}</td>
-                    <td>{formatCurrency(p.amount)}</td>
-                    <td>{p.payment_mode}</td>
-                    <td>{formatDate(p.payment_date)}</td>
-                    <td><Link to={`/payments/${p.id}/receipt`} target="_blank">Receipt</Link></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+   
+<div className="card collections-transactions-card">
+  <div className="collections-card-header">
+    <h3>Recent Collections &amp; Transactions</h3>
+  </div>
 
-      {selectedInstallment && (
-        <PaymentModal
-          installment={selectedInstallment}
-          onClose={() => setSelectedInstallment(null)}
-          onSaved={handleSaved}
-        />
-      )}
+  <div className="collections-toolbar compact-form">
+    <div className="field collections-search">
+      <label>Search</label>
+      <input
+        placeholder="Search receipt #, member, group or reference..."
+        value={payParams.searchInput}
+        onChange={(e) => payParams.setSearchInput(e.target.value)}
+      />
+    </div>
 
-      {reminderInstallment && (
-        <WhatsAppModal
-          templateKey={reminderInstallment.status === 'partial' ? 'partial_payment_reminder' : reminderInstallment.status === 'overdue' ? 'overdue_reminder' : 'due_reminder'}
-          context={{ installment_id: reminderInstallment.id }}
-          memberId={reminderInstallment.member_id}
-          groupTicketId={reminderInstallment.group_ticket_id}
-          onClose={() => setReminderInstallment(null)}
-        />
-      )}
+    <div className="field collections-filter">
+      <label>Transaction Type</label>
+      <select
+        value={payParams.filters.payment_type}
+        onChange={(e) =>
+          payParams.setFilter('payment_type', e.target.value)
+        }
+      >
+        <option value="collection">Collections</option>
+        <option value="prize">Prize Payouts</option>
+      </select>
+    </div>
+
+    <div className="field collections-filter">
+      <label>Mode</label>
+      <select
+        value={payParams.filters.payment_mode}
+        onChange={(e) =>
+          payParams.setFilter('payment_mode', e.target.value)
+        }
+      >
+        <option value="">All Modes</option>
+        <option value="cash">Cash</option>
+        <option value="upi">UPI</option>
+        <option value="bank_transfer">Bank Transfer</option>
+      </select>
+    </div>
+  </div>
+
+  {payLoading ? (
+    <div className="empty-state">Loading transactions...</div>
+  ) : payments.length === 0 ? (
+    <div className="empty-state">
+      No collections recorded yet.
+    </div>
+  ) : (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <SortableTh
+              label="Receipt #"
+              column="receipt_number"
+              sortBy={payParams.sortBy}
+              sortDir={payParams.sortDir}
+              onSort={payParams.setSort}
+            />
+            <th>Member</th>
+            <th>Group / Ticket</th>
+            <SortableTh
+              label="Amount"
+              column="amount"
+              sortBy={payParams.sortBy}
+              sortDir={payParams.sortDir}
+              onSort={payParams.setSort}
+            />
+            <SortableTh
+              label="Mode"
+              column="payment_mode"
+              sortBy={payParams.sortBy}
+              sortDir={payParams.sortDir}
+              onSort={payParams.setSort}
+            />
+            <SortableTh
+              label="Date"
+              column="payment_date"
+              sortBy={payParams.sortBy}
+              sortDir={payParams.sortDir}
+              onSort={payParams.setSort}
+            />
+            <th>Status</th>
+            <th className="collections-actions-heading">Actions</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {payments.map((p) => (
+            <tr key={p.id}>
+              <td>{p.receipt_number}</td>
+              <td>{p.member_name}</td>
+              <td>
+                {p.group_name
+                  ? `${p.group_name} #${p.ticket_number}`
+                  : '-'}
+              </td>
+              <td>{formatCurrency(p.amount)}</td>
+              <td>{p.payment_mode}</td>
+              <td>{formatDate(p.payment_date)}</td>
+              <td>
+                <span
+                  className={`badge ${
+                    p.status === 'cancelled'
+                      ? 'badge-danger'
+                      : 'badge-success'
+                  }`}
+                >
+                  {p.status}
+                </span>
+              </td>
+              <td>
+                <div className="table-actions collections-row-actions">
+                  <Link
+                    className="btn btn-secondary btn-sm"
+                    to={`/payments/${p.id}/receipt`}
+                    target="_blank"
+                  >
+                    Receipt
+                  </Link>
+
+                  {isOwner && p.status === 'completed' && (
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline btn-sm"
+                      onClick={() =>
+                        setConfirmAction({
+                          type: 'reverse_payment',
+                          payment: p,
+                        })
+                      }
+                    >
+                      Reverse
+                    </button>
+                  )}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+
+  <Pagination
+    page={payPagination.page}
+    limit={payPagination.limit}
+    totalRecords={payPagination.total_records}
+    totalPages={payPagination.total_pages}
+    onPageChange={payParams.setPage}
+    onLimitChange={payParams.setLimit}
+    disabled={payLoading}
+  />
+</div>
+
+{selectedInstallment && (
+  <PaymentModal
+    installment={selectedInstallment}
+    onClose={() => setSelectedInstallment(null)}
+    onSaved={handleSaved}
+  />
+)}
+
+{reminderInstallment && (
+  <WhatsAppModal
+    templateKey={
+      reminderInstallment.status === 'partial'
+        ? 'partial_payment_reminder'
+        : reminderInstallment.status === 'overdue'
+          ? 'overdue_reminder'
+          : 'due_reminder'
+    }
+    context={{ installment_id: reminderInstallment.id }}
+    memberId={reminderInstallment.member_id}
+    groupTicketId={reminderInstallment.group_ticket_id}
+    onClose={() => setReminderInstallment(null)}
+  />
+)}
+
+{confirmAction && (
+  <ConfirmDialog
+    title={
+      confirmAction.type === 'discard_outbox'
+        ? 'Discard Offline Transaction'
+        : 'Reverse Payment'
+    }
+    message={
+      confirmAction.type === 'discard_outbox'
+        ? `Discard failed offline transaction (${
+            confirmAction.entry.meta?.member_name ||
+            `Installment #${confirmAction.entry.body.installment_id}`
+          }, ${formatCurrency(confirmAction.entry.body.amount)}) from the local queue? It will not be sent to the server.`
+        : `Reverse payment ${
+            confirmAction.payment.receipt_number ||
+            `#${confirmAction.payment.id}`
+          } for ${confirmAction.payment.member_name} (${formatCurrency(
+            confirmAction.payment.amount
+          )})? This marks the receipt cancelled and restores the installment balance.`
+    }
+    confirmLabel={
+      confirmAction.type === 'discard_outbox'
+        ? 'Discard'
+        : 'Reverse Payment'
+    }
+    showReason={confirmAction.type === 'reverse_payment'}
+    requireReason={confirmAction.type === 'reverse_payment'}
+    onConfirm={executeConfirm}
+    onClose={() => setConfirmAction(null)}
+  />
+)}
+
     </div>
   );
 }

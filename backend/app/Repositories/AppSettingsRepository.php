@@ -6,12 +6,20 @@ use App\Config\Database;
 
 class AppSettingsRepository
 {
+    public const DEFAULT_COMPANY_NAME = 'Chit Fund Manager';
+
     public function get(string $key, ?string $default = null): ?string
     {
         $stmt = Database::connection()->prepare('SELECT setting_value FROM app_settings WHERE setting_key = :k');
         $stmt->execute(['k' => $key]);
         $value = $stmt->fetchColumn();
         return $value === false ? $default : $value;
+    }
+
+    public function getCompanyName(): string
+    {
+        $value = trim((string) ($this->get('company_name') ?? ''));
+        return $value !== '' ? $value : self::DEFAULT_COMPANY_NAME;
     }
 
     public function all(): array
@@ -45,5 +53,11 @@ class AppSettingsRepository
         foreach ($values as $key => $value) {
             $this->set($key, $value);
         }
+    }
+
+    public function delete(string $key): void
+    {
+        $stmt = Database::connection()->prepare('DELETE FROM app_settings WHERE setting_key = :k');
+        $stmt->execute(['k' => $key]);
     }
 }

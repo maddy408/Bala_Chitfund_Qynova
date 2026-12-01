@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Core\Controller;
 use App\Core\Request;
 use App\Core\Response;
+use App\Helpers\Paginator;
 use App\Services\PaymentService;
 use InvalidArgumentException;
 
@@ -19,13 +20,49 @@ class PaymentController extends Controller
 
     public function index(Request $request): void
     {
+        $p = Paginator::fromRequest($request, [
+            'created_at' => 'p.created_at',
+            'payment_date' => 'p.payment_date',
+            'amount' => 'p.amount',
+            'receipt_number' => 'p.receipt_number',
+            'payment_mode' => 'p.payment_mode',
+        ], 'created_at', 'DESC');
+
+        $paymentType = trim((string) $request->input('payment_type', ''));
+        if ($paymentType !== '' && !in_array($paymentType, ['collection', 'prize'], true)) {
+            $paymentType = '';
+        }
+        $paymentMode = trim((string) $request->input('payment_mode', ''));
+        if ($paymentMode !== '' && !in_array($paymentMode, ['cash', 'upi', 'bank_transfer'], true)) {
+            $paymentMode = '';
+        }
+
         $filters = [
-            'payment_type' => $request->input('payment_type'),
+            'payment_type' => $paymentType,
+            'payment_mode' => $paymentMode,
             'member_id' => $request->input('member_id'),
+            'group_id' => $request->input('group_id'),
             'from_date' => $request->input('from_date'),
             'to_date' => $request->input('to_date'),
+            'search' => $p['search'],
         ];
-        Response::success($this->service->list($filters));
+
+        $result = $this->service->list(
+            $filters,
+            $p['page'],
+            $p['limit'],
+            $p['sort_expr'],
+            $p['sort_dir'],
+            $p['cursor']
+        );
+
+        $extra = [];
+        if ($p['cursor'] !== null && !empty($result['data'])) {
+            $last = end($result['data']);
+            $extra['next_cursor'] = (int) $last['id'];
+        }
+
+        Response::success(Paginator::format($result['data'], $result['total'], $p['page'], $p['limit'], $extra));
     }
 
     public function store(Request $request): void
@@ -53,5 +90,23 @@ class PaymentController extends Controller
             Response::error('Payment not found', 404);
         }
         Response::success($payment);
+    }
+
+    public function reverse(Request $request): void
+    {
+        $reason = trim((string) $request->input('reason', ''));
+        try {
+            $payment = $this->service->reverse((int) $request->params['id'], $request->user['user_id'] ?? null, $reason);
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($payment, 'Payment reversed');
+    }
+
+    public function destroy(Request $request): void
+    {
+        Response::error('Payments cannot be permanently deleted. Use payment reversal to cancel the transaction while preserving audit history.', 422);
     }
 }

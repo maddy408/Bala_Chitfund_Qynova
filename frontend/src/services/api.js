@@ -1,4 +1,4 @@
-import { cacheGet, cachePut } from '../offline/db';
+import { cacheClear, cacheGetEntry, cachePut } from '../offline/db';
 import { API_URL } from '../config.js';
 
 const TOKEN_KEY = 'chitfund_token';
@@ -15,7 +15,7 @@ export function setToken(token) {
   }
 }
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, withMeta = false } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   const token = getToken();
   if (token) {
@@ -27,18 +27,29 @@ async function request(path, { method = 'GET', body } = {}) {
     response = await fetch(`${API_URL}${path}`, {
       method,
       headers,
-      body: body ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
     // Offline (or unreachable): GET requests fall back to the last cached
     // response so previously-synced data stays viewable without a connection.
     if (method === 'GET') {
-      const cached = await cacheGet(path);
+      const cached = await cacheGetEntry(path);
       if (cached !== null) {
-        return cached;
+        return withMeta
+          ? { data: cached.data, fromCache: true, cachedAt: cached.cachedAt }
+          : cached.data;
       }
+      throw new ApiError(
+        'You appear to be offline and this page or filter is not cached locally.',
+        0,
+        null
+      );
     }
-    throw new ApiError('You appear to be offline and this data is not available locally.', 0, null);
+    throw new ApiError(
+      'You appear to be offline. This action requires an active connection to verify permissions and data safety.',
+      0,
+      null
+    );
   }
 
   const payload = await response.json().catch(() => ({}));
@@ -52,9 +63,16 @@ async function request(path, { method = 'GET', body } = {}) {
 
   if (method === 'GET') {
     cachePut(path, payload.data);
+  } else {
+    await cacheClear();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('chitfund:data-changed', { detail: { method, path } }));
+    }
   }
 
-  return payload.data;
+  return withMeta
+    ? { data: payload.data, fromCache: false, cachedAt: null }
+    : payload.data;
 }
 
 export class ApiError extends Error {
@@ -67,7 +85,8 @@ export class ApiError extends Error {
 
 export const api = {
   get: (path) => request(path),
+  getWithMeta: (path) => request(path, { withMeta: true }),
   post: (path, body) => request(path, { method: 'POST', body }),
   put: (path, body) => request(path, { method: 'PUT', body }),
-  delete: (path) => request(path, { method: 'DELETE' }),
+  delete: (path, body) => request(path, { method: 'DELETE', body }),
 };

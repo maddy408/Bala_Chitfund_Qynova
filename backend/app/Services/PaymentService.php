@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Config\Database;
 use App\Helpers\Audit;
+use App\Repositories\ChitGroupRepository;
 use App\Repositories\GroupTicketRepository;
 use App\Repositories\InstallmentRepository;
+use App\Repositories\MemberRepository;
 use App\Repositories\PaymentRepository;
 use InvalidArgumentException;
 
@@ -15,12 +17,20 @@ class PaymentService
         private PaymentRepository $payments = new PaymentRepository(),
         private InstallmentRepository $installments = new InstallmentRepository(),
         private GroupTicketRepository $tickets = new GroupTicketRepository(),
+        private ChitGroupRepository $groups = new ChitGroupRepository(),
+        private MemberRepository $members = new MemberRepository(),
     ) {
     }
 
-    public function list(array $filters): array
-    {
-        return $this->payments->list($filters);
+    public function list(
+        array $filters,
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'p.created_at',
+        string $sortDir = 'DESC',
+        ?int $cursor = null
+    ): array {
+        return $this->payments->paginate($filters, $page, $limit, $sortExpr, $sortDir, $cursor);
     }
 
     public function find(int $id): ?array
@@ -45,6 +55,16 @@ class PaymentService
         $ticket = $this->tickets->find((int) $installment['group_ticket_id']);
         if (!$ticket) {
             throw new InvalidArgumentException('Ticket not found for this installment');
+        }
+
+        $group = $this->groups->find((int) $ticket['group_id']);
+        if (!$group || $group['status'] === 'cancelled') {
+            throw new InvalidArgumentException('Cannot record payment for a cancelled chit group');
+        }
+
+        $member = $this->members->find((int) $ticket['member_id']);
+        if (!$member || !(int) $member['is_active']) {
+            throw new InvalidArgumentException('Cannot record payment for a deactivated member');
         }
 
         $remaining = round((float) $installment['due_amount'] - (float) $installment['paid_amount'], 2);
@@ -90,5 +110,53 @@ class PaymentService
         Audit::log($userId, 'collect_payment', 'payment', $paymentId, ['amount' => $amount]);
 
         return $this->payments->find($paymentId);
+    }
+
+    public function reverse(int $id, ?int $userId, string $reason): array
+    {
+        $cleanReason = trim($reason);
+        if ($cleanReason === '') {
+            throw new InvalidArgumentException('A reason is required to reverse a payment');
+        }
+
+        $payment = $this->payments->find($id);
+        if (!$payment) {
+            throw new InvalidArgumentException('Payment not found');
+        }
+        if ($payment['status'] !== 'completed') {
+            throw new InvalidArgumentException('Only completed payments can be reversed');
+        }
+        if (($payment['group_status'] ?? '') === 'completed') {
+            throw new InvalidArgumentException('Cannot reverse a payment belonging to a completed chit group');
+        }
+
+        $existingNotes = trim((string) ($payment['verification_notes'] ?? ''));
+        $reversalLine = 'Reversed (' . date('Y-m-d H:i:s') . '): ' . $cleanReason;
+        $notes = $existingNotes !== '' ? "$existingNotes\n$reversalLine" : $reversalLine;
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $this->payments->markCancelled($pdo, $id, $notes);
+            if ($payment['payment_type'] === 'collection' && !empty($payment['installment_id'])) {
+                $this->installments->reversePayment($pdo, (int) $payment['installment_id'], (float) $payment['amount']);
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'reverse_payment', 'payment', $id, [
+            'receipt_number' => $payment['receipt_number'],
+            'payment_type' => $payment['payment_type'],
+            'amount' => (float) $payment['amount'],
+            'member_id' => (int) $payment['member_id'],
+            'installment_id' => $payment['installment_id'] ? (int) $payment['installment_id'] : null,
+            'auction_id' => $payment['auction_id'] ? (int) $payment['auction_id'] : null,
+            'reason' => $cleanReason,
+        ]);
+
+        return $this->payments->find($id);
     }
 }

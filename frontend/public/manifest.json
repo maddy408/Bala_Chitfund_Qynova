@@ -3,7 +3,7 @@
   "short_name": "ChitFund",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f6f7",
-  "theme_color": "#116466",
+  "background_color": "#F7F6FF",
+  "theme_color": "#4325B5",
   "icons": []
 }

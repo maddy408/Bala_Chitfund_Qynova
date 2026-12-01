@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Modal from './Modal';
 import { api } from '../services/api';
+import { validatePhone } from '../utils/validation';
 
 export default function WhatsAppModal({ templateKey, context, memberId, groupTicketId, onClose }) {
   const [preview, setPreview] = useState(null);
@@ -18,7 +19,10 @@ export default function WhatsAppModal({ templateKey, context, memberId, groupTic
       .catch((err) => setError(err.message));
   }, [templateKey, context]);
 
+  const phoneError = preview ? validatePhone(preview.phone, { required: true, label: 'Phone number' }) : null;
+
   function openWhatsApp() {
+    if (phoneError || !preview?.wa_link) return;
     const link = preview.wa_link.replace(/text=.*/, `text=${encodeURIComponent(text)}`);
     window.open(link, '_blank');
     api
@@ -34,23 +38,33 @@ export default function WhatsAppModal({ templateKey, context, memberId, groupTic
   }
 
   return (
-    <Modal title="WhatsApp Reminder" onClose={onClose} width={480}>
+    <Modal title="WhatsApp Reminder" onClose={onClose} width={500}>
       {error && <div className="banner-error">{error}</div>}
       {!error && !preview && <div className="empty-state">Loading preview...</div>}
       {preview && (
-        <>
-          <div className="field">
-            <label>Message (editable before sending)</label>
-            <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="modal-form compact-form">
+          <div className="form-fields">
+            <div className="field">
+              <label>Message (editable before sending)</label>
+              <textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} />
+            </div>
+            <div className="field">
+              <div style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>
+                To: {preview.phone || '-'}
+              </div>
+              {phoneError && <div className="error">{phoneError}</div>}
+            </div>
+            {logged && <div className="banner-success">Opened in WhatsApp and logged.</div>}
           </div>
-          <div style={{ fontSize: 13, color: 'var(--color-muted)', marginBottom: 12 }}>
-            To: {preview.phone}
+          <div className="form-actions">
+            <button className="btn btn-secondary" type="button" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="btn" type="button" onClick={openWhatsApp} disabled={!preview.wa_link || Boolean(phoneError)}>
+              Open in WhatsApp
+            </button>
           </div>
-          {logged && <div className="banner-error" style={{ background: '#e8f5e9', color: 'var(--color-success)' }}>Opened in WhatsApp and logged.</div>}
-          <button className="btn btn-block" onClick={openWhatsApp} disabled={!preview.wa_link}>
-            Open in WhatsApp
-          </button>
-        </>
+        </div>
       )}
     </Modal>
   );

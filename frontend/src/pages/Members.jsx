@@ -1,30 +1,67 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import MemberFormModal from '../components/MemberFormModal';
+import ConfirmDialog from '../components/ConfirmDialog';
+import Pagination from '../components/Pagination';
+import SortableTh from '../components/SortableTh';
+import CachedDataBanner from '../components/CachedDataBanner';
+import { usePaginatedParams } from '../hooks/usePaginatedParams';
+import { MembersIcon } from '../components/ThemeIcons';
 
 export default function Members() {
+  const { user } = useAuth();
+  const isOwner = user?.role === 'owner';
+
+  const {
+    page,
+    limit,
+    searchInput,
+    setSearchInput,
+    sortBy,
+    sortDir,
+    filters,
+    setPage,
+    setLimit,
+    setFilter,
+    setSort,
+    buildQuery,
+  } = usePaginatedParams({
+    defaultSortBy: 'name',
+    defaultSortDir: 'asc',
+    defaultLimit: 10,
+    defaultFilters: { status: 'active' },
+  });
+
   const [items, setItems] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
+  const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [bannerSuccess, setBannerSuccess] = useState('');
   const [modalMember, setModalMember] = useState(undefined); // undefined = closed, null = new, object = edit
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'deactivate'|'activate', member }
 
-  const perPage = 20;
+  const queryStr = buildQuery();
 
   const load = useCallback(() => {
     setLoading(true);
+    setError('');
     api
-      .get(`/members?search=${encodeURIComponent(search)}&page=${page}&per_page=${perPage}`)
-      .then((res) => {
-        setItems(res.items);
-        setTotal(res.total);
+      .getWithMeta(`/members?${queryStr}`)
+      .then(({ data, fromCache, cachedAt }) => {
+        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
+          setPage(data.pagination.total_pages);
+          return;
+        }
+        setItems(data.items || []);
+        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [search, page]);
+  }, [queryStr, page, limit, setPage]);
 
   useEffect(() => {
     load();
@@ -35,29 +72,61 @@ export default function Members() {
     load();
   }
 
-  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  async function executeMemberAction(reason) {
+    if (!confirmAction) return;
+    const { type, member } = confirmAction;
+    if (type === 'delete') {
+      await api.delete(`/members/${member.id}`, { reason });
+      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was deleted.`);
+    } else if (type === 'deactivate') {
+      await api.post(`/members/${member.id}/deactivate`, { reason });
+      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was deactivated.`);
+    } else if (type === 'activate') {
+      await api.post(`/members/${member.id}/activate`, { reason });
+      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was activated.`);
+    }
+    setConfirmAction(null);
+    load();
+  }
 
   return (
     <div>
       <div className="page-header">
-        <h2>Members</h2>
+        <div className="page-header-title">
+          <span className="page-header-icon">
+            <MembersIcon size={18} />
+          </span>
+          <h2>Members</h2>
+        </div>
         <button className="btn" onClick={() => setModalMember(null)}>
           + Add Member
         </button>
       </div>
 
-      <div className="card" style={{ marginBottom: 16 }}>
-        <input
-          placeholder="Search by name, phone or member code..."
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-        />
+      <div className="card compact-form" style={{ marginBottom: 16, padding: '12px 16px' }}>
+        <div className="list-toolbar" style={{ marginBottom: 0 }}>
+          <div className="field list-toolbar-search">
+            <label>Search</label>
+            <input
+              placeholder="Search by name, phone, email or member code..."
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>Status</label>
+            <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+              <option value="all">All</option>
+            </select>
+          </div>
+        </div>
       </div>
 
+      <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
+      {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
       <div className="card">
         {loading ? (
@@ -65,57 +134,126 @@ export default function Members() {
         ) : items.length === 0 ? (
           <div className="empty-state">No members found.</div>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Name</th>
-                <th>Phone</th>
-                <th>Email</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((m) => (
-                <tr key={m.id}>
-                  <td>{m.member_code}</td>
-                  <td>{m.name}</td>
-                  <td>{m.phone}</td>
-                  <td>{m.email || '-'}</td>
-                  <td>
-                    <Link to={`/members/${m.id}/ledger`} style={{ marginRight: 12 }}>
-                      Ledger
-                    </Link>
-                    <a href="#" onClick={(e) => { e.preventDefault(); setModalMember(m); }}>
-                      Edit
-                    </a>
-                  </td>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <SortableTh label="Code" column="member_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Name" column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Phone" column="phone" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>Email</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((m) => {
+                  const isActive = Boolean(Number(m.is_active));
+                  return (
+                    <tr key={m.id}>
+                      <td>{m.member_code}</td>
+                      <td>{m.name}</td>
+                      <td>{m.phone}</td>
+                      <td>{m.email || '-'}</td>
+                      <td>
+                        <span className={`badge ${isActive ? 'badge-success' : 'badge-neutral'}`}>
+                          {isActive ? 'Active' : 'Inactive'}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                          <Link className="btn btn-secondary btn-sm" to={`/members/${m.id}/ledger`}>
+                            Ledger
+                          </Link>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setModalMember(m)}
+                          >
+                            Edit
+                          </button>
+                          {isOwner && m.can_delete && (
+                            <button
+                              type="button"
+                              className="btn btn-danger-outline btn-sm"
+                              onClick={() => setConfirmAction({ type: 'delete', member: m })}
+                            >
+                              Delete
+                            </button>
+                          )}
+                          {isOwner && !m.can_delete && m.can_deactivate && (
+                            <button
+                              type="button"
+                              className="btn btn-danger-outline btn-sm"
+                              onClick={() => setConfirmAction({ type: 'deactivate', member: m })}
+                            >
+                              Deactivate
+                            </button>
+                          )}
+                          {isOwner && !isActive && (
+                            <button
+                              type="button"
+                              className="btn btn-success-outline btn-sm"
+                              onClick={() => setConfirmAction({ type: 'activate', member: m })}
+                            >
+                              Activate
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-      </div>
 
-      {totalPages > 1 && (
-        <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'center' }}>
-          <button className="btn btn-secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            Previous
-          </button>
-          <span style={{ alignSelf: 'center' }}>
-            Page {page} of {totalPages}
-          </span>
-          <button className="btn btn-secondary" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
-            Next
-          </button>
-        </div>
-      )}
+        <Pagination
+          page={pagination.page}
+          limit={pagination.limit}
+          totalRecords={pagination.total_records}
+          totalPages={pagination.total_pages}
+          onPageChange={setPage}
+          onLimitChange={setLimit}
+          disabled={loading}
+        />
+      </div>
 
       {modalMember !== undefined && (
         <MemberFormModal
           member={modalMember}
           onClose={() => setModalMember(undefined)}
           onSaved={handleSaved}
+        />
+      )}
+
+      {confirmAction && (
+        <ConfirmDialog
+          title={
+            confirmAction.type === 'delete'
+              ? 'Delete Member'
+              : confirmAction.type === 'deactivate'
+                ? 'Deactivate Member'
+                : 'Activate Member'
+          }
+          message={
+            confirmAction.type === 'delete'
+              ? `Permanently delete member "${confirmAction.member.name}" (${confirmAction.member.member_code})?`
+              : confirmAction.type === 'deactivate'
+                ? `Deactivate member "${confirmAction.member.name}" (${confirmAction.member.member_code})? They will be hidden from active lists and cannot be allocated new tickets, while preserving their financial history.`
+                : `Reactivate member "${confirmAction.member.name}" (${confirmAction.member.member_code})?`
+          }
+          confirmLabel={
+            confirmAction.type === 'delete'
+              ? 'Delete Member'
+              : confirmAction.type === 'deactivate'
+                ? 'Deactivate'
+                : 'Activate'
+          }
+          confirmVariant={confirmAction.type === 'activate' ? 'primary' : 'danger'}
+          onConfirm={executeMemberAction}
+          onClose={() => setConfirmAction(null)}
         />
       )}
     </div>

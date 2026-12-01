@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { CompanySettingsProvider } from './context/CompanySettingsContext.jsx';
 import LicenseActivation from './pages/LicenseActivation.jsx';
 import OwnerSetup from './pages/OwnerSetup.jsx';
 import { API_URL } from './config.js';
@@ -54,7 +55,9 @@ export default function Bootstrap() {
 
   return (
     <AuthProvider>
-      <App />
+      <CompanySettingsProvider>
+        <App />
+      </CompanySettingsProvider>
     </AuthProvider>
   );
 }

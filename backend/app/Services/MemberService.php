@@ -12,9 +12,21 @@ class MemberService
     {
     }
 
-    public function list(string $search, int $page, int $perPage): array
+    public function list(
+        string $search,
+        int $page,
+        int $limit,
+        string $sortExpr = 'm.name',
+        string $sortDir = 'ASC',
+        ?int $isActive = 1,
+        ?int $cursor = null
+    ): array {
+        return $this->members->paginate($search, $page, $limit, $sortExpr, $sortDir, $isActive, $cursor);
+    }
+
+    public function options(string $search = ''): array
     {
-        return $this->members->paginate($search, $page, $perPage);
+        return $this->members->options($search);
     }
 
     public function find(int $id): ?array
@@ -22,12 +34,21 @@ class MemberService
         return $this->members->find($id);
     }
 
-    public function ledger(int $id): ?array
-    {
+    public function ledger(
+        int $id,
+        array $filters = [],
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'p.payment_date',
+        string $sortDir = 'DESC'
+    ): ?array {
         if (!$this->members->find($id)) {
             return null;
         }
-        return $this->members->ledger($id);
+        return [
+            'tickets' => $this->members->ledgerTickets($id),
+            'payments_page' => $this->members->ledgerPaymentsPaginate($id, $filters, $page, $limit, $sortExpr, $sortDir),
+        ];
     }
 
     public function create(array $data, ?int $userId): array
@@ -60,12 +81,67 @@ class MemberService
         return $this->members->find($id);
     }
 
-    public function deactivate(int $id, ?int $userId): void
+    public function delete(int $id, ?int $userId, string $reason = ''): void
     {
-        if (!$this->members->find($id)) {
+        $member = $this->members->find($id);
+        if (!$member) {
             throw new InvalidArgumentException('Member not found');
         }
+        if ($member['has_active_participation']) {
+            throw new InvalidArgumentException('Cannot delete member because they have active chit group participation or unpaid dues.');
+        }
+        if ($member['has_financial_history']) {
+            throw new InvalidArgumentException('Cannot permanently delete member because they have chit or payment history. Deactivate the member instead.');
+        }
+
+        $this->members->delete($id);
+        Audit::log($userId, 'delete', 'member', $id, [
+            'member_code' => $member['member_code'],
+            'name' => $member['name'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Removed unused member record',
+        ]);
+    }
+
+    public function deactivate(int $id, ?int $userId, string $reason = ''): array
+    {
+        $member = $this->members->find($id);
+        if (!$member) {
+            throw new InvalidArgumentException('Member not found');
+        }
+        if (!(int) $member['is_active']) {
+            throw new InvalidArgumentException('Member is already deactivated');
+        }
+        if ($member['has_active_participation']) {
+            throw new InvalidArgumentException('Cannot deactivate member because they have active chit group participation or unpaid dues.');
+        }
+
         $this->members->deactivate($id);
-        Audit::log($userId, 'deactivate', 'member', $id);
+        Audit::log($userId, 'deactivate', 'member', $id, [
+            'member_code' => $member['member_code'],
+            'name' => $member['name'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Deactivated by owner',
+        ]);
+
+        return $this->members->find($id);
+    }
+
+    public function activate(int $id, ?int $userId, string $reason = ''): array
+    {
+        $member = $this->members->find($id);
+        if (!$member) {
+            throw new InvalidArgumentException('Member not found');
+        }
+        if ((int) $member['is_active']) {
+            throw new InvalidArgumentException('Member is already active');
+        }
+
+        $this->members->activate($id);
+        Audit::log($userId, 'activate', 'member', $id, [
+            'member_code' => $member['member_code'],
+            'name' => $member['name'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Reactivated by owner',
+        ]);
+
+        return $this->members->find($id);
     }
 }

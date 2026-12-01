@@ -52,6 +52,7 @@ export default function App() {
         <Route path="auctions/:id" element={<AuctionDetail />} />
         <Route path="prize-payments" element={<PrizePayments />} />
         <Route path="reports" element={<Settings />} />
+        <Route path="reports/:tab" element={<Settings />} />
       </Route>
     </Routes>
   );

@@ -3,6 +3,7 @@
 namespace App\Repositories;
 
 use App\Config\Database;
+use App\Helpers\Paginator;
 use PDO;
 
 class DividendRepository
@@ -18,6 +19,58 @@ class DividendRepository
             'group_ticket_id' => $groupTicketId,
             'amount' => $amount,
         ]);
+    }
+
+    public function forAuctionPaginated(
+        int $auctionId,
+        string $search,
+        int $page,
+        int $limit,
+        string $sortExpr = 'gt.ticket_number',
+        string $sortDir = 'ASC'
+    ): array {
+        $pdo = Database::connection();
+        $offset = ($page - 1) * $limit;
+
+        $where = ['d.auction_id = :auction_id'];
+        $params = ['auction_id' => $auctionId];
+        $needsJoinsForCount = false;
+
+        if ($search !== '') {
+            $like = "%$search%";
+            $where[] = '(m.name LIKE :s1 OR m.member_code LIKE :s2 OR CAST(gt.ticket_number AS CHAR) LIKE :s3)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $needsJoinsForCount = true;
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $countJoins = $needsJoinsForCount
+            ? 'JOIN group_tickets gt ON gt.id = d.group_ticket_id JOIN members m ON m.id = gt.member_id'
+            : '';
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM dividends d $countJoins $whereSql");
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
+        }
+
+        $sql = "SELECT d.id, d.auction_id, d.group_ticket_id, d.amount,
+                       gt.ticket_number, m.name AS member_name, m.member_code
+                FROM dividends d
+                JOIN group_tickets gt ON gt.id = d.group_ticket_id
+                JOIN members m ON m.id = gt.member_id
+                $whereSql
+                ORDER BY $sortExpr $sortDir, d.id ASC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        Paginator::bindAndExecute($stmt, $params, $limit, $offset);
+
+        return ['data' => $stmt->fetchAll(), 'total' => $total];
     }
 
     public function forAuction(int $auctionId): array
@@ -41,5 +94,11 @@ class DividendRepository
         );
         $stmt->execute(['ticket_id' => $groupTicketId]);
         return $stmt->fetchAll();
+    }
+
+    public function deleteForAuction(PDO $pdo, int $auctionId): void
+    {
+        $pdo->prepare('DELETE FROM dividends WHERE auction_id = :auction_id')
+            ->execute(['auction_id' => $auctionId]);
     }
 }

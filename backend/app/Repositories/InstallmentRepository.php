@@ -3,6 +3,7 @@
 namespace App\Repositories;
 
 use App\Config\Database;
+use App\Helpers\Paginator;
 use PDO;
 
 class InstallmentRepository
@@ -29,6 +30,68 @@ class InstallmentRepository
         }
     }
 
+    public function forGroupPaginated(
+        int $groupId,
+        ?int $ticketId,
+        array $filters,
+        int $page,
+        int $limit,
+        string $sortExpr = 'i.installment_number',
+        string $sortDir = 'ASC'
+    ): array {
+        $pdo = Database::connection();
+        $offset = ($page - 1) * $limit;
+
+        $where = ['gt.group_id = :group_id'];
+        $params = ['group_id' => $groupId];
+
+        if ($ticketId !== null && $ticketId > 0) {
+            $where[] = 'i.group_ticket_id = :group_ticket_id';
+            $params['group_ticket_id'] = $ticketId;
+        }
+        if (!empty($filters['status']) && $filters['status'] !== 'all') {
+            $where[] = 'i.status = :status';
+            $params['status'] = $filters['status'];
+        }
+
+        $search = trim((string) ($filters['search'] ?? ''));
+        $needsMemberJoinForCount = false;
+        if ($search !== '') {
+            $like = "%$search%";
+            $where[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR CAST(gt.ticket_number AS CHAR) LIKE :s3)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $needsMemberJoinForCount = true;
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $countJoin = 'JOIN group_tickets gt ON gt.id = i.group_ticket_id' .
+            ($needsMemberJoinForCount ? ' JOIN members m ON m.id = gt.member_id' : '');
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM installments i $countJoin $whereSql");
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
+        }
+
+        $sql = "SELECT i.id, i.group_ticket_id, i.installment_number, i.due_date, i.due_amount, i.paid_amount, i.status,
+                       gt.ticket_number, m.name AS member_name, m.phone AS member_phone
+                FROM installments i
+                JOIN group_tickets gt ON gt.id = i.group_ticket_id
+                JOIN members m ON m.id = gt.member_id
+                $whereSql
+                ORDER BY $sortExpr $sortDir, gt.ticket_number ASC, i.id ASC
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        Paginator::bindAndExecute($stmt, $params, $limit, $offset);
+
+        return ['data' => $stmt->fetchAll(), 'total' => $total];
+    }
+
     public function forGroup(int $groupId): array
     {
         $stmt = Database::connection()->prepare(
@@ -43,40 +106,103 @@ class InstallmentRepository
         return $stmt->fetchAll();
     }
 
-    public function dueList(?int $groupId, string $status): array
-    {
+    public function dueListPaginated(
+        array $filters,
+        int $page,
+        int $limit,
+        string $sortExpr = 'i.due_date',
+        string $sortDir = 'ASC'
+    ): array {
         $pdo = Database::connection();
 
-        // Keep status accurate for installments whose due date has passed.
+        // Keep status accurate for installments whose due date has passed (indexed on status, due_date).
         $pdo->exec(
             "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
         );
 
-        $where = ["i.status IN ('pending', 'partial', 'overdue')"];
+        $where = ["i.status IN ('pending', 'partial', 'overdue')", "g.status != 'cancelled'"];
         $params = [];
 
+        $status = trim((string) ($filters['status'] ?? ''));
         if ($status !== '' && $status !== 'all') {
-            $where = ['i.status = :status'];
+            $where = ['i.status = :status', "g.status != 'cancelled'"];
             $params['status'] = $status;
         }
 
+        $groupId = !empty($filters['group_id']) ? (int) $filters['group_id'] : null;
         if ($groupId) {
             $where[] = 'gt.group_id = :group_id';
             $params['group_id'] = $groupId;
         }
 
-        $sql = 'SELECT i.*, gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code,
-                       m.id AS member_id, m.name AS member_name, m.phone AS member_phone
-                FROM installments i
-                JOIN group_tickets gt ON gt.id = i.group_ticket_id
-                JOIN chit_groups g ON g.id = gt.group_id
-                JOIN members m ON m.id = gt.member_id
-                WHERE ' . implode(' AND ', $where) . '
-                ORDER BY i.due_date ASC';
+        $search = trim((string) ($filters['search'] ?? ''));
+        $needsMemberJoinForCount = false;
+        if ($search !== '') {
+            $like = "%$search%";
+            $where[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR m.member_code LIKE :s3 OR g.name LIKE :s4 OR g.group_code LIKE :s5)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $params['s4'] = $like;
+            $params['s5'] = $like;
+            $needsMemberJoinForCount = true;
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $countJoins = ' JOIN group_tickets gt ON gt.id = i.group_ticket_id JOIN chit_groups g ON g.id = gt.group_id'
+            . ($needsMemberJoinForCount ? ' JOIN members m ON m.id = gt.member_id' : '');
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM installments i $countJoins $whereSql");
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
+        }
+
+        $offset = ($page - 1) * $limit;
+        $canDeferJoin = $offset >= 500 && !$needsMemberJoinForCount && str_starts_with($sortExpr, 'i.');
+
+        if ($canDeferJoin) {
+            $sql = "SELECT i.id, i.group_ticket_id, i.installment_number, i.due_date, i.due_amount, i.paid_amount, i.status,
+                           gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code,
+                           m.id AS member_id, m.name AS member_name, m.member_code, m.phone AS member_phone
+                    FROM installments i
+                    JOIN (
+                        SELECT i.id
+                        FROM installments i
+                        $countJoins
+                        $whereSql
+                        ORDER BY $sortExpr $sortDir, i.id $sortDir
+                        LIMIT :limit OFFSET :offset
+                    ) page_ids ON page_ids.id = i.id
+                    JOIN group_tickets gt ON gt.id = i.group_ticket_id
+                    JOIN chit_groups g ON g.id = gt.group_id
+                    JOIN members m ON m.id = gt.member_id
+                    ORDER BY $sortExpr $sortDir, i.id $sortDir";
+        } else {
+            $sql = "SELECT i.id, i.group_ticket_id, i.installment_number, i.due_date, i.due_amount, i.paid_amount, i.status,
+                           gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code,
+                           m.id AS member_id, m.name AS member_name, m.member_code, m.phone AS member_phone
+                    FROM installments i
+                    JOIN group_tickets gt ON gt.id = i.group_ticket_id
+                    JOIN chit_groups g ON g.id = gt.group_id
+                    JOIN members m ON m.id = gt.member_id
+                    $whereSql
+                    ORDER BY $sortExpr $sortDir, i.id $sortDir
+                    LIMIT :limit OFFSET :offset";
+        }
 
         $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        return $stmt->fetchAll();
+        Paginator::bindAndExecute($stmt, $params, $limit, $offset);
+
+        return ['data' => $stmt->fetchAll(), 'total' => $total];
+    }
+
+    public function dueList(?int $groupId, string $status): array
+    {
+        $res = $this->dueListPaginated(['group_id' => $groupId, 'status' => $status], 1, 50);
+        return $res['data'];
     }
 
     public function find(int $id): ?array
@@ -105,12 +231,38 @@ class InstallmentRepository
 
     public function applyPayment(PDO $pdo, int $installmentId, float $amount): void
     {
-        $stmt = $pdo->prepare('SELECT due_amount, paid_amount FROM installments WHERE id = :id FOR UPDATE');
+        $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $pdo->prepare("SELECT due_amount, paid_amount FROM installments WHERE id = :id$lock");
         $stmt->execute(['id' => $installmentId]);
         $row = $stmt->fetch();
 
-        $newPaid = (float) $row['paid_amount'] + $amount;
+        $newPaid = round((float) $row['paid_amount'] + $amount, 2);
         $status = $newPaid >= (float) $row['due_amount'] ? 'paid' : 'partial';
+
+        $update = $pdo->prepare(
+            'UPDATE installments SET paid_amount = :paid_amount, status = :status, updated_at = NOW() WHERE id = :id'
+        );
+        $update->execute(['paid_amount' => $newPaid, 'status' => $status, 'id' => $installmentId]);
+    }
+
+    public function reversePayment(PDO $pdo, int $installmentId, float $amount): void
+    {
+        $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $pdo->prepare("SELECT due_amount, paid_amount, due_date FROM installments WHERE id = :id$lock");
+        $stmt->execute(['id' => $installmentId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return;
+        }
+
+        $newPaid = max(0.0, round((float) $row['paid_amount'] - $amount, 2));
+        if ($newPaid >= (float) $row['due_amount']) {
+            $status = 'paid';
+        } elseif ($newPaid > 0) {
+            $status = 'partial';
+        } else {
+            $status = ($row['due_date'] < date('Y-m-d')) ? 'overdue' : 'pending';
+        }
 
         $update = $pdo->prepare(
             'UPDATE installments SET paid_amount = :paid_amount, status = :status, updated_at = NOW() WHERE id = :id'

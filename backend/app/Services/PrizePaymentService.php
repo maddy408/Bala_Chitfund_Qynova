@@ -16,21 +16,37 @@ class PrizePaymentService
     ) {
     }
 
+    private function addWorkflowStatus(array $row): array
+    {
+        $row['workflow_status'] = match (true) {
+            $row['payment_status'] === 'completed' => 'disbursed',
+            $row['prize_approved_at'] !== null => 'approved_pending_disbursement',
+            default => 'pending_approval',
+        };
+        return $row;
+    }
+
     /**
      * One row per finalized auction, reflecting where it stands in the
      * approval -> disbursement workflow. Auction winning (finalize()) and
      * prize disbursement are intentionally separate actions/timestamps.
      */
-    public function list(): array
-    {
-        return array_map(function (array $row) {
-            $row['workflow_status'] = match (true) {
-                $row['payment_status'] === 'completed' => 'disbursed',
-                $row['prize_approved_at'] !== null => 'approved_pending_disbursement',
-                default => 'pending_approval',
-            };
-            return $row;
-        }, $this->auctions->completedAuctionsNeedingPrizeWorkflow());
+    public function list(
+        array $filters = [],
+        int $page = 1,
+        int $limit = 10,
+        string $sortExpr = 'a.finalized_at',
+        string $sortDir = 'DESC'
+    ): array {
+        $result = $this->auctions->completedAuctionsNeedingPrizeWorkflowPaginated(
+            $filters,
+            $page,
+            $limit,
+            $sortExpr,
+            $sortDir
+        );
+        $result['data'] = array_map(fn (array $row) => $this->addWorkflowStatus($row), $result['data']);
+        return $result;
     }
 
     public function approve(int $auctionId, ?int $userId): array
@@ -49,6 +65,31 @@ class PrizePaymentService
 
         $this->auctions->approvePrize($auctionId, $userId);
         Audit::log($userId, 'approve_prize', 'auction', $auctionId);
+
+        return $this->findWorkflowRow($auctionId);
+    }
+
+    public function revokeApproval(int $auctionId, ?int $userId, string $reason = ''): array
+    {
+        if (!$userId) {
+            throw new InvalidArgumentException('Owner authentication required');
+        }
+
+        $auction = $this->auctions->find($auctionId);
+        if (!$auction || $auction['status'] !== 'completed') {
+            throw new InvalidArgumentException('Auction not found or not finalized');
+        }
+        if (!$auction['prize_approved_at']) {
+            throw new InvalidArgumentException('Prize payment is not currently approved');
+        }
+        if ($this->findExistingPrizePayment($auctionId)) {
+            throw new InvalidArgumentException('Cannot revoke approval after prize has been disbursed. Reverse the prize payment first.');
+        }
+
+        $this->auctions->revokePrizeApproval($auctionId);
+        Audit::log($userId, 'revoke_prize_approval', 'auction', $auctionId, [
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Prize approval revoked by owner',
+        ]);
 
         return $this->findWorkflowRow($auctionId);
     }
@@ -134,7 +175,7 @@ class PrizePaymentService
     private function findExistingPrizePayment(int $auctionId): ?array
     {
         $stmt = Database::connection()->prepare(
-            "SELECT * FROM payments WHERE auction_id = :auction_id AND payment_type = 'prize'"
+            "SELECT * FROM payments WHERE auction_id = :auction_id AND payment_type = 'prize' AND status != 'cancelled'"
         );
         $stmt->execute(['auction_id' => $auctionId]);
         $row = $stmt->fetch();
@@ -143,11 +184,10 @@ class PrizePaymentService
 
     private function findWorkflowRow(int $auctionId): array
     {
-        foreach ($this->list() as $row) {
-            if ((int) $row['id'] === $auctionId) {
-                return $row;
-            }
+        $row = $this->auctions->findPrizeWorkflowRow($auctionId);
+        if (!$row) {
+            throw new InvalidArgumentException('Auction not found');
         }
-        throw new InvalidArgumentException('Auction not found');
+        return $this->addWorkflowStatus($row);
     }
 }

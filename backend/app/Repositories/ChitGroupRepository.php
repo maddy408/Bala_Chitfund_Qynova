@@ -3,9 +3,67 @@
 namespace App\Repositories;
 
 use App\Config\Database;
+use App\Helpers\Paginator;
 
 class ChitGroupRepository
 {
+    public function paginate(
+        array $filters,
+        int $page,
+        int $limit,
+        string $sortExpr = 'g.created_at',
+        string $sortDir = 'DESC'
+    ): array {
+        $pdo = Database::connection();
+        $offset = ($page - 1) * $limit;
+
+        $where = [];
+        $params = [];
+
+        if (!empty($filters['status']) && $filters['status'] !== 'all') {
+            $where[] = 'g.status = :status';
+            $params['status'] = $filters['status'];
+        }
+
+        $search = trim((string) ($filters['search'] ?? ''));
+        if ($search !== '') {
+            $like = "%$search%";
+            $where[] = '(g.name LIKE :s1 OR g.group_code LIKE :s2)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+        }
+
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+        $countStmt = $pdo->prepare("SELECT COUNT(*) FROM chit_groups g $whereSql");
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
+        }
+
+        $sql = "SELECT g.id, g.group_code, g.name, g.chit_value, g.ticket_count, g.duration_months,
+                       g.monthly_installment, g.start_date, g.auction_day_of_month, g.status, g.created_at,
+                       (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets
+                FROM chit_groups g
+                $whereSql
+                ORDER BY $sortExpr $sortDir, g.id $sortDir
+                LIMIT :limit OFFSET :offset";
+
+        $stmt = $pdo->prepare($sql);
+        Paginator::bindAndExecute($stmt, $params, $limit, $offset);
+
+        return ['data' => $this->attachFlags($stmt->fetchAll()), 'total' => $total];
+    }
+
+    public function options(): array
+    {
+        return Database::connection()->query(
+            'SELECT id, group_code, name, status FROM chit_groups ORDER BY name ASC'
+        )->fetchAll();
+    }
+
     public function all(): array
     {
         return Database::connection()->query(
@@ -18,10 +76,18 @@ class ChitGroupRepository
 
     public function find(int $id): ?array
     {
-        $stmt = Database::connection()->prepare('SELECT * FROM chit_groups WHERE id = :id');
+        $stmt = Database::connection()->prepare(
+            'SELECT g.*,
+                    (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets
+             FROM chit_groups g
+             WHERE g.id = :id'
+        );
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch();
-        return $row ?: null;
+        if (!$row) {
+            return null;
+        }
+        return $this->attachFlags([$row])[0];
     }
 
     public function nextGroupCode(): string
@@ -89,5 +155,78 @@ class ChitGroupRepository
         $fields[] = 'updated_at = NOW()';
         $sql = 'UPDATE chit_groups SET ' . implode(', ', $fields) . ' WHERE id = :id';
         Database::connection()->prepare($sql)->execute($params);
+    }
+
+    public function delete(int $id): void
+    {
+        Database::connection()
+            ->prepare('DELETE FROM chit_groups WHERE id = :id')
+            ->execute(['id' => $id]);
+    }
+
+    public function cancel(\PDO $pdo, int $id): void
+    {
+        $pdo->prepare("UPDATE chit_groups SET status = 'cancelled', updated_at = NOW() WHERE id = :id")
+            ->execute(['id' => $id]);
+        $pdo->prepare("UPDATE auctions SET status = 'cancelled', updated_at = NOW() WHERE group_id = :id AND status = 'scheduled'")
+            ->execute(['id' => $id]);
+    }
+
+    private function attachFlags(array $rows): array
+    {
+        if (empty($rows)) {
+            return $rows;
+        }
+
+        $pdo = Database::connection();
+        $ids = array_values(array_unique(array_map(fn ($r) => (int) $r['id'], $rows)));
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+
+        $fetchMap = function (string $sql, array $bindIds) use ($pdo): array {
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($bindIds);
+            $map = [];
+            foreach ($stmt->fetchAll() as $row) {
+                $map[(int) $row['group_id']] = (int) $row['cnt'];
+            }
+            return $map;
+        };
+
+        $tickets = $fetchMap("SELECT group_id, COUNT(*) AS cnt FROM group_tickets WHERE group_id IN ($placeholders) GROUP BY group_id", $ids);
+        $auctions = $fetchMap("SELECT group_id, COUNT(*) AS cnt FROM auctions WHERE group_id IN ($placeholders) GROUP BY group_id", $ids);
+        $completedAuctions = $fetchMap("SELECT group_id, COUNT(*) AS cnt FROM auctions WHERE group_id IN ($placeholders) AND status = 'completed' GROUP BY group_id", $ids);
+        $ticketPayments = $fetchMap(
+            "SELECT gt.group_id, COUNT(*) AS cnt
+             FROM payments p
+             JOIN group_tickets gt ON gt.id = p.group_ticket_id
+             WHERE gt.group_id IN ($placeholders) AND p.status != 'cancelled'
+             GROUP BY gt.group_id",
+            $ids
+        );
+        $auctionPayments = $fetchMap(
+            "SELECT a.group_id, COUNT(*) AS cnt
+             FROM payments p
+             JOIN auctions a ON a.id = p.auction_id
+             WHERE a.group_id IN ($placeholders) AND p.status != 'cancelled'
+             GROUP BY a.group_id",
+            $ids
+        );
+
+        foreach ($rows as &$row) {
+            $id = (int) $row['id'];
+            $tCount = $tickets[$id] ?? 0;
+            $aCount = $auctions[$id] ?? 0;
+            $caCount = $completedAuctions[$id] ?? 0;
+            $pCount = ($ticketPayments[$id] ?? 0) + ($auctionPayments[$id] ?? 0);
+
+            $row['allocated_tickets'] = $tCount;
+            $row['auctions_count'] = $aCount;
+            $row['completed_auctions_count'] = $caCount;
+            $row['active_payments_count'] = $pCount;
+            $row['can_delete'] = ($tCount === 0 && $aCount === 0);
+            $row['can_cancel'] = (($row['status'] ?? '') === 'active' && $caCount === 0 && $pCount === 0);
+        }
+
+        return $rows;
     }
 }

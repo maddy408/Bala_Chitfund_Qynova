@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Core\Controller;
 use App\Core\Request;
 use App\Core\Response;
+use App\Helpers\Paginator;
 use App\Services\ChitGroupService;
 use InvalidArgumentException;
 
@@ -19,7 +20,31 @@ class ChitGroupController extends Controller
 
     public function index(Request $request): void
     {
-        Response::success($this->service->list());
+        $p = Paginator::fromRequest($request, [
+            'created_at' => 'g.created_at',
+            'name' => 'g.name',
+            'group_code' => 'g.group_code',
+            'chit_value' => 'g.chit_value',
+            'start_date' => 'g.start_date',
+            'status' => 'g.status',
+        ], 'created_at', 'DESC');
+
+        $status = trim((string) $request->input('status', ''));
+        if ($status !== '' && !in_array($status, ['active', 'completed', 'cancelled', 'all'], true)) {
+            $status = '';
+        }
+
+        $result = $this->service->list([
+            'search' => $p['search'],
+            'status' => $status,
+        ], $p['page'], $p['limit'], $p['sort_expr'], $p['sort_dir']);
+
+        Response::success(Paginator::format($result['data'], $result['total'], $p['page'], $p['limit']));
+    }
+
+    public function options(Request $request): void
+    {
+        Response::success($this->service->options());
     }
 
     public function show(Request $request): void
@@ -67,5 +92,31 @@ class ChitGroupController extends Controller
         }
 
         Response::success($group, 'Chit group updated');
+    }
+
+    public function destroy(Request $request): void
+    {
+        $reason = trim((string) $request->input('reason', ''));
+        try {
+            $this->service->delete((int) $request->params['id'], $request->user['user_id'] ?? null, $reason);
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success(null, 'Chit group deleted');
+    }
+
+    public function cancel(Request $request): void
+    {
+        $reason = trim((string) $request->input('reason', ''));
+        try {
+            $group = $this->service->cancel((int) $request->params['id'], $request->user['user_id'] ?? null, $reason);
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($group, 'Chit group cancelled');
     }
 }
