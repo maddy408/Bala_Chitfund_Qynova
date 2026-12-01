@@ -83,6 +83,25 @@ class PaymentController extends Controller
         Response::success($payment, 'Payment recorded', 201);
     }
 
+    public function storeBulk(Request $request): void
+    {
+        $data = $this->validate($request->body, [
+            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_date' => 'required|date',
+        ]);
+        $data['allocations'] = $request->body['allocations'] ?? null;
+        $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['client_uuid'] = $request->body['client_uuid'] ?? null;
+
+        try {
+            $payment = $this->service->collectBulk($data, $request->user['user_id'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+
+        Response::success($payment, 'Payment recorded', 201);
+    }
+
     public function receipt(Request $request): void
     {
         $payment = $this->service->find((int) $request->params['id']);

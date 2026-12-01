@@ -58,22 +58,44 @@ class InstallmentController extends Controller
 
         $groupId = $request->input('group_id') ? (int) $request->input('group_id') : null;
         $status = trim((string) $request->input('status', ''));
-        if ($status !== '' && !in_array($status, ['pending', 'partial', 'overdue', 'all'], true)) {
+        if ($status !== '' && !in_array($status, ['unpaid', 'pending', 'partial', 'overdue', 'paid', 'all'], true)) {
             $status = '';
         }
+        $view = trim((string) $request->input('view', ''));
+        if (!in_array($view, ['month', 'overdue', 'all'], true)) {
+            $view = '';
+        }
+        $month = trim((string) $request->input('month', ''));
+        if ($month !== '' && !preg_match('/^\d{4}-\d{2}$/', $month)) {
+            $month = '';
+        }
+
+        $filters = [
+            'group_id' => $groupId,
+            'status' => $status,
+            'view' => $view,
+            'month' => $month,
+            'search' => $p['search'],
+        ];
 
         $result = $this->repository->dueListPaginated(
-            [
-                'group_id' => $groupId,
-                'status' => $status,
-                'search' => $p['search'],
-            ],
+            $filters,
             $p['page'],
             $p['limit'],
             $p['sort_expr'],
             $p['sort_dir']
         );
 
-        Response::success(Paginator::format($result['data'], $result['total'], $p['page'], $p['limit']));
+        $summary = $this->repository->monthlySummary($filters);
+
+        Response::success(Paginator::format($result['data'], $result['total'], $p['page'], $p['limit'], [
+            'summary' => $summary,
+        ]));
+    }
+
+    public function forTicket(Request $request): void
+    {
+        $ticketId = (int) $request->params['ticketId'];
+        Response::success($this->repository->forTicket($ticketId));
     }
 }

@@ -138,7 +138,7 @@ class PaymentRepository
         $stmt = Database::connection()->prepare(
             'SELECT p.*, m.name AS member_name, m.member_code, m.phone AS member_phone, m.is_active AS member_is_active,
                     gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status,
-                    i.installment_number, a.status AS auction_status
+                    i.installment_number, i.due_date AS installment_due_date, a.status AS auction_status
              FROM payments p
              JOIN members m ON m.id = p.member_id
              LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
@@ -149,7 +149,31 @@ class PaymentRepository
         );
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch();
-        return $row ?: null;
+        if (!$row) {
+            return null;
+        }
+
+        if (!empty($row['documents_json'])) {
+            $meta = json_decode((string) $row['documents_json'], true);
+            if (is_array($meta) && !empty($meta['batch_id'])) {
+                $batchStmt = Database::connection()->prepare(
+                    'SELECT p.id, p.receipt_number, p.installment_id, p.amount, p.status,
+                            i.installment_number, i.due_date
+                     FROM payments p
+                     LEFT JOIN installments i ON i.id = p.installment_id
+                     WHERE p.documents_json = :dj
+                     ORDER BY i.installment_number ASC, p.id ASC'
+                );
+                $batchStmt->execute(['dj' => $row['documents_json']]);
+                $items = $batchStmt->fetchAll();
+                if (count($items) > 1) {
+                    $row['batch_items'] = $items;
+                    $row['batch_total'] = round(array_sum(array_map(fn ($it) => (float) $it['amount'], $items)), 2);
+                }
+            }
+        }
+
+        return $row;
     }
 
     public function findByClientUuid(string $uuid): ?array
@@ -166,11 +190,11 @@ class PaymentRepository
             'INSERT INTO payments (
                 payment_type, member_id, group_ticket_id, installment_id, auction_id,
                 amount, payment_mode, transaction_reference, payment_date, status,
-                client_uuid, created_by, created_at, updated_at
+                documents_json, client_uuid, created_by, created_at, updated_at
             ) VALUES (
                 :payment_type, :member_id, :group_ticket_id, :installment_id, :auction_id,
                 :amount, :payment_mode, :transaction_reference, :payment_date, :status,
-                :client_uuid, :created_by, NOW(), NOW()
+                :documents_json, :client_uuid, :created_by, NOW(), NOW()
             )'
         );
         $stmt->execute([
@@ -184,6 +208,7 @@ class PaymentRepository
             'transaction_reference' => $data['transaction_reference'] ?? null,
             'payment_date' => $data['payment_date'],
             'status' => $data['status'] ?? 'completed',
+            'documents_json' => $data['documents_json'] ?? null,
             'client_uuid' => $data['client_uuid'] ?? null,
             'created_by' => $createdBy,
         ]);

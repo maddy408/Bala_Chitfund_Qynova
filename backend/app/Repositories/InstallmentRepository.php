@@ -120,13 +120,39 @@ class InstallmentRepository
             "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
         );
 
-        $where = ["i.status IN ('pending', 'partial', 'overdue')", "g.status != 'cancelled'"];
+        $view = trim((string) ($filters['view'] ?? ''));
+        $month = trim((string) ($filters['month'] ?? ''));
+        $status = trim((string) ($filters['status'] ?? ''));
+
+        $where = ["g.status != 'cancelled'"];
         $params = [];
 
-        $status = trim((string) ($filters['status'] ?? ''));
-        if ($status !== '' && $status !== 'all') {
-            $where = ['i.status = :status', "g.status != 'cancelled'"];
-            $params['status'] = $status;
+        if ($view === 'overdue') {
+            $where[] = "(i.status = 'overdue' OR (i.status = 'partial' AND i.due_date < CURDATE()))";
+        } elseif ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
+            $monthStart = $month . '-01';
+            $monthEnd = (new \DateTimeImmutable($monthStart))->modify('last day of this month')->format('Y-m-d');
+            $where[] = 'i.due_date >= :month_start AND i.due_date <= :month_end';
+            $params['month_start'] = $monthStart;
+            $params['month_end'] = $monthEnd;
+
+            if ($status === 'unpaid') {
+                $where[] = "i.status IN ('pending', 'partial', 'overdue')";
+            } elseif ($status !== '' && $status !== 'all') {
+                $where[] = 'i.status = :status';
+                $params['status'] = $status;
+            }
+        } else {
+            if ($status !== '' && $status !== 'all') {
+                if ($status === 'unpaid') {
+                    $where[] = "i.status IN ('pending', 'partial', 'overdue')";
+                } else {
+                    $where[] = 'i.status = :status';
+                    $params['status'] = $status;
+                }
+            } else {
+                $where[] = "i.status IN ('pending', 'partial', 'overdue')";
+            }
         }
 
         $groupId = !empty($filters['group_id']) ? (int) $filters['group_id'] : null;
@@ -199,6 +225,93 @@ class InstallmentRepository
         return ['data' => $stmt->fetchAll(), 'total' => $total];
     }
 
+    public function monthlySummary(array $filters): array
+    {
+        $pdo = Database::connection();
+        $view = trim((string) ($filters['view'] ?? ''));
+        $month = trim((string) ($filters['month'] ?? ''));
+
+        $where = ["g.status != 'cancelled'"];
+        $params = [];
+
+        if ($view === 'overdue') {
+            $where[] = "(i.status = 'overdue' OR (i.status = 'partial' AND i.due_date < CURDATE()))";
+        } elseif ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
+            $monthStart = $month . '-01';
+            $monthEnd = (new \DateTimeImmutable($monthStart))->modify('last day of this month')->format('Y-m-d');
+            $where[] = 'i.due_date >= :month_start AND i.due_date <= :month_end';
+            $params['month_start'] = $monthStart;
+            $params['month_end'] = $monthEnd;
+        } else {
+            $where[] = "i.status IN ('pending', 'partial', 'overdue')";
+        }
+
+        $groupId = !empty($filters['group_id']) ? (int) $filters['group_id'] : null;
+        if ($groupId) {
+            $where[] = 'gt.group_id = :group_id';
+            $params['group_id'] = $groupId;
+        }
+
+        $search = trim((string) ($filters['search'] ?? ''));
+        $needsMemberJoin = false;
+        if ($search !== '') {
+            $like = "%$search%";
+            $where[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR m.member_code LIKE :s3 OR g.name LIKE :s4 OR g.group_code LIKE :s5)';
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $params['s4'] = $like;
+            $params['s5'] = $like;
+            $needsMemberJoin = true;
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+        $joins = ' JOIN group_tickets gt ON gt.id = i.group_ticket_id JOIN chit_groups g ON g.id = gt.group_id'
+            . ($needsMemberJoin ? ' JOIN members m ON m.id = gt.member_id' : '');
+
+        $stmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(i.due_amount), 0) AS total_due,
+                    COALESCE(SUM(i.paid_amount), 0) AS collected,
+                    COUNT(*) AS total_count,
+                    SUM(CASE WHEN i.status = 'paid' THEN 1 ELSE 0 END) AS paid_count
+             FROM installments i $joins $whereSql"
+        );
+        $stmt->execute($params);
+        $row = $stmt->fetch();
+
+        $totalDue = round((float) ($row['total_due'] ?? 0), 2);
+        $collected = round((float) ($row['collected'] ?? 0), 2);
+        $balance = max(0.0, round($totalDue - $collected, 2));
+
+        return [
+            'total_due' => $totalDue,
+            'collected' => $collected,
+            'balance' => $balance,
+            'total_count' => (int) ($row['total_count'] ?? 0),
+            'paid_count' => (int) ($row['paid_count'] ?? 0),
+        ];
+    }
+
+    public function forTicket(int $groupTicketId): array
+    {
+        $pdo = Database::connection();
+        $pdo->exec(
+            "UPDATE installments SET status = 'overdue' WHERE group_ticket_id = " . (int) $groupTicketId . " AND status = 'pending' AND due_date < CURDATE()"
+        );
+        $stmt = $pdo->prepare(
+            'SELECT i.*, gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code,
+                    m.id AS member_id, m.name AS member_name, m.member_code, m.phone AS member_phone
+             FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             JOIN chit_groups g ON g.id = gt.group_id
+             JOIN members m ON m.id = gt.member_id
+             WHERE i.group_ticket_id = :ticket_id
+             ORDER BY i.installment_number ASC'
+        );
+        $stmt->execute(['ticket_id' => $groupTicketId]);
+        return $stmt->fetchAll();
+    }
+
     public function dueList(?int $groupId, string $status): array
     {
         $res = $this->dueListPaginated(['group_id' => $groupId, 'status' => $status], 1, 50);
@@ -235,9 +348,21 @@ class InstallmentRepository
         $stmt = $pdo->prepare("SELECT due_amount, paid_amount FROM installments WHERE id = :id$lock");
         $stmt->execute(['id' => $installmentId]);
         $row = $stmt->fetch();
+        if (!$row) {
+            throw new \InvalidArgumentException('Installment not found');
+        }
+
+        $dueAmount = (float) $row['due_amount'];
+        $remaining = round($dueAmount - (float) $row['paid_amount'], 2);
+        if ($remaining <= 0) {
+            throw new \InvalidArgumentException('This installment is already fully paid');
+        }
+        if ($amount > $remaining) {
+            throw new \InvalidArgumentException("Amount exceeds remaining due of ₹$remaining");
+        }
 
         $newPaid = round((float) $row['paid_amount'] + $amount, 2);
-        $status = $newPaid >= (float) $row['due_amount'] ? 'paid' : 'partial';
+        $status = $newPaid >= $dueAmount ? 'paid' : 'partial';
 
         $update = $pdo->prepare(
             'UPDATE installments SET paid_amount = :paid_amount, status = :status, updated_at = NOW() WHERE id = :id'

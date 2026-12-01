@@ -1,13 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { queuePayment } from '../offline/sync';
 
+function formatMonthLabel(dateStr) {
+  if (!dateStr) return '-';
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+}
+
 export default function PaymentModal({ installment, onClose, onSaved }) {
-  const remaining = Number(installment.due_amount) - Number(installment.paid_amount);
+  const defaultRemaining = Math.max(0, Number(installment.due_amount) - Number(installment.paid_amount));
+  const [schedule, setSchedule] = useState([installment]);
+  const [loadingSchedule, setLoadingSchedule] = useState(true);
+  const [selectedMap, setSelectedMap] = useState({
+    [installment.id]: defaultRemaining.toFixed(2),
+  });
   const [form, setForm] = useState({
-    amount: remaining.toFixed(2),
     payment_mode: 'cash',
     transaction_reference: '',
     payment_date: new Date().toISOString().slice(0, 10),
@@ -15,29 +26,152 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    setLoadingSchedule(true);
+    api
+      .get(`/tickets/${installment.group_ticket_id}/installments`)
+      .then((rows) => {
+        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+        setSchedule(rows);
+      })
+      .catch(() => {
+        // Offline or unreachable: keep single installment fallback
+      })
+      .finally(() => {
+        if (active) setLoadingSchedule(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [installment.group_ticket_id]);
+
+  const allocations = useMemo(() => {
+    const list = [];
+    for (const row of schedule) {
+      if (selectedMap[row.id] !== undefined) {
+        const rem = Math.max(0, Number(row.due_amount) - Number(row.paid_amount));
+        if (rem > 0) {
+          list.push({
+            installment: row,
+            remaining: rem,
+            amount: selectedMap[row.id],
+          });
+        }
+      }
+    }
+    return list;
+  }, [schedule, selectedMap]);
+
+  const totalAmount = useMemo(() => {
+    return allocations.reduce((sum, item) => {
+      const val = Number(item.amount);
+      return sum + (Number.isFinite(val) && val > 0 ? val : 0);
+    }, 0);
+  }, [allocations]);
+
+  function toggleInstallment(row) {
+    const rem = Math.max(0, Number(row.due_amount) - Number(row.paid_amount));
+    if (rem <= 0) return;
+    setSelectedMap((prev) => {
+      const next = { ...prev };
+      if (next[row.id] !== undefined) {
+        delete next[row.id];
+      } else {
+        next[row.id] = rem.toFixed(2);
+      }
+      return next;
+    });
+  }
+
+  function updateAllocationAmount(id, val) {
+    setSelectedMap((prev) => ({
+      ...prev,
+      [id]: val,
+    }));
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+
+    if (allocations.length === 0) {
+      setError('Please select at least one unpaid installment.');
+      return;
+    }
+
+    for (const item of allocations) {
+      const amt = Number(item.amount);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setError(`Enter a valid amount for Installment #${item.installment.installment_number}.`);
+        return;
+      }
+      if (amt > item.remaining + 0.001) {
+        setError(
+          `Amount for Installment #${item.installment.installment_number} cannot exceed ${formatCurrency(item.remaining)}.`
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
-    const body = { ...form, installment_id: installment.id };
+
     try {
-      const payment = await api.post('/payments', body);
-      onSaved(payment);
-    } catch (err) {
-      // Offline: queue it instead of failing — it syncs automatically once
-      // the connection returns, using a client_uuid so retries can't duplicate it.
-      if (err instanceof ApiError && err.status === 0) {
-        const entry = await queuePayment(body, {
-          member_name: installment.member_name,
-          member_code: installment.member_code || '',
-          member_phone: installment.member_phone,
-          group_name: installment.group_name,
-          group_code: installment.group_code,
-          ticket_number: installment.ticket_number,
-          installment_number: installment.installment_number,
-          due_date: installment.due_date,
+      if (allocations.length === 1) {
+        const only = allocations[0];
+        const body = {
+          ...form,
+          amount: Number(only.amount).toFixed(2),
+          installment_id: only.installment.id,
+        };
+        const payment = await api.post('/payments', body);
+        onSaved(payment, {
+          isPartial: Number(only.amount) + 0.009 < only.remaining,
+          installment: only.installment,
         });
-        onSaved({ ...body, queued: true, offline_uuid: entry.uuid, amount: body.amount, receipt_number: null });
+        return;
+      }
+
+      const bulkBody = {
+        ...form,
+        allocations: allocations.map((a) => ({
+          installment_id: a.installment.id,
+          amount: Number(a.amount).toFixed(2),
+        })),
+      };
+      const payment = await api.post('/payments/bulk', bulkBody);
+      onSaved(payment, {
+        isPartial: false,
+        installment: allocations[0].installment,
+        multiCount: allocations.length,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        let lastEntry = null;
+        for (const item of allocations) {
+          const body = {
+            ...form,
+            amount: Number(item.amount).toFixed(2),
+            installment_id: item.installment.id,
+          };
+          lastEntry = await queuePayment(body, {
+            member_name: installment.member_name,
+            member_code: installment.member_code || '',
+            member_phone: installment.member_phone,
+            group_name: installment.group_name,
+            group_code: installment.group_code,
+            ticket_number: installment.ticket_number,
+            installment_number: item.installment.installment_number,
+            due_date: item.installment.due_date,
+          });
+        }
+        onSaved({
+          ...form,
+          queued: true,
+          offline_uuid: lastEntry?.uuid,
+          amount: totalAmount.toFixed(2),
+          receipt_number: null,
+        });
         return;
       }
       setError(err.message || 'Failed to record payment');
@@ -47,16 +181,16 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
   }
 
   return (
-    <Modal title="Collect Payment" onClose={onClose} width={520}>
+    <Modal title="Collect Payment" onClose={onClose} width={640}>
       <div className="card card-subtle form-summary-card">
         <div>
           <div><strong>{installment.member_name}</strong> ({installment.member_phone})</div>
           <div>{installment.group_name} ({installment.group_code}) · Ticket #{installment.ticket_number}</div>
-          <div>Installment #{installment.installment_number} · Due {formatDate(installment.due_date)}</div>
+          <div>{allocations.length} installment(s) selected</div>
         </div>
         <div className="form-summary-highlight">
-          Remaining Due
-          <strong>{formatCurrency(remaining)}</strong>
+          Total Payment
+          <strong>{formatCurrency(totalAmount)}</strong>
         </div>
       </div>
 
@@ -64,20 +198,60 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
         <div className="form-fields">
           {error && <div className="banner-error">{error}</div>}
 
-          <div className="form-grid form-grid-2">
-            <div className="field">
-              <label>Amount (₹) *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                max={remaining}
-                value={form.amount}
-                onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
-                required
-              />
-            </div>
+          <div className="field">
+            <label>Select Installments (Current, Overdue &amp; Advance Future Months)</label>
+            <div className="assign-member-list" style={{ maxHeight: 210, border: '1px solid var(--color-border)', borderRadius: 8, padding: 6 }}>
+              {loadingSchedule ? (
+                <div className="empty-state" style={{ padding: 12 }}>Loading ticket installments...</div>
+              ) : (
+                schedule.map((row) => {
+                  const rem = Math.max(0, Number(row.due_amount) - Number(row.paid_amount));
+                  const isPaid = row.status === 'paid' || rem <= 0;
+                  const isChecked = selectedMap[row.id] !== undefined && !isPaid;
 
+                  return (
+                    <div key={row.id} className="assign-member-row" style={{ opacity: isPaid ? 0.65 : 1 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, margin: 0, cursor: isPaid ? 'default' : 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={isPaid}
+                          onChange={() => toggleInstallment(row)}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>
+                            #{row.installment_number} · {formatMonthLabel(row.due_date)}{' '}
+                            <span className={`badge ${row.status === 'paid' ? 'badge-success' : row.status === 'overdue' ? 'badge-danger' : ''}`} style={{ marginLeft: 4 }}>
+                              {row.status}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>
+                            Due {formatDate(row.due_date)} · Due {formatCurrency(row.due_amount)} · Remaining {formatCurrency(rem)}
+                          </div>
+                        </div>
+                      </label>
+
+                      {isChecked && (
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max={rem}
+                          value={selectedMap[row.id]}
+                          onChange={(e) => updateAllocationAmount(row.id, e.target.value)}
+                          style={{ width: 105 }}
+                          aria-label={`Amount for installment #${row.installment_number}`}
+                          required
+                        />
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="form-grid form-grid-2">
             <div className="field">
               <label>Payment Date *</label>
               <input
@@ -116,8 +290,8 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
           <button className="btn btn-secondary" type="button" onClick={onClose} disabled={submitting}>
             Cancel
           </button>
-          <button className="btn" type="submit" disabled={submitting}>
-            {submitting ? 'Recording...' : 'Record Payment'}
+          <button className="btn" type="submit" disabled={submitting || allocations.length === 0}>
+            {submitting ? 'Recording...' : `Record Payment (${formatCurrency(totalAmount)})`}
           </button>
         </div>
       </form>

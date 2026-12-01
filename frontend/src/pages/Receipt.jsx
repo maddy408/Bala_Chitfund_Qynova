@@ -92,9 +92,38 @@ export default function Receipt() {
 
         <hr />
 
+        {Array.isArray(payment.batch_items) && payment.batch_items.length > 1 && (
+          <>
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
+              Month-Wise Installment Allocation
+            </div>
+            <table style={{ width: '100%', fontSize: 13, marginBottom: 10 }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left' }}>Inst #</th>
+                  <th style={{ textAlign: 'left' }}>Due Date</th>
+                  <th style={{ textAlign: 'left' }}>Receipt</th>
+                  <th style={{ textAlign: 'right' }}>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payment.batch_items.map((item) => (
+                  <tr key={item.id}>
+                    <td>#{item.installment_number}</td>
+                    <td>{formatDate(item.due_date)}</td>
+                    <td>{item.receipt_number}</td>
+                    <td style={{ textAlign: 'right' }}>{formatCurrency(item.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <hr />
+          </>
+        )}
+
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 18, fontWeight: 700 }}>
-          <span>Amount</span>
-          <span>{formatCurrency(payment.amount)}</span>
+          <span>{Array.isArray(payment.batch_items) && payment.batch_items.length > 1 ? 'Total Received' : 'Amount'}</span>
+          <span>{formatCurrency(payment.batch_total ?? payment.amount)}</span>
         </div>
 
         <hr />

@@ -73,11 +73,13 @@ $router->delete('/api/groups/{groupId}/tickets/{ticketId}', [GroupTicketControll
 
 // ---- Installments ----
 $router->get('/api/groups/{groupId}/installments', [InstallmentController::class, 'index'], [$license, $auth]);
+$router->get('/api/tickets/{ticketId}/installments', [InstallmentController::class, 'forTicket'], [$license, $auth]);
 $router->get('/api/installments/due', [InstallmentController::class, 'due'], [$license, $auth]);
 
 // ---- Payments / Collections ----
 $router->get('/api/payments', [PaymentController::class, 'index'], [$license, $auth]);
 $router->post('/api/payments', [PaymentController::class, 'store'], [$license, $auth]);
+$router->post('/api/payments/bulk', [PaymentController::class, 'storeBulk'], [$license, $auth]);
 $router->get('/api/payments/{id}/receipt', [PaymentController::class, 'receipt'], [$license, $auth]);
 $router->post('/api/payments/{id}/reverse', [PaymentController::class, 'reverse'], [$license, $auth, $ownerOnly]);
 $router->delete('/api/payments/{id}', [PaymentController::class, 'destroy'], [$license, $auth, $ownerOnly]);

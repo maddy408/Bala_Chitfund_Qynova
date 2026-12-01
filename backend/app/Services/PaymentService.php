@@ -112,6 +112,127 @@ class PaymentService
         return $this->payments->find($paymentId);
     }
 
+    public function collectBulk(array $data, ?int $userId): array
+    {
+        $allocations = $data['allocations'] ?? [];
+        if (!is_array($allocations) || empty($allocations)) {
+            throw new InvalidArgumentException('Please select at least one installment to pay.');
+        }
+
+        $baseUuid = !empty($data['client_uuid']) ? trim((string) $data['client_uuid']) : null;
+        if ($baseUuid) {
+            $firstUuid = count($allocations) === 1 ? $baseUuid : "$baseUuid-0";
+            $existing = $this->payments->findByClientUuid($firstUuid);
+            if ($existing) {
+                return $this->payments->find($existing['id']);
+            }
+        }
+
+        $seenIds = [];
+        $ticketId = null;
+        $memberId = null;
+        $validatedRows = [];
+
+        foreach ($allocations as $item) {
+            $instId = (int) ($item['installment_id'] ?? 0);
+            $amt = round((float) ($item['amount'] ?? 0), 2);
+            if ($instId <= 0) {
+                throw new InvalidArgumentException('Invalid installment selected.');
+            }
+            if (isset($seenIds[$instId])) {
+                throw new InvalidArgumentException('Duplicate installment selected in payment request.');
+            }
+            $seenIds[$instId] = true;
+
+            if ($amt <= 0) {
+                throw new InvalidArgumentException('Each allocated installment amount must be greater than zero.');
+            }
+
+            $installment = $this->installments->find($instId);
+            if (!$installment) {
+                throw new InvalidArgumentException("Installment #$instId not found.");
+            }
+
+            $ticket = $this->tickets->find((int) $installment['group_ticket_id']);
+            if (!$ticket) {
+                throw new InvalidArgumentException('Ticket not found for selected installment.');
+            }
+            if ($ticketId === null) {
+                $ticketId = (int) $ticket['id'];
+                $memberId = (int) $ticket['member_id'];
+            } elseif ($ticketId !== (int) $ticket['id']) {
+                throw new InvalidArgumentException('All selected installments must belong to the same member ticket.');
+            }
+
+            $group = $this->groups->find((int) $ticket['group_id']);
+            if (!$group || $group['status'] === 'cancelled') {
+                throw new InvalidArgumentException('Cannot record payment for a cancelled chit group.');
+            }
+
+            $member = $this->members->find($memberId);
+            if (!$member || !(int) $member['is_active']) {
+                throw new InvalidArgumentException('Cannot record payment for a deactivated member.');
+            }
+
+            $remaining = round((float) $installment['due_amount'] - (float) $installment['paid_amount'], 2);
+            if ($remaining <= 0) {
+                throw new InvalidArgumentException("Installment #{$installment['installment_number']} is already fully paid.");
+            }
+            if ($amt > $remaining) {
+                throw new InvalidArgumentException("Amount ₹{$amt} exceeds remaining due of ₹{$remaining} for Installment #{$installment['installment_number']}.");
+            }
+
+            $validatedRows[] = ['installment' => $installment, 'amount' => $amt];
+        }
+
+        $isMulti = count($validatedRows) > 1;
+        $batchJson = $isMulti ? json_encode(['batch_id' => bin2hex(random_bytes(8))]) : null;
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        $createdIds = [];
+
+        try {
+            foreach ($validatedRows as $idx => $row) {
+                $instId = (int) $row['installment']['id'];
+                $amt = $row['amount'];
+                $rowUuid = $baseUuid ? ($isMulti ? "$baseUuid-$idx" : $baseUuid) : null;
+
+                $paymentId = $this->payments->create($pdo, [
+                    'payment_type' => 'collection',
+                    'member_id' => $memberId,
+                    'group_ticket_id' => $ticketId,
+                    'installment_id' => $instId,
+                    'amount' => $amt,
+                    'payment_mode' => $data['payment_mode'],
+                    'transaction_reference' => $data['transaction_reference'] ?? null,
+                    'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
+                    'status' => 'completed',
+                    'documents_json' => $batchJson,
+                    'client_uuid' => $rowUuid,
+                ], $userId);
+
+                $this->installments->applyPayment($pdo, $instId, $amt);
+                $createdIds[] = $paymentId;
+            }
+
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        foreach ($createdIds as $idx => $pid) {
+            Audit::log($userId, 'collect_payment', 'payment', $pid, [
+                'amount' => $validatedRows[$idx]['amount'],
+                'installment_id' => (int) $validatedRows[$idx]['installment']['id'],
+                'multi_installment' => $isMulti,
+            ]);
+        }
+
+        return $this->payments->find($createdIds[0]);
+    }
+
     public function reverse(int $id, ?int $userId, string $reason): array
     {
         $cleanReason = trim($reason);

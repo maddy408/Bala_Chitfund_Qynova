@@ -20,15 +20,37 @@ import { RupeeIcon } from '../components/ThemeIcons';
 import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 const STATUS_FILTERS = [
-  { value: '', label: 'All Due (pending/partial/overdue)' },
+  { value: '', label: 'All in Month' },
+  { value: 'unpaid', label: 'All Unpaid (Pending/Partial/Overdue)' },
   { value: 'overdue', label: 'Overdue Only' },
   { value: 'pending', label: 'Pending Only' },
   { value: 'partial', label: 'Partially Paid' },
+  { value: 'paid', label: 'Paid (Incl. Advance)' },
 ];
+
+function currentMonthStr() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function shiftMonth(ym, delta) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatMonthHeading(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1, 1);
+  return d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+}
 
 export default function Collections() {
   const { user } = useAuth();
   const isOwner = user?.role === 'owner';
+
+  const [activeTab, setActiveTab] = useState('month'); // 'month' | 'overdue' | 'history'
+  const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
 
   const dueParams = usePaginatedParams({
     prefix: 'due_',
@@ -47,6 +69,7 @@ export default function Collections() {
   });
 
   const [due, setDue] = useState([]);
+  const [dueSummary, setDueSummary] = useState({ total_due: 0, collected: 0, balance: 0, total_count: 0, paid_count: 0 });
   const [duePagination, setDuePagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
   const [dueLoading, setDueLoading] = useState(true);
   const [dueCache, setDueCache] = useState({ fromCache: false, cachedAt: null });
@@ -75,22 +98,28 @@ export default function Collections() {
   }, []);
 
   const loadDue = useCallback(() => {
+    if (activeTab === 'history') return;
     setDueLoading(true);
     setError('');
+    const viewParam = activeTab === 'overdue' ? 'overdue' : 'month';
+    const monthParam = activeTab === 'month' ? `&month=${encodeURIComponent(selectedMonth)}` : '';
     api
-      .getWithMeta(`/installments/due?${dueQueryStr}`)
+      .getWithMeta(`/installments/due?${dueQueryStr}&view=${viewParam}${monthParam}`)
       .then(({ data, fromCache, cachedAt }) => {
         if (data.pagination?.total_pages > 0 && dueParams.page > data.pagination.total_pages) {
           dueParams.setPage(data.pagination.total_pages);
           return;
         }
         setDue(data.items || []);
+        if (data.summary) {
+          setDueSummary(data.summary);
+        }
         setDuePagination(data.pagination || { page: dueParams.page, limit: dueParams.limit, total_records: 0, total_pages: 0 });
         setDueCache({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
       .finally(() => setDueLoading(false));
-  }, [dueQueryStr, dueParams.page, dueParams.limit, dueParams.setPage]);
+  }, [activeTab, selectedMonth, dueQueryStr, dueParams.page, dueParams.limit, dueParams.setPage]);
 
   const loadPayments = useCallback(() => {
     setPayLoading(true);
@@ -128,13 +157,20 @@ export default function Collections() {
     };
   }, [loadAll]);
 
-  function handleSaved(payment) {
-    const inst = selectedInstallment;
+  function handleSaved(payment, meta = null) {
+    const inst = meta?.installment || selectedInstallment;
     setSelectedInstallment(null);
     setLastReceipt(payment);
     if (!payment.queued) {
       loadAll();
-      if (inst && Number(inst.due_amount) - Number(inst.paid_amount) - Number(payment.amount) > 0.009) {
+      if (meta?.isPartial && inst) {
+        setWhatsAppCtx({
+          templateKey: 'partial_payment_reminder',
+          context: { installment_id: payment.installment_id || inst.id },
+          memberId: inst.member_id,
+          groupTicketId: inst.group_ticket_id,
+        });
+      } else if (!meta && inst && Number(inst.due_amount) - Number(inst.paid_amount) - Number(payment.amount) > 0.009) {
         setWhatsAppCtx({
           templateKey: 'partial_payment_reminder',
           context: { installment_id: payment.installment_id || inst.id },
@@ -315,8 +351,85 @@ export default function Collections() {
         </div>
       )}
 
-      <div className="card" style={{ marginBottom: 16 }}>
-        <h3>Due Installments</h3>
+      <div className="collections-tabs" style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${activeTab === 'month' ? '' : 'btn-secondary'}`}
+          onClick={() => { setActiveTab('month'); dueParams.setPage(1); }}
+        >
+          This Month
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${activeTab === 'overdue' ? '' : 'btn-secondary'}`}
+          onClick={() => { setActiveTab('overdue'); dueParams.setPage(1); }}
+        >
+          Overdue
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${activeTab === 'history' ? '' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('history')}
+        >
+          Payment History
+        </button>
+      </div>
+
+      {activeTab !== 'history' && (
+        <>
+          <div className="stat-grid" style={{ marginBottom: 14 }}>
+            <div className="card stat-card">
+              <div className="stat-label">{activeTab === 'overdue' ? 'Total Overdue' : `Total Due (${formatMonthHeading(selectedMonth)})`}</div>
+              <div className="stat-value">{formatCurrency(dueSummary.total_due)}</div>
+            </div>
+            <div className="card stat-card">
+              <div className="stat-label">Collected</div>
+              <div className="stat-value">{formatCurrency(dueSummary.collected)}</div>
+            </div>
+            <div className="card stat-card">
+              <div className="stat-label">Balance</div>
+              <div className="stat-value">{formatCurrency(dueSummary.balance)}</div>
+            </div>
+          </div>
+
+          <div className="card" style={{ marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <h3 style={{ margin: 0 }}>
+                {activeTab === 'overdue' ? 'Overdue Installments' : `Installments — ${formatMonthHeading(selectedMonth)}`}
+              </h3>
+              {activeTab === 'month' && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => { setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
+                  >
+                    Prev
+                  </button>
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(e) => { if (e.target.value) { setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
+                    aria-label="Select Month and Year"
+                    style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--color-border)', fontSize: 13 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => { setSelectedMonth(currentMonthStr()); dueParams.setPage(1); }}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => { setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </div>
 
         <div className="list-toolbar compact-form">
           <div className="field list-toolbar-search">
@@ -382,44 +495,56 @@ export default function Collections() {
                 </tr>
               </thead>
               <tbody>
-                {due.map((i) => (
-                  <tr key={i.id}>
-                    <td>{i.member_name} ({i.member_phone})</td>
-                    <td>{i.group_name} #{i.ticket_number}</td>
-                    <td>{i.installment_number}</td>
-                    <td>{formatDate(i.due_date)}</td>
-                    <td>{formatCurrency(i.due_amount - i.paid_amount)}</td>
-                    <td><span className="badge">{i.status}</span></td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <div className="row-actions">
-                        <button className="btn btn-sm" onClick={() => setSelectedInstallment(i)}>
-                          Collect
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="Send WhatsApp Message"
-                          aria-label={`Send WhatsApp reminder to ${i.member_name}`}
-                          onClick={() =>
-                            setWhatsAppCtx({
-                              templateKey:
-                                i.status === 'partial'
-                                  ? 'partial_payment_reminder'
-                                  : i.status === 'overdue'
-                                    ? 'overdue_reminder'
-                                    : 'due_reminder',
-                              context: { installment_id: i.id },
-                              memberId: i.member_id,
-                              groupTicketId: i.group_ticket_id,
-                            })
-                          }
-                        >
-                          <WhatsAppLogoIcon />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {due.map((i) => {
+                  const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
+                  const isPaid = i.status === 'paid' || rem <= 0;
+                  return (
+                    <tr key={i.id}>
+                      <td>{i.member_name} ({i.member_phone})</td>
+                      <td>{i.group_name} #{i.ticket_number}</td>
+                      <td>{i.installment_number}</td>
+                      <td>{formatDate(i.due_date)}</td>
+                      <td>{formatCurrency(rem)}</td>
+                      <td>
+                        <span className={`badge ${isPaid ? 'badge-success' : i.status === 'overdue' ? 'badge-danger' : ''}`}>
+                          {i.status}
+                        </span>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {isPaid ? (
+                          <span style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>Paid</span>
+                        ) : (
+                          <div className="row-actions">
+                            <button className="btn btn-sm" onClick={() => setSelectedInstallment(i)}>
+                              Collect
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="Send WhatsApp Message"
+                              aria-label={`Send WhatsApp reminder to ${i.member_name}`}
+                              onClick={() =>
+                                setWhatsAppCtx({
+                                  templateKey:
+                                    i.status === 'partial'
+                                      ? 'partial_payment_reminder'
+                                      : i.status === 'overdue'
+                                        ? 'overdue_reminder'
+                                        : 'due_reminder',
+                                  context: { installment_id: i.id },
+                                  memberId: i.member_id,
+                                  groupTicketId: i.group_ticket_id,
+                                })
+                              }
+                            >
+                              <WhatsAppLogoIcon />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -435,8 +560,10 @@ export default function Collections() {
           disabled={dueLoading}
         />
       </div>
+        </>
+      )}
 
-   
+{activeTab === 'history' && (
 <div className="card">
   <h3>Recent Collections &amp; Transactions</h3>
 
@@ -615,6 +742,7 @@ export default function Collections() {
     disabled={payLoading}
   />
 </div>
+)}
 
 {selectedInstallment && (
   <PaymentModal
