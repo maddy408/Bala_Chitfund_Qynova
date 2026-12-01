@@ -12,7 +12,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GroupsIcon } from '../components/ThemeIcons';
-import { ChevronRightIcon, PencilIcon, RotateCcwIcon, TrashIcon, XCircleIcon } from '../components/ActionIcons';
+import { ChevronRightIcon, PencilIcon, RotateCcwIcon, TrashIcon, UserPlusIcon, XCircleIcon } from '../components/ActionIcons';
 
 export default function ChitGroups() {
   const navigate = useNavigate();
@@ -176,6 +176,20 @@ export default function ChitGroups() {
                     </td>
                     <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                       <div className="row-actions">
+                        {g.status === 'active' && Number(g.allocated_tickets) < Number(g.ticket_count) && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Add Members"
+                            aria-label={`Add members to ${g.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAssignGroup(g);
+                            }}
+                          >
+                            <UserPlusIcon />
+                          </button>
+                        )}
                         {g.status === 'active' && (
                           <button
                             type="button"

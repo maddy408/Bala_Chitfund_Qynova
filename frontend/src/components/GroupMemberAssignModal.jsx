@@ -6,6 +6,7 @@ import { api } from '../services/api';
 export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
   const [members, setMembers] = useState([]);
   const [takenNumbers, setTakenNumbers] = useState(new Set());
+  const [existingByMember, setExistingByMember] = useState({});
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState([]); // [{ key, member, ticket_number }]
   const [loading, setLoading] = useState(true);
@@ -19,15 +20,21 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
     setLoading(true);
     setError('');
     try {
-      const [memberOpts, ticketPage] = await Promise.all([
+      const [memberOpts, allTickets] = await Promise.all([
         api.get('/members/options'),
-        api.get(`/groups/${group.id}/tickets?limit=1000&status=all`),
+        api.get(`/groups/${group.id}/tickets/all`),
       ]);
       setMembers(Array.isArray(memberOpts) ? memberOpts : []);
-      const taken = new Set(
-        (ticketPage?.items || []).map((t) => Number(t.ticket_number))
-      );
+      const ticketList = Array.isArray(allTickets) ? allTickets : (allTickets?.items || []);
+      const taken = new Set(ticketList.map((t) => Number(t.ticket_number)));
+      const byMember = {};
+      for (const t of ticketList) {
+        const mid = Number(t.member_id);
+        if (!byMember[mid]) byMember[mid] = [];
+        byMember[mid].push(Number(t.ticket_number));
+      }
       setTakenNumbers(taken);
+      setExistingByMember(byMember);
     } catch (err) {
       setError(err.message || 'Failed to load members and tickets');
     } finally {
@@ -194,24 +201,35 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
                       No matching members found. Use "+ Create New Member" above.
                     </div>
                   ) : (
-                    filteredMembers.map((m) => (
-                      <div key={m.id} className="assign-member-row">
-                        <div className="assign-member-info">
-                          <div className="assign-member-name">
-                            {m.name} <span className="assign-member-code">({m.member_code})</span>
+                    filteredMembers.map((m) => {
+                      const existingTickets = existingByMember[Number(m.id)] || [];
+                      return (
+                        <div key={m.id} className="assign-member-row">
+                          <div className="assign-member-info">
+                            <div className="assign-member-name">
+                              {m.name} <span className="assign-member-code">({m.member_code})</span>
+                              {existingTickets.length > 0 && (
+                                <span className="badge" style={{ marginLeft: 6, fontSize: 10 }}>
+                                  In group (#{existingTickets.join(', #')})
+                                </span>
+                              )}
+                            </div>
+                            <div className="assign-member-phone">
+                              {m.phone}
+                              {m.address ? ` · ${m.address}` : m.email ? ` · ${m.email}` : ''}
+                            </div>
                           </div>
-                          <div className="assign-member-phone">{m.phone}</div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => addMember(m)}
+                            disabled={remainingAfterSelection === 0}
+                          >
+                            + Select
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => addMember(m)}
-                          disabled={remainingAfterSelection === 0}
-                        >
-                          + Select
-                        </button>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>

@@ -4,13 +4,14 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import ConfirmDialog from '../components/ConfirmDialog';
+import GroupFormModal from '../components/GroupFormModal';
 import GroupMemberAssignModal from '../components/GroupMemberAssignModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GroupsIcon } from '../components/ThemeIcons';
-import { EyeIcon, EyeOffIcon, TrashIcon } from '../components/ActionIcons';
+import { EyeIcon, EyeOffIcon, LockIcon, PencilIcon, RotateCcwIcon, TrashIcon, UserPlusIcon } from '../components/ActionIcons';
 
 export default function GroupDetail() {
   const { id } = useParams();
@@ -38,7 +39,8 @@ export default function GroupDetail() {
   const [allocating, setAllocating] = useState(false);
   const [allocateError, setAllocateError] = useState('');
   const [showAssignModal, setShowAssignModal] = useState(false);
-  const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete_group'|'cancel_group'|'delete_ticket', ticket? }
+  const [showEditGroup, setShowEditGroup] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete_group'|'cancel_group'|'restore_group'|'delete_ticket', ticket? }
 
   const [expandedTicket, setExpandedTicket] = useState(null);
   const [instState, setInstState] = useState({
@@ -143,6 +145,14 @@ export default function GroupDetail() {
       loadTickets();
       return;
     }
+    if (confirmAction.type === 'restore_group') {
+      await api.post(`/groups/${id}/restore`, { reason });
+      setBannerSuccess(`Chit group "${group.name}" was restored to active.`);
+      setConfirmAction(null);
+      loadGroupAndOptions();
+      loadTickets();
+      return;
+    }
     if (confirmAction.type === 'delete_ticket') {
       const t = confirmAction.ticket;
       await api.delete(`/groups/${id}/tickets/${t.id}`, { reason });
@@ -175,13 +185,47 @@ export default function GroupDetail() {
           </h2>
         </div>
         <div className="table-actions">
+          {group.status === 'active' && remainingSlots > 0 && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setShowAssignModal(true)}
+            >
+              <UserPlusIcon />
+              <span>Add Members</span>
+            </button>
+          )}
+          {group.status === 'active' && (
+            <button
+              type="button"
+              className="icon-btn"
+              title="Edit Group"
+              aria-label="Edit Group"
+              onClick={() => setShowEditGroup(true)}
+            >
+              <PencilIcon />
+            </button>
+          )}
+          {isOwner && group.status === 'cancelled' && (
+            <button
+              type="button"
+              className="icon-btn"
+              title="Restore Group"
+              aria-label="Restore Group"
+              onClick={() => setConfirmAction({ type: 'restore_group' })}
+            >
+              <RotateCcwIcon />
+            </button>
+          )}
           {isOwner && group.can_delete && (
             <button
               type="button"
-              className="btn btn-danger-outline"
+              className="icon-btn icon-btn-danger"
+              title="Delete Group"
+              aria-label="Delete Group"
               onClick={() => setConfirmAction({ type: 'delete_group' })}
             >
-              Delete Group
+              <TrashIcon />
             </button>
           )}
           {isOwner && !group.can_delete && group.can_cancel && (
@@ -206,11 +250,12 @@ export default function GroupDetail() {
         <Stat label="Monthly Installment" value={formatCurrency(group.monthly_installment)} />
         <Stat label="Duration" value={`${group.duration_months} months`} />
         <Stat label="Tickets Allocated" value={`${allocatedCount} / ${group.ticket_count}`} />
+        <Stat label="Remaining Tickets" value={Math.max(0, remainingSlots)} />
       </div>
 
       <div className="grid-2">
         <div className="card">
-          <h3>Tickets</h3>
+          <h3>Assigned Members &amp; Tickets</h3>
 
           <div className="list-toolbar compact-form">
             <div className="field list-toolbar-search">
@@ -252,8 +297,11 @@ export default function GroupDetail() {
                   {tickets.map((t) => (
                     <Fragment key={t.id}>
                       <tr>
-                        <td>{t.ticket_number}</td>
-                        <td>{t.member_name} ({t.member_code})</td>
+                        <td>#{t.ticket_number}</td>
+                        <td>
+                          <div><strong>{t.member_name}</strong> <span style={{ color: 'var(--color-muted)', fontSize: 12 }}>({t.member_code})</span></div>
+                          {t.member_phone && <div style={{ color: 'var(--color-muted)', fontSize: 12 }}>{t.member_phone}</div>}
+                        </td>
                         <td><span className="badge">{t.status}</span></td>
                         <td style={{ textAlign: 'right' }}>
                           <div className="row-actions">
@@ -275,6 +323,17 @@ export default function GroupDetail() {
                                 onClick={() => setConfirmAction({ type: 'delete_ticket', ticket: t })}
                               >
                                 <TrashIcon />
+                              </button>
+                            )}
+                            {isOwner && !t.can_delete && (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                disabled
+                                title="Cannot remove: ticket has recorded payments, auction bids, or dividends"
+                                aria-label="Ticket locked due to financial or auction history"
+                              >
+                                <LockIcon />
                               </button>
                             )}
                           </div>
@@ -380,6 +439,18 @@ export default function GroupDetail() {
         />
       )}
 
+      {showEditGroup && group && (
+        <GroupFormModal
+          group={group}
+          onClose={() => setShowEditGroup(false)}
+          onSaved={(saved) => {
+            setShowEditGroup(false);
+            setBannerSuccess(`Chit group "${saved.name}" updated.`);
+            loadGroupAndOptions();
+          }}
+        />
+      )}
+
       {confirmAction && (
         <ConfirmDialog
           title={
@@ -387,21 +458,27 @@ export default function GroupDetail() {
               ? 'Delete Chit Group'
               : confirmAction.type === 'cancel_group'
                 ? 'Cancel Chit Group'
-                : 'Remove Ticket Allocation'
+                : confirmAction.type === 'restore_group'
+                  ? 'Restore Chit Group'
+                  : 'Remove Ticket Allocation'
           }
           message={
             confirmAction.type === 'delete_group'
               ? `Permanently delete chit group "${group.name}" (${group.group_code})?`
               : confirmAction.type === 'cancel_group'
                 ? `Cancel chit group "${group.name}" (${group.group_code})? Any scheduled auctions will also be cancelled.`
-                : `Remove Ticket #${confirmAction.ticket.ticket_number} assigned to ${confirmAction.ticket.member_name} (${confirmAction.ticket.member_code}) and its unpaid installment schedule?`
+                : confirmAction.type === 'restore_group'
+                  ? `Restore cancelled chit group "${group.name}" (${group.group_code}) back to active status? Existing tickets and records will be preserved.`
+                  : `Remove Ticket #${confirmAction.ticket.ticket_number} assigned to ${confirmAction.ticket.member_name} (${confirmAction.ticket.member_code}) and its unpaid installment schedule?`
           }
           confirmLabel={
             confirmAction.type === 'delete_group'
               ? 'Delete Group'
               : confirmAction.type === 'cancel_group'
                 ? 'Cancel Group'
-                : 'Remove Ticket'
+                : confirmAction.type === 'restore_group'
+                  ? 'Restore Group'
+                  : 'Remove Ticket'
           }
           onConfirm={executeConfirm}
           onClose={() => setConfirmAction(null)}

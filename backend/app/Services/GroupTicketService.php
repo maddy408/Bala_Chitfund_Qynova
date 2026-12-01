@@ -31,6 +31,11 @@ class GroupTicketService
         return $this->tickets->forGroupPaginated($groupId, $filters, $page, $limit, $sortExpr, $sortDir);
     }
 
+    public function allForGroup(int $groupId): array
+    {
+        return $this->tickets->forGroup($groupId);
+    }
+
     public function allocate(int $groupId, array $data, ?int $userId): array
     {
         if (!empty($data['client_uuid'])) {

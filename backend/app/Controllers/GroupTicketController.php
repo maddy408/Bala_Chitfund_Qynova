@@ -44,6 +44,11 @@ class GroupTicketController extends Controller
         Response::success(Paginator::format($result['data'], $result['total'], $p['page'], $p['limit']));
     }
 
+    public function all(Request $request): void
+    {
+        Response::success($this->service->allForGroup((int) $request->params['groupId']));
+    }
+
     public function store(Request $request): void
     {
         $data = $this->validate($request->body, [

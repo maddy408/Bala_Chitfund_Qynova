@@ -107,7 +107,7 @@ class MemberRepository
             $params = ['s1' => $like, 's2' => $like, 's3' => $like];
         }
         $stmt = $pdo->prepare(
-            "SELECT id, member_code, name, phone FROM members $where ORDER BY name ASC"
+            "SELECT id, member_code, name, phone, email, address FROM members $where ORDER BY name ASC"
         );
         $stmt->execute($params);
         return $stmt->fetchAll();
@@ -132,6 +132,24 @@ class MemberRepository
         }
         $stmt = Database::connection()->prepare('SELECT * FROM members WHERE phone = :phone LIMIT 1');
         $stmt->execute(['phone' => $normalized]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return null;
+        }
+        return $this->attachFlags([$row])[0];
+    }
+
+    public function findByIdProof(string $type, string $number): ?array
+    {
+        $normType = trim($type);
+        $normNumber = trim($number);
+        if ($normType === '' || $normNumber === '') {
+            return null;
+        }
+        $stmt = Database::connection()->prepare(
+            'SELECT * FROM members WHERE id_proof_type = :type AND id_proof_number = :num LIMIT 1'
+        );
+        $stmt->execute(['type' => $normType, 'num' => $normNumber]);
         $row = $stmt->fetch();
         if (!$row) {
             return null;

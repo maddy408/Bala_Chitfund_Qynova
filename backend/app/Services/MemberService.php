@@ -39,6 +39,11 @@ class MemberService
         return $this->members->findByPhone($phone);
     }
 
+    public function findByIdProof(string $type, string $number): ?array
+    {
+        return $this->members->findByIdProof($type, $number);
+    }
+
     public function ledger(
         int $id,
         array $filters = [],
@@ -66,9 +71,18 @@ class MemberService
             }
         }
 
-        $duplicate = $this->members->findByPhone((string) ($data['phone'] ?? ''));
+        $duplicate = $this->members->findByPhone(trim((string) ($data['phone'] ?? '')));
         if ($duplicate) {
             throw new InvalidArgumentException("A member with phone {$duplicate['phone']} already exists ({$duplicate['name']}, {$duplicate['member_code']}).");
+        }
+
+        $idProofType = trim((string) ($data['id_proof_type'] ?? ''));
+        $idProofNumber = trim((string) ($data['id_proof_number'] ?? ''));
+        if ($idProofType !== '' && $idProofNumber !== '') {
+            $dupProof = $this->members->findByIdProof($idProofType, $idProofNumber);
+            if ($dupProof) {
+                throw new InvalidArgumentException("A member with {$idProofType} number {$idProofNumber} already exists ({$dupProof['name']}, {$dupProof['member_code']}).");
+            }
         }
 
         $data['member_code'] = $this->members->nextMemberCode();
