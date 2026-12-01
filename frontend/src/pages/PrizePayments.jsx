@@ -11,6 +11,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GiftIcon } from '../components/ThemeIcons';
+import { BanknoteIcon, MessageSquareIcon, PrinterIcon, RotateCcwIcon, XCircleIcon } from '../components/ActionIcons';
 
 const STATUS_LABEL = {
   pending_approval: 'Pending Owner Approval',
@@ -190,37 +191,61 @@ export default function PrizePayments() {
                         )
                       )}
                       {r.workflow_status === 'approved_pending_disbursement' && (
-                        <div className="table-actions">
-                          <button className="btn btn-sm" onClick={() => setDisburseRow(r)}>
-                            Disburse
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Disburse Prize"
+                            aria-label="Disburse Prize"
+                            onClick={() => setDisburseRow(r)}
+                          >
+                            <BanknoteIcon />
                           </button>
                           {user.role === 'owner' && (
                             <button
                               type="button"
-                              className="btn btn-danger-outline btn-sm"
+                              className="icon-btn icon-btn-danger"
+                              title="Revoke Approval"
+                              aria-label="Revoke Approval"
                               onClick={() => setConfirmAction({ type: 'revoke_approval', row: r })}
                             >
-                              Revoke Approval
+                              <XCircleIcon />
                             </button>
                           )}
                         </div>
                       )}
                       {r.workflow_status === 'disbursed' && (
-                        <div className="table-actions">
+                        <div className="row-actions">
                           <span>{formatDate(r.payment_date)} · {r.payment_mode}</span>
                           {r.payment_id && (
-                            <Link className="btn btn-secondary btn-sm" to={`/payments/${r.payment_id}/receipt`} target="_blank">
-                              Receipt
+                            <Link
+                              className="icon-btn"
+                              title="Receipt"
+                              aria-label="View Receipt"
+                              to={`/payments/${r.payment_id}/receipt`}
+                              target="_blank"
+                            >
+                              <PrinterIcon />
                             </Link>
                           )}
-                          <button className="btn btn-secondary btn-sm" onClick={() => setNotifyRow(r)}>Notify</button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Notify via WhatsApp"
+                            aria-label="Notify via WhatsApp"
+                            onClick={() => setNotifyRow(r)}
+                          >
+                            <MessageSquareIcon />
+                          </button>
                           {user.role === 'owner' && r.payment_id && r.group_status !== 'completed' && (
                             <button
                               type="button"
-                              className="btn btn-danger-outline btn-sm"
+                              className="icon-btn icon-btn-danger"
+                              title="Reverse Disbursement"
+                              aria-label="Reverse Disbursement"
                               onClick={() => setConfirmAction({ type: 'reverse_disbursement', row: r })}
                             >
-                              Reverse
+                              <RotateCcwIcon />
                             </button>
                           )}
                         </div>

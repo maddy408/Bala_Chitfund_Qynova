@@ -10,6 +10,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
+import { TrashIcon } from '../components/ActionIcons';
 
 export default function AuctionDetail() {
   const { id } = useParams();
@@ -287,10 +288,12 @@ export default function AuctionDetail() {
                             {isOwner && (
                               <button
                                 type="button"
-                                className="btn btn-danger-outline btn-sm"
+                                className="icon-btn icon-btn-danger"
+                                title="Delete Bid"
+                                aria-label="Delete Bid"
                                 onClick={() => setConfirmAction({ type: 'delete_bid', bid: b })}
                               >
-                                Delete
+                                <TrashIcon />
                               </button>
                             )}
                           </div>

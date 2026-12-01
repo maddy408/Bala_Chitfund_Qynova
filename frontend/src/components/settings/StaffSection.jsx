@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { MembersIcon, PlusIcon } from '../ThemeIcons';
+import { PencilIcon, TrashIcon, UserCheckIcon, UserXIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import StaffFormModal from './StaffFormModal';
 import ConfirmDialog from '../ConfirmDialog';
@@ -197,37 +198,44 @@ export default function StaffSection() {
                       </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                      <div className="row-actions">
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
+                          className="icon-btn"
+                          title="Edit User"
+                          aria-label={`Edit ${u.full_name}`}
                           onClick={() => setModalStaff(u)}
                         >
-                          Edit
+                          <PencilIcon />
                         </button>
                         <button
                           type="button"
-                          className={`btn btn-sm ${isActive ? 'btn-danger-outline' : 'btn-success-outline'}`}
+                          className={`icon-btn ${isActive ? 'icon-btn-danger' : ''}`}
                           disabled={isSelf || isBusy || (isActive && Boolean(u.is_last_active_owner))}
                           title={
                             isSelf
                               ? 'You cannot deactivate your own account'
                               : isActive && u.is_last_active_owner
                                 ? 'Cannot deactivate the last active owner'
-                                : undefined
+                                : isActive
+                                  ? 'Deactivate User'
+                                  : 'Activate User'
                           }
+                          aria-label={isActive ? `Deactivate ${u.full_name}` : `Activate ${u.full_name}`}
                           onClick={() => handleToggleActive(u)}
                         >
-                          {isBusy ? 'Updating...' : isActive ? 'Deactivate' : 'Activate'}
+                          {isActive ? <UserXIcon /> : <UserCheckIcon />}
                         </button>
                         {!isSelf && Boolean(u.can_delete) && (
                           <button
                             type="button"
-                            className="btn btn-danger-outline btn-sm"
+                            className="icon-btn icon-btn-danger"
+                            title="Delete User"
+                            aria-label={`Delete ${u.full_name}`}
                             disabled={isBusy}
                             onClick={() => setConfirmAction({ type: 'delete', staff: u })}
                           >
-                            Delete
+                            <TrashIcon />
                           </button>
                         )}
                       </div>

@@ -12,7 +12,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GroupsIcon } from '../components/ThemeIcons';
-import { TrashIcon, XCircleIcon } from '../components/ActionIcons';
+import { ChevronRightIcon, TrashIcon, XCircleIcon } from '../components/ActionIcons';
 
 export default function ChitGroups() {
   const navigate = useNavigate();
@@ -200,6 +200,9 @@ export default function ChitGroups() {
                             <XCircleIcon />
                           </button>
                         )}
+                        <span className="row-chevron" aria-hidden="true">
+                          <ChevronRightIcon />
+                        </span>
                       </div>
                     </td>
                   </tr>

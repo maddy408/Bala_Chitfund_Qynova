@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { api } from '../../services/api';
 import { formatDate } from '../../utils/format';
 import { MessageSquareIcon } from '../ThemeIcons';
+import { PencilIcon, RotateCcwIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import ConfirmDialog from '../ConfirmDialog';
 import Pagination from '../Pagination';
@@ -143,25 +144,29 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
                     {savedKey === t.key && <span className="badge badge-success">Saved</span>}
                   </div>
                   {canEdit && !isEditing && (
-                    <div className="table-actions">
+                    <div className="row-actions">
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
+                        className="icon-btn"
+                        title="Edit Template"
+                        aria-label={`Edit ${t.label}`}
                         onClick={() => {
                           setError('');
                           setEditing(t.key);
                           setDraft(t.text);
                         }}
                       >
-                        Edit
+                        <PencilIcon />
                       </button>
                       {t.is_customized && (
                         <button
                           type="button"
-                          className="btn btn-danger-outline btn-sm"
+                          className="icon-btn icon-btn-danger"
+                          title="Reset to Default"
+                          aria-label={`Reset ${t.label} to default`}
                           onClick={() => setConfirmAction({ type: 'reset_template', template: t })}
                         >
-                          Reset Default
+                          <RotateCcwIcon />
                         </button>
                       )}
                     </div>

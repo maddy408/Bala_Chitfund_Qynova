@@ -9,6 +9,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { MembersIcon } from '../components/ThemeIcons';
+import { PrinterIcon, RotateCcwIcon } from '../components/ActionIcons';
 
 export default function MemberLedger() {
   const { id } = useParams();
@@ -269,17 +270,25 @@ export default function MemberLedger() {
                       </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
-                        <Link className="btn btn-secondary btn-sm" to={`/payments/${p.id}/receipt`} target="_blank">
-                          Receipt
+                      <div className="row-actions">
+                        <Link
+                          className="icon-btn"
+                          title="Receipt"
+                          aria-label="View Receipt"
+                          to={`/payments/${p.id}/receipt`}
+                          target="_blank"
+                        >
+                          <PrinterIcon />
                         </Link>
                         {isOwner && p.status === 'completed' && (
                           <button
                             type="button"
-                            className="btn btn-danger-outline btn-sm"
+                            className="icon-btn icon-btn-danger"
+                            title="Reverse Payment"
+                            aria-label="Reverse Payment"
                             onClick={() => setConfirmAction({ type: 'reverse_payment', payment: p })}
                           >
-                            Reverse
+                            <RotateCcwIcon />
                           </button>
                         )}
                       </div>

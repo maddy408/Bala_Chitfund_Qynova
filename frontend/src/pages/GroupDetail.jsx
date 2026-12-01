@@ -10,6 +10,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GroupsIcon } from '../components/ThemeIcons';
+import { EyeIcon, EyeOffIcon, TrashIcon } from '../components/ActionIcons';
 
 export default function GroupDetail() {
   const { id } = useParams();
@@ -255,21 +256,25 @@ export default function GroupDetail() {
                         <td>{t.member_name} ({t.member_code})</td>
                         <td><span className="badge">{t.status}</span></td>
                         <td style={{ textAlign: 'right' }}>
-                          <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                          <div className="row-actions">
                             <button
                               type="button"
-                              className="btn btn-secondary btn-sm"
+                              className="icon-btn"
+                              title={expandedTicket === t.id ? 'Hide Installments' : 'View Installments'}
+                              aria-label={expandedTicket === t.id ? 'Hide Installments' : 'View Installments'}
                               onClick={() => toggleExpand(t.id)}
                             >
-                              {expandedTicket === t.id ? 'Hide' : 'Installments'}
+                              {expandedTicket === t.id ? <EyeOffIcon /> : <EyeIcon />}
                             </button>
                             {isOwner && t.can_delete && (
                               <button
                                 type="button"
-                                className="btn btn-danger-outline btn-sm"
+                                className="icon-btn icon-btn-danger"
+                                title="Remove Ticket"
+                                aria-label={`Remove ticket #${t.ticket_number}`}
                                 onClick={() => setConfirmAction({ type: 'delete_ticket', ticket: t })}
                               >
-                                Remove
+                                <TrashIcon />
                               </button>
                             )}
                           </div>

@@ -9,7 +9,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { MembersIcon } from '../components/ThemeIcons';
-import { PencilIcon, TrashIcon, UserXIcon, UserCheckIcon } from '../components/ActionIcons';
+import { ChevronRightIcon, PencilIcon, TrashIcon, UserXIcon, UserCheckIcon } from '../components/ActionIcons';
 
 export default function Members() {
   const navigate = useNavigate();
@@ -229,6 +229,9 @@ export default function Members() {
                               <UserCheckIcon />
                             </button>
                           )}
+                          <span className="row-chevron" aria-hidden="true">
+                            <ChevronRightIcon />
+                          </span>
                         </div>
                       </td>
                     </tr>

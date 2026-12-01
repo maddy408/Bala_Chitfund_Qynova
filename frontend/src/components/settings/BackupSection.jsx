@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, getToken } from '../../services/api';
 import { API_URL } from '../../config.js';
 import { DatabaseIcon, DownloadIcon, PlusIcon } from '../ThemeIcons';
+import { TrashIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import ConfirmDialog from '../ConfirmDialog';
 
@@ -186,21 +187,24 @@ export default function BackupSection() {
                     <td>{new Date(b.created_at).toLocaleString()}</td>
                     <td>{(b.size / 1024).toFixed(1)} KB</td>
                     <td style={{ textAlign: 'right' }}>
-                      <div className="table-actions" style={{ justifyContent: 'flex-end' }}>
+                      <div className="row-actions">
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
+                          className="icon-btn"
+                          title="Download Backup"
+                          aria-label={`Download ${b.filename}`}
                           onClick={() => handleDownload(b.filename)}
                         >
-                          <DownloadIcon size={13} />
-                          <span>Download</span>
+                          <DownloadIcon size={15} />
                         </button>
                         <button
                           type="button"
-                          className="btn btn-danger-outline btn-sm"
+                          className="icon-btn icon-btn-danger"
+                          title="Delete Backup"
+                          aria-label={`Delete ${b.filename}`}
                           onClick={() => setDeleteTarget(b)}
                         >
-                          Delete
+                          <TrashIcon />
                         </button>
                       </div>
                     </td>
