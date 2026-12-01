@@ -128,7 +128,13 @@ class InstallmentRepository
         $params = [];
 
         if ($view === 'overdue') {
-            $where[] = "(i.status = 'overdue' OR (i.status = 'partial' AND i.due_date < CURDATE()))";
+            if ($status === 'partial') {
+                $where[] = "(i.status = 'partial' AND i.due_date < CURDATE())";
+            } elseif ($status === 'overdue') {
+                $where[] = "i.status = 'overdue'";
+            } else {
+                $where[] = "(i.status = 'overdue' OR (i.status = 'partial' AND i.due_date < CURDATE()))";
+            }
         } elseif ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
             $monthStart = $month . '-01';
             $monthEnd = (new \DateTimeImmutable($monthStart))->modify('last day of this month')->format('Y-m-d');
@@ -165,12 +171,13 @@ class InstallmentRepository
         $needsMemberJoinForCount = false;
         if ($search !== '') {
             $like = "%$search%";
-            $where[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR m.member_code LIKE :s3 OR g.name LIKE :s4 OR g.group_code LIKE :s5)';
+            $where[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR m.member_code LIKE :s3 OR g.name LIKE :s4 OR g.group_code LIKE :s5 OR CAST(gt.ticket_number AS CHAR) LIKE :s6)';
             $params['s1'] = $like;
             $params['s2'] = $like;
             $params['s3'] = $like;
             $params['s4'] = $like;
             $params['s5'] = $like;
+            $params['s6'] = $like;
             $needsMemberJoinForCount = true;
         }
 
@@ -235,7 +242,13 @@ class InstallmentRepository
         $params = [];
 
         if ($view === 'overdue') {
-            $where[] = "(i.status = 'overdue' OR (i.status = 'partial' AND i.due_date < CURDATE()))";
+            if ($status === 'partial') {
+                $where[] = "(i.status = 'partial' AND i.due_date < CURDATE())";
+            } elseif ($status === 'overdue') {
+                $where[] = "i.status = 'overdue'";
+            } else {
+                $where[] = "(i.status = 'overdue' OR (i.status = 'partial' AND i.due_date < CURDATE()))";
+            }
         } elseif ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
             $monthStart = $month . '-01';
             $monthEnd = (new \DateTimeImmutable($monthStart))->modify('last day of this month')->format('Y-m-d');
@@ -256,12 +269,13 @@ class InstallmentRepository
         $needsMemberJoin = false;
         if ($search !== '') {
             $like = "%$search%";
-            $where[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR m.member_code LIKE :s3 OR g.name LIKE :s4 OR g.group_code LIKE :s5)';
+            $where[] = '(m.name LIKE :s1 OR m.phone LIKE :s2 OR m.member_code LIKE :s3 OR g.name LIKE :s4 OR g.group_code LIKE :s5 OR CAST(gt.ticket_number AS CHAR) LIKE :s6)';
             $params['s1'] = $like;
             $params['s2'] = $like;
             $params['s3'] = $like;
             $params['s4'] = $like;
             $params['s5'] = $like;
+            $params['s6'] = $like;
             $needsMemberJoin = true;
         }
 

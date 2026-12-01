@@ -67,6 +67,10 @@ class ChitGroupController extends Controller
             'start_date' => 'required|date',
         ]);
 
+        if (array_key_exists('assignments', $request->body) && $request->body['assignments'] !== null && !is_array($request->body['assignments'])) {
+            Response::error('assignments must be an array', 422);
+        }
+
         try {
             $group = $this->service->create($data, $request->user['user_id'] ?? null);
         } catch (InvalidArgumentException $e) {

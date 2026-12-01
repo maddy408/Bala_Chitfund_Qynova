@@ -10,7 +10,7 @@ class Paginator
 {
     public const DEFAULT_LIMIT = 10;
     public const MAX_LIMIT = 50;
-    public const ALLOWED_LIMITS = [10, 20, 50];
+    public const ALLOWED_LIMITS = [10, 20, 25, 50];
 
     /**
      * Parse and validate standard pagination, search, and whitelisted sorting parameters.

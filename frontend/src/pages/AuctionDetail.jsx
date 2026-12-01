@@ -5,7 +5,6 @@ import { useAuth } from '../context/AuthContext';
 import { formatCurrency } from '../utils/format';
 import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
-import WhatsAppModal from '../components/WhatsAppModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';

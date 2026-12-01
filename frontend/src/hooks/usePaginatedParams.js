@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-const ALLOWED_LIMITS = [10, 20, 50];
+const ALLOWED_LIMITS = [10, 20, 25, 50];
 
 export function usePaginatedParams({
   prefix = '',

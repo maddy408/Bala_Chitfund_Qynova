@@ -11,8 +11,23 @@ function formatMonthLabel(dateStr) {
   return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 }
 
+function statusBadgeClass(status, isPaid) {
+  if (isPaid || status === 'paid') return 'badge-success';
+  if (status === 'partial') return 'badge-warning';
+  if (status === 'overdue') return 'badge-danger';
+  return 'badge-pending';
+}
+
+function makeClientUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `pay-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
 export default function PaymentModal({ installment, onClose, onSaved }) {
   const defaultRemaining = Math.max(0, Number(installment.due_amount) - Number(installment.paid_amount));
+  const [clientUuid] = useState(makeClientUuid);
   const [schedule, setSchedule] = useState([installment]);
   const [loadingSchedule, setLoadingSchedule] = useState(true);
   const [selectedMap, setSelectedMap] = useState({
@@ -123,6 +138,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
           ...form,
           amount: Number(only.amount).toFixed(2),
           installment_id: only.installment.id,
+          client_uuid: clientUuid,
         };
         const payment = await api.post('/payments', body);
         onSaved(payment, {
@@ -134,6 +150,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
 
       const bulkBody = {
         ...form,
+        client_uuid: clientUuid,
         allocations: allocations.map((a) => ({
           installment_id: a.installment.id,
           amount: Number(a.amount).toFixed(2),
@@ -221,7 +238,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 13, fontWeight: 600 }}>
                             #{row.installment_number} · {formatMonthLabel(row.due_date)}{' '}
-                            <span className={`badge ${row.status === 'paid' ? 'badge-success' : row.status === 'overdue' ? 'badge-danger' : ''}`} style={{ marginLeft: 4 }}>
+                            <span className={`badge ${statusBadgeClass(row.status, isPaid)}`} style={{ marginLeft: 4 }}>
                               {row.status}
                             </span>
                           </div>

@@ -5,12 +5,19 @@ namespace App\Services;
 use App\Config\Database;
 use App\Helpers\Audit;
 use App\Repositories\ChitGroupRepository;
+use App\Repositories\GroupTicketRepository;
+use App\Repositories\InstallmentRepository;
+use App\Repositories\MemberRepository;
 use InvalidArgumentException;
 
 class ChitGroupService
 {
-    public function __construct(private ChitGroupRepository $groups = new ChitGroupRepository())
-    {
+    public function __construct(
+        private ChitGroupRepository $groups = new ChitGroupRepository(),
+        private GroupTicketRepository $tickets = new GroupTicketRepository(),
+        private InstallmentRepository $installments = new InstallmentRepository(),
+        private MemberRepository $members = new MemberRepository(),
+    ) {
     }
 
     public function list(
@@ -67,11 +74,141 @@ class ChitGroupService
             throw new InvalidArgumentException('Monthly installment × duration looks inconsistent with the chit value. Please double-check.');
         }
 
-        $data['group_code'] = $this->groups->nextGroupCode();
-        $id = $this->groups->create($data, $userId);
-        Audit::log($userId, 'create', 'chit_group', $id, ['group_code' => $data['group_code']]);
+        $assignments = $this->validateInitialAssignments($data['assignments'] ?? [], $ticketCount);
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+
+        $createdTickets = [];
+        try {
+            $data['group_code'] = $this->groups->nextGroupCode();
+            $id = $this->groups->create($data, $userId);
+
+            foreach ($assignments as $assignment) {
+                $ticketId = $this->tickets->create($pdo, [
+                    'group_id' => $id,
+                    'ticket_number' => $assignment['ticket_number'],
+                    'member_id' => $assignment['member_id'],
+                    'allocated_at' => $assignment['allocated_at'] ?? date('Y-m-d'),
+                    'client_uuid' => $assignment['client_uuid'] ?? null,
+                ], $userId);
+
+                $this->installments->generateSchedule(
+                    $pdo,
+                    $ticketId,
+                    $durationMonths,
+                    $monthlyInstallment,
+                    $data['start_date']
+                );
+
+                $createdTickets[] = [
+                    'id' => $ticketId,
+                    'ticket_number' => $assignment['ticket_number'],
+                    'member_id' => $assignment['member_id'],
+                ];
+            }
+
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'create', 'chit_group', $id, [
+            'group_code' => $data['group_code'],
+            'assigned_tickets' => count($createdTickets),
+        ]);
+        foreach ($createdTickets as $t) {
+            Audit::log($userId, 'allocate', 'group_ticket', $t['id'], [
+                'group_id' => $id,
+                'ticket_number' => $t['ticket_number'],
+                'member_id' => $t['member_id'],
+            ]);
+        }
 
         return $this->groups->find($id);
+    }
+
+    /**
+     * Validates optional initial member-ticket assignments for a new group.
+     * Prevents duplicate members, duplicate ticket numbers, and out-of-range tickets.
+     */
+    private function validateInitialAssignments(mixed $rawAssignments, int $ticketCount): array
+    {
+        if ($rawAssignments === null || $rawAssignments === []) {
+            return [];
+        }
+        if (!is_array($rawAssignments)) {
+            throw new InvalidArgumentException('assignments must be an array');
+        }
+        if (count($rawAssignments) > $ticketCount) {
+            throw new InvalidArgumentException("Cannot assign more than {$ticketCount} ticket(s) to this group.");
+        }
+
+        $seenMembers = [];
+        $usedNumbers = [];
+        $pendingAutoAssign = [];
+        $normalized = [];
+
+        foreach ($rawAssignments as $idx => $item) {
+            if (!is_array($item)) {
+                throw new InvalidArgumentException('Invalid assignment entry at row ' . ($idx + 1));
+            }
+            $memberId = (int) ($item['member_id'] ?? 0);
+            if ($memberId <= 0) {
+                throw new InvalidArgumentException('Invalid member selected at row ' . ($idx + 1));
+            }
+            if (isset($seenMembers[$memberId])) {
+                throw new InvalidArgumentException('Duplicate member selection is not allowed when creating a group.');
+            }
+            $member = $this->members->find($memberId);
+            if (!$member) {
+                throw new InvalidArgumentException("Member #{$memberId} not found");
+            }
+            if (!(int) $member['is_active']) {
+                throw new InvalidArgumentException("Cannot allocate a ticket to inactive member {$member['name']}");
+            }
+            $seenMembers[$memberId] = true;
+
+            $rawTicket = $item['ticket_number'] ?? null;
+            if ($rawTicket !== null && $rawTicket !== '') {
+                $ticketNumber = filter_var($rawTicket, FILTER_VALIDATE_INT);
+                if ($ticketNumber === false || $ticketNumber < 1 || $ticketNumber > $ticketCount) {
+                    throw new InvalidArgumentException("Ticket number must be between 1 and {$ticketCount}");
+                }
+                if (isset($usedNumbers[$ticketNumber])) {
+                    throw new InvalidArgumentException("Ticket #{$ticketNumber} is assigned more than once.");
+                }
+                $usedNumbers[$ticketNumber] = true;
+            } else {
+                $ticketNumber = null;
+            }
+
+            $entry = [
+                'member_id' => $memberId,
+                'ticket_number' => $ticketNumber,
+                'allocated_at' => $item['allocated_at'] ?? null,
+                'client_uuid' => $item['client_uuid'] ?? null,
+            ];
+            if ($ticketNumber === null) {
+                $pendingAutoAssign[] = count($normalized);
+            }
+            $normalized[] = $entry;
+        }
+
+        $nextNum = 1;
+        foreach ($pendingAutoAssign as $index) {
+            while ($nextNum <= $ticketCount && isset($usedNumbers[$nextNum])) {
+                $nextNum++;
+            }
+            if ($nextNum > $ticketCount) {
+                throw new InvalidArgumentException('Not enough available tickets for all selected members.');
+            }
+            $usedNumbers[$nextNum] = true;
+            $normalized[$index]['ticket_number'] = $nextNum;
+        }
+
+        return $normalized;
     }
 
     public function update(int $id, array $data, ?int $userId): array

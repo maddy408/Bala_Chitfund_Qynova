@@ -5,6 +5,13 @@ import { api } from '../services/api';
 import { outboxGet } from '../offline/db';
 import { formatCurrency, formatDate } from '../utils/format';
 
+function formatMonthLabel(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+}
+
 export default function Receipt() {
   const { id, uuid } = useParams();
   const { companyName, settings } = useCompanySettings();
@@ -81,7 +88,13 @@ export default function Receipt() {
               <tr><td>Group / Ticket</td><td style={{ textAlign: 'right' }}>{payment.group_name} #{payment.ticket_number}</td></tr>
             )}
             {payment.installment_number && (
-              <tr><td>Installment #</td><td style={{ textAlign: 'right' }}>{payment.installment_number}</td></tr>
+              <tr>
+                <td>Installment #</td>
+                <td style={{ textAlign: 'right' }}>
+                  #{payment.installment_number}
+                  {payment.installment_due_date ? ` (${formatMonthLabel(payment.installment_due_date)})` : ''}
+                </td>
+              </tr>
             )}
             <tr><td>Payment Mode</td><td style={{ textAlign: 'right' }}>{payment.payment_mode}</td></tr>
             {payment.transaction_reference && (
@@ -101,6 +114,7 @@ export default function Receipt() {
               <thead>
                 <tr>
                   <th style={{ textAlign: 'left' }}>Inst #</th>
+                  <th style={{ textAlign: 'left' }}>Month</th>
                   <th style={{ textAlign: 'left' }}>Due Date</th>
                   <th style={{ textAlign: 'left' }}>Receipt</th>
                   <th style={{ textAlign: 'right' }}>Amount</th>
@@ -110,6 +124,7 @@ export default function Receipt() {
                 {payment.batch_items.map((item) => (
                   <tr key={item.id}>
                     <td>#{item.installment_number}</td>
+                    <td>{formatMonthLabel(item.due_date) || '-'}</td>
                     <td>{formatDate(item.due_date)}</td>
                     <td>{item.receipt_number}</td>
                     <td style={{ textAlign: 'right' }}>{formatCurrency(item.amount)}</td>
