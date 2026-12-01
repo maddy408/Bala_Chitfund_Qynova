@@ -114,7 +114,12 @@ class MemberController extends Controller
             'guarantor_phone' => 'phone',
         ]);
 
-        $member = $this->service->create($data, $request->user['user_id'] ?? null);
+        try {
+            $member = $this->service->create($data, $request->user['user_id'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            $existing = $this->service->findByPhone((string) ($data['phone'] ?? ''));
+            Response::error($e->getMessage(), 422, $existing ? ['existing_member' => $existing, 'phone' => [$e->getMessage()]] : null);
+        }
         Response::success($member, 'Member created', 201);
     }
 

@@ -34,6 +34,11 @@ class MemberService
         return $this->members->find($id);
     }
 
+    public function findByPhone(string $phone): ?array
+    {
+        return $this->members->findByPhone($phone);
+    }
+
     public function ledger(
         int $id,
         array $filters = [],
@@ -59,6 +64,11 @@ class MemberService
             if ($existing) {
                 return $existing;
             }
+        }
+
+        $duplicate = $this->members->findByPhone((string) ($data['phone'] ?? ''));
+        if ($duplicate) {
+            throw new InvalidArgumentException("A member with phone {$duplicate['phone']} already exists ({$duplicate['name']}, {$duplicate['member_code']}).");
         }
 
         $data['member_code'] = $this->members->nextMemberCode();

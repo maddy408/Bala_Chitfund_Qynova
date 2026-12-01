@@ -4,6 +4,7 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import ConfirmDialog from '../components/ConfirmDialog';
+import GroupMemberAssignModal from '../components/GroupMemberAssignModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
@@ -35,6 +36,7 @@ export default function GroupDetail() {
   const [allocateForm, setAllocateForm] = useState({ member_id: '', ticket_number: '' });
   const [allocating, setAllocating] = useState(false);
   const [allocateError, setAllocateError] = useState('');
+  const [showAssignModal, setShowAssignModal] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete_group'|'cancel_group'|'delete_ticket', ticket? }
 
   const [expandedTicket, setExpandedTicket] = useState(null);
@@ -306,7 +308,18 @@ export default function GroupDetail() {
         </div>
 
         <div className="card">
-          <h3>Allocate Ticket</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0 }}>Allocate Ticket</h3>
+            {group.status === 'active' && remainingSlots > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowAssignModal(true)}
+              >
+                + Add Members
+              </button>
+            )}
+          </div>
           {group.status !== 'active' ? (
             <div className="empty-state">Tickets cannot be allocated to a {group.status} group.</div>
           ) : remainingSlots <= 0 ? (
@@ -348,6 +361,19 @@ export default function GroupDetail() {
           )}
         </div>
       </div>
+
+      {showAssignModal && group && (
+        <GroupMemberAssignModal
+          group={group}
+          onClose={() => setShowAssignModal(false)}
+          onSaved={(count) => {
+            setShowAssignModal(false);
+            setBannerSuccess(`Assigned ${count} member ticket(s) to "${group.name}".`);
+            loadGroupAndOptions();
+            loadTickets();
+          }}
+        />
+      )}
 
       {confirmAction && (
         <ConfirmDialog

@@ -4,6 +4,8 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import GroupFormModal from '../components/GroupFormModal';
+import GroupMemberAssignModal from '../components/GroupMemberAssignModal';
+import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
@@ -41,6 +43,8 @@ export default function ChitGroups() {
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [createdGroupPrompt, setCreatedGroupPrompt] = useState(null);
+  const [assignGroup, setAssignGroup] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'cancel', group }
 
   const queryStr = buildQuery();
@@ -199,7 +203,60 @@ export default function ChitGroups() {
       {showModal && (
         <GroupFormModal
           onClose={() => setShowModal(false)}
-          onSaved={() => { setShowModal(false); load(); }}
+          onSaved={(savedGroup) => {
+            setShowModal(false);
+            load();
+            if (savedGroup && Number(savedGroup.ticket_count) > 0) {
+              setCreatedGroupPrompt(savedGroup);
+            }
+          }}
+        />
+      )}
+
+      {createdGroupPrompt && (
+        <Modal
+          title="Chit Group Created"
+          onClose={() => setCreatedGroupPrompt(null)}
+          width={460}
+        >
+          <div className="compact-form">
+            <p style={{ margin: '0 0 12px', fontSize: 14 }}>
+              <strong>{createdGroupPrompt.name}</strong> ({createdGroupPrompt.group_code}) has been created with{' '}
+              <strong>{createdGroupPrompt.ticket_count}</strong> tickets. Would you like to add members now or later?
+            </p>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setCreatedGroupPrompt(null)}
+              >
+                Add Members Later
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const target = createdGroupPrompt;
+                  setCreatedGroupPrompt(null);
+                  setAssignGroup(target);
+                }}
+              >
+                Add Members Now
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {assignGroup && (
+        <GroupMemberAssignModal
+          group={assignGroup}
+          onClose={() => setAssignGroup(null)}
+          onSaved={(count) => {
+            setAssignGroup(null);
+            setBannerSuccess(`Assigned ${count} member ticket(s) to "${assignGroup.name}".`);
+            load();
+          }}
         />
       )}
 

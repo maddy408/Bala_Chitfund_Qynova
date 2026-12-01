@@ -124,6 +124,21 @@ class MemberRepository
         return $this->attachFlags([$row])[0];
     }
 
+    public function findByPhone(string $phone): ?array
+    {
+        $normalized = trim($phone);
+        if ($normalized === '') {
+            return null;
+        }
+        $stmt = Database::connection()->prepare('SELECT * FROM members WHERE phone = :phone LIMIT 1');
+        $stmt->execute(['phone' => $normalized]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return null;
+        }
+        return $this->attachFlags([$row])[0];
+    }
+
     public function nextMemberCode(): string
     {
         // Computed in PHP rather than SQL (SUBSTRING/CAST AS UNSIGNED syntax

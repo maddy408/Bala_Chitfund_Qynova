@@ -26,11 +26,12 @@ const PHONE_FIELDS = {
   guarantor_phone: { required: false, label: 'Guarantor phone number' },
 };
 
-export default function MemberFormModal({ member, onClose, onSaved }) {
+export default function MemberFormModal({ member, onClose, onSaved, onSelectExisting }) {
   const [form, setForm] = useState(member ? { ...EMPTY, ...member } : EMPTY);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [bannerError, setBannerError] = useState('');
+  const [duplicateMember, setDuplicateMember] = useState(null);
 
   function validateField(field, value) {
     if (field === 'name') {
@@ -97,6 +98,7 @@ export default function MemberFormModal({ member, onClose, onSaved }) {
     }
 
     setErrors({});
+    setDuplicateMember(null);
     setSubmitting(true);
     try {
       const saved = member
@@ -104,6 +106,9 @@ export default function MemberFormModal({ member, onClose, onSaved }) {
         : await api.post('/members', payload);
       onSaved(saved);
     } catch (err) {
+      if (err.errors?.existing_member) {
+        setDuplicateMember(err.errors.existing_member);
+      }
       if (err.errors) setErrors(err.errors);
       setBannerError(err.message || 'Failed to save member');
     } finally {
@@ -115,7 +120,20 @@ export default function MemberFormModal({ member, onClose, onSaved }) {
     <Modal title={member ? 'Edit Member' : 'Add Member'} onClose={onClose} width={780}>
       <form className="modal-form compact-form" onSubmit={handleSubmit} noValidate>
         <div className="form-fields">
-          {bannerError && <div className="banner-error">{bannerError}</div>}
+          {bannerError && (
+            <div className="banner-error" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span>{bannerError}</span>
+              {duplicateMember && onSelectExisting && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onSelectExisting(duplicateMember)}
+                >
+                  Select Existing Member ({duplicateMember.name})
+                </button>
+              )}
+            </div>
+          )}
 
           <h4 className="form-section-title">Basic Details</h4>
           <div className="form-grid form-grid-4">

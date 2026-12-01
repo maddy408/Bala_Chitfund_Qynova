@@ -104,6 +104,109 @@ class GroupTicketService
         return $this->tickets->find($ticketId);
     }
 
+    public function allocateBulk(int $groupId, array $assignments, ?int $userId): array
+    {
+        if (empty($assignments)) {
+            throw new InvalidArgumentException('Please select at least one member to assign.');
+        }
+
+        $group = $this->groups->find($groupId);
+        if (!$group) {
+            throw new InvalidArgumentException('Chit group not found');
+        }
+        if ($group['status'] !== 'active') {
+            throw new InvalidArgumentException('Tickets can only be allocated to an active chit group');
+        }
+
+        $ticketCount = (int) $group['ticket_count'];
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+
+        try {
+            $createdTickets = [];
+            $usedNumbers = [];
+
+            foreach ($assignments as $idx => $item) {
+                $memberId = (int) ($item['member_id'] ?? 0);
+                if ($memberId <= 0) {
+                    throw new InvalidArgumentException('Invalid member selected at row ' . ($idx + 1));
+                }
+
+                $member = $this->members->find($memberId);
+                if (!$member) {
+                    throw new InvalidArgumentException("Member #{$memberId} not found");
+                }
+                if (!(int) $member['is_active']) {
+                    throw new InvalidArgumentException("Cannot allocate a ticket to inactive member {$member['name']}");
+                }
+
+                if (isset($item['ticket_number']) && $item['ticket_number'] !== '' && $item['ticket_number'] !== null) {
+                    $ticketNumber = (int) $item['ticket_number'];
+                } else {
+                    $ticketNumber = $this->tickets->nextAvailableTicketNumber($groupId, $ticketCount);
+                    while ($ticketNumber !== null && isset($usedNumbers[$ticketNumber])) {
+                        $ticketNumber++;
+                        if ($ticketNumber > $ticketCount) {
+                            $ticketNumber = null;
+                            break;
+                        }
+                        if ($this->tickets->ticketNumberTaken($groupId, $ticketNumber)) {
+                            $usedNumbers[$ticketNumber] = true;
+                        }
+                    }
+                    if ($ticketNumber === null) {
+                        throw new InvalidArgumentException('Not enough remaining tickets in this group for all selected members.');
+                    }
+                }
+
+                if ($ticketNumber < 1 || $ticketNumber > $ticketCount) {
+                    throw new InvalidArgumentException("Ticket number must be between 1 and {$ticketCount}");
+                }
+                if (isset($usedNumbers[$ticketNumber]) || $this->tickets->ticketNumberTaken($groupId, $ticketNumber)) {
+                    throw new InvalidArgumentException("Ticket #{$ticketNumber} is already allocated in this group");
+                }
+
+                $usedNumbers[$ticketNumber] = true;
+
+                $ticketId = $this->tickets->create($pdo, [
+                    'group_id' => $groupId,
+                    'ticket_number' => $ticketNumber,
+                    'member_id' => $memberId,
+                    'allocated_at' => $item['allocated_at'] ?? date('Y-m-d'),
+                    'client_uuid' => $item['client_uuid'] ?? null,
+                ], $userId);
+
+                $this->installments->generateSchedule(
+                    $pdo,
+                    $ticketId,
+                    (int) $group['duration_months'],
+                    (float) $group['monthly_installment'],
+                    $group['start_date']
+                );
+
+                $createdTickets[] = $ticketId;
+            }
+
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        foreach ($createdTickets as $ticketId) {
+            $t = $this->tickets->find($ticketId);
+            if ($t) {
+                Audit::log($userId, 'allocate', 'group_ticket', $ticketId, [
+                    'group_id' => $groupId,
+                    'ticket_number' => (int) $t['ticket_number'],
+                    'bulk' => true,
+                ]);
+            }
+        }
+
+        return array_values(array_filter(array_map(fn ($id) => $this->tickets->find($id), $createdTickets)));
+    }
+
     public function delete(int $groupId, int $ticketId, ?int $userId, string $reason = ''): void
     {
         $group = $this->groups->find($groupId);

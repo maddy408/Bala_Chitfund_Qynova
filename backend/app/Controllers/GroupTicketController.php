@@ -59,6 +59,26 @@ class GroupTicketController extends Controller
         Response::success($ticket, 'Ticket allocated', 201);
     }
 
+    public function storeBulk(Request $request): void
+    {
+        $assignments = $request->body['assignments'] ?? null;
+        if (!is_array($assignments)) {
+            Response::error('assignments must be an array', 422);
+        }
+
+        try {
+            $tickets = $this->service->allocateBulk(
+                (int) $request->params['groupId'],
+                $assignments,
+                $request->user['user_id'] ?? null
+            );
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+
+        Response::success($tickets, count($tickets) . ' ticket(s) allocated', 201);
+    }
+
     public function destroy(Request $request): void
     {
         $reason = trim((string) $request->input('reason', ''));

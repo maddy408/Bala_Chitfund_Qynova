@@ -66,6 +66,7 @@ $router->post('/api/groups/{id}/cancel', [ChitGroupController::class, 'cancel'],
 // ---- Tickets ----
 $router->get('/api/groups/{groupId}/tickets', [GroupTicketController::class, 'index'], [$license, $auth]);
 $router->post('/api/groups/{groupId}/tickets', [GroupTicketController::class, 'store'], [$license, $auth]);
+$router->post('/api/groups/{groupId}/tickets/bulk', [GroupTicketController::class, 'storeBulk'], [$license, $auth]);
 $router->delete('/api/groups/{groupId}/tickets/{ticketId}', [GroupTicketController::class, 'destroy'], [$license, $auth, $ownerOnly]);
 
 // ---- Installments ----
