@@ -183,7 +183,14 @@ export default function Collections() {
 
   useEffect(() => {
     const unsubscribe = subscribeOutboxState(setOutbox);
-    const onSynced = () => loadAll();
+    const onSynced = (e) => {
+      const syncedCount = e?.detail?.syncedCount || 0;
+      setLastReceipt((prev) => (prev?.queued ? null : prev));
+      if (syncedCount > 0) {
+        setBannerSuccess(`${syncedCount} queued offline payment${syncedCount > 1 ? 's' : ''} synced successfully.`);
+      }
+      loadAll();
+    };
     window.addEventListener('chitfund:outbox-synced', onSynced);
     return () => {
       unsubscribe();

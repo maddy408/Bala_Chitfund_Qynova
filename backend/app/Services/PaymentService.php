@@ -258,7 +258,17 @@ class PaymentService
         $pdo = Database::connection();
         $pdo->beginTransaction();
         try {
-            $this->payments->markCancelled($pdo, $id, $notes);
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $stmt = $pdo->prepare("SELECT status FROM payments WHERE id = :id$lock");
+            $stmt->execute(['id' => $id]);
+            $locked = $stmt->fetch();
+            if (!$locked || $locked['status'] !== 'completed') {
+                throw new InvalidArgumentException('Only completed payments can be reversed');
+            }
+
+            if (!$this->payments->markCancelled($pdo, $id, $notes)) {
+                throw new InvalidArgumentException('Only completed payments can be reversed');
+            }
             if ($payment['payment_type'] === 'collection' && !empty($payment['installment_id'])) {
                 $this->installments->reversePayment($pdo, (int) $payment['installment_id'], (float) $payment['amount']);
             }

@@ -50,6 +50,6 @@ class SetupController extends Controller
             'role' => 'owner',
         ]);
 
-        Response::success($users->findById($id), 'Owner account created', 201);
+        Response::success($users->findPublicById($id), 'Owner account created', 201);
     }
 }

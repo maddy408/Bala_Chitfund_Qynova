@@ -223,13 +223,15 @@ class PaymentRepository
         return $id;
     }
 
-    public function markCancelled(PDO $pdo, int $id, string $notes): void
+    public function markCancelled(PDO $pdo, int $id, string $notes): bool
     {
-        $pdo->prepare(
-            "UPDATE payments SET status = 'cancelled', verification_notes = :notes, updated_at = NOW() WHERE id = :id"
-        )->execute([
+        $stmt = $pdo->prepare(
+            "UPDATE payments SET status = 'cancelled', verification_notes = :notes, updated_at = NOW() WHERE id = :id AND status = 'completed'"
+        );
+        $stmt->execute([
             'notes' => $notes,
             'id' => $id,
         ]);
+        return $stmt->rowCount() === 1;
     }
 }

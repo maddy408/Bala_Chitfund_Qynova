@@ -87,6 +87,9 @@ class ReportService
                 ];
 
             case 'dues':
+                Database::connection()->exec(
+                    "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
+                );
                 $where = ["i.status IN ('pending', 'partial', 'overdue')", "g.status != 'cancelled'"];
                 $params = [];
                 $fullJoinCount = false;
@@ -256,6 +259,9 @@ class ReportService
 
     private function dues(array $f): array
     {
+        Database::connection()->exec(
+            "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
+        );
         $where = ["i.status IN ('pending', 'partial', 'overdue')", "g.status != 'cancelled'"];
         $params = [];
         if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }

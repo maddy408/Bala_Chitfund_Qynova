@@ -35,6 +35,17 @@ class UserRepository
         return $user ?: null;
     }
 
+    public function findPublicById(int $id): ?array
+    {
+        $stmt = Database::connection()->prepare(
+            'SELECT id, name, username, email, phone, role, is_active, last_login_at, created_at, updated_at
+             FROM users WHERE id = :id LIMIT 1'
+        );
+        $stmt->execute(['id' => $id]);
+        $user = $stmt->fetch();
+        return $user ?: null;
+    }
+
     public function touchLastLogin(int $id): void
     {
         $stmt = Database::connection()->prepare(

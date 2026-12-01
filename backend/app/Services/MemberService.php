@@ -99,6 +99,23 @@ class MemberService
             throw new InvalidArgumentException('Member not found');
         }
 
+        $phone = trim((string) ($data['phone'] ?? ''));
+        if ($phone !== '') {
+            $duplicate = $this->members->findByPhone($phone);
+            if ($duplicate && (int) $duplicate['id'] !== $id) {
+                throw new InvalidArgumentException("A member with phone {$duplicate['phone']} already exists ({$duplicate['name']}, {$duplicate['member_code']}).");
+            }
+        }
+
+        $idProofType = trim((string) ($data['id_proof_type'] ?? ''));
+        $idProofNumber = trim((string) ($data['id_proof_number'] ?? ''));
+        if ($idProofType !== '' && $idProofNumber !== '') {
+            $dupProof = $this->members->findByIdProof($idProofType, $idProofNumber);
+            if ($dupProof && (int) $dupProof['id'] !== $id) {
+                throw new InvalidArgumentException("A member with {$idProofType} number {$idProofNumber} already exists ({$dupProof['name']}, {$dupProof['member_code']}).");
+            }
+        }
+
         $this->members->update($id, $data);
         Audit::log($userId, 'update', 'member', $id);
 

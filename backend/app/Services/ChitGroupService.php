@@ -251,7 +251,15 @@ class ChitGroupService
         if ($hasFinancialHistory) {
             $immutable = ['chit_value', 'ticket_count', 'duration_months', 'monthly_installment', 'start_date'];
             foreach ($immutable as $field) {
-                if (isset($data[$field]) && (string) $data[$field] !== (string) $group[$field]) {
+                if (!isset($data[$field])) {
+                    continue;
+                }
+                $changed = match ($field) {
+                    'chit_value', 'monthly_installment' => round((float) $data[$field], 2) !== round((float) $group[$field], 2),
+                    'ticket_count', 'duration_months' => (int) $data[$field] !== (int) $group[$field],
+                    default => (string) $data[$field] !== (string) $group[$field],
+                };
+                if ($changed) {
                     throw new InvalidArgumentException('Cannot modify core financial terms (chit value, ticket count, duration, installment, or start date) because this group already has payments or completed auctions.');
                 }
             }

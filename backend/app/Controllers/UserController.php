@@ -77,7 +77,7 @@ class UserController extends Controller
         $id = $this->users->create($data);
         Audit::log($request->user['user_id'] ?? null, 'create', 'user', $id);
 
-        Response::success($this->users->findById($id), 'Staff account created', 201);
+        Response::success($this->users->findPublicById($id), 'Staff account created', 201);
     }
 
     public function update(Request $request): void
@@ -122,7 +122,7 @@ class UserController extends Controller
             'reason' => trim((string) $request->input('reason', '')) ?: null,
         ]);
 
-        Response::success($this->users->findById($id), 'Staff account updated');
+        Response::success($this->users->findPublicById($id), 'Staff account updated');
     }
 
     public function deactivate(Request $request): void
@@ -150,7 +150,7 @@ class UserController extends Controller
             'reason' => $reason !== '' ? $reason : 'Deactivated by owner',
         ]);
 
-        Response::success($this->users->findById($id), 'User account deactivated');
+        Response::success($this->users->findPublicById($id), 'User account deactivated');
     }
 
     public function activate(Request $request): void
@@ -172,7 +172,7 @@ class UserController extends Controller
             'reason' => $reason !== '' ? $reason : 'Reactivated by owner',
         ]);
 
-        Response::success($this->users->findById($id), 'User account activated');
+        Response::success($this->users->findPublicById($id), 'User account activated');
     }
 
     public function destroy(Request $request): void

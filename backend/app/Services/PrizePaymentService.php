@@ -138,6 +138,23 @@ class PrizePaymentService
         $pdo->beginTransaction();
 
         try {
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $lockStmt = $pdo->prepare("SELECT status, prize_approved_at FROM auctions WHERE id = :id$lock");
+            $lockStmt->execute(['id' => $auctionId]);
+            $lockedAuction = $lockStmt->fetch();
+            if (!$lockedAuction || $lockedAuction['status'] !== 'completed') {
+                throw new InvalidArgumentException('Auction must be finalized before disbursement');
+            }
+            if (!$lockedAuction['prize_approved_at']) {
+                throw new InvalidArgumentException('Owner approval is required before disbursing the prize');
+            }
+
+            $dupStmt = $pdo->prepare("SELECT id FROM payments WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed' LIMIT 1");
+            $dupStmt->execute(['aid' => $auctionId]);
+            if ($dupStmt->fetchColumn() !== false) {
+                throw new InvalidArgumentException('Prize has already been disbursed for this auction');
+            }
+
             $paymentId = $this->payments->create($pdo, [
                 'payment_type' => 'prize',
                 'member_id' => $memberId,

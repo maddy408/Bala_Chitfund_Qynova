@@ -109,11 +109,23 @@ class ReportController extends Controller
         } else {
             fputcsv($out, array_keys($rows[0]));
             foreach ($rows as $row) {
-                fputcsv($out, $row);
+                fputcsv($out, array_map([self::class, 'sanitizeCsvCell'], $row));
             }
         }
 
         fclose($out);
         exit;
+    }
+
+    private static function sanitizeCsvCell(mixed $value): mixed
+    {
+        if (!is_string($value) || $value === '') {
+            return $value;
+        }
+        $first = $value[0];
+        if (in_array($first, ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'" . $value;
+        }
+        return $value;
     }
 }

@@ -305,15 +305,25 @@ class AuctionService
 
         $discountAmount = (float) $winningBid['bid_amount'];
         $ticketCount = (int) $auction['ticket_count'];
+        $allTickets = $this->tickets->forGroup((int) $auction['group_id']);
+        if ($ticketCount <= 0 || empty($allTickets)) {
+            throw new InvalidArgumentException('Cannot finalize auction: no allocated tickets found in this group');
+        }
         $dividendPerTicket = round($discountAmount / $ticketCount, 2);
         $prizeAmount = round((float) $auction['chit_value'] - $discountAmount, 2);
-
-        $allTickets = $this->tickets->forGroup((int) $auction['group_id']);
 
         $pdo = Database::connection();
         $pdo->beginTransaction();
 
         try {
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $lockStmt = $pdo->prepare("SELECT status FROM auctions WHERE id = :id$lock");
+            $lockStmt->execute(['id' => $auctionId]);
+            $lockedAuction = $lockStmt->fetch();
+            if (!$lockedAuction || $lockedAuction['status'] !== 'scheduled') {
+                throw new InvalidArgumentException('This auction has already been finalized or cancelled');
+            }
+
             $this->bids->markWinner($pdo, $winningBidId);
 
             $this->auctions->finalize($pdo, $auctionId, [

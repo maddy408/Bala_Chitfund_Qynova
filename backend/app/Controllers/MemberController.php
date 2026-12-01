@@ -144,7 +144,8 @@ class MemberController extends Controller
         try {
             $member = $this->service->update((int) $request->params['id'], $data, $request->user['user_id'] ?? null);
         } catch (InvalidArgumentException $e) {
-            Response::error($e->getMessage(), 404);
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
         }
 
         Response::success($member, 'Member updated');
