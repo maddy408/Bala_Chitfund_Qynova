@@ -58,18 +58,27 @@ function BackupSection() {
     }
   }
 
-  function handleDownload(filename) {
+  async function handleDownload(filename) {
+    setError('');
     const token = getToken();
-    fetch(`${API_URL}/backups/${filename}/download`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => res.blob())
-      .then((blob) => {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(url);
+    try {
+      const res = await fetch(`${API_URL}/backups/${encodeURIComponent(filename)}/download`, {
+        headers: { Authorization: `Bearer ${token}` },
       });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.message || 'Failed to download backup');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function handleFileChange(e) {
@@ -193,29 +202,106 @@ function BackupSection() {
 }
 
 function ReportsSection() {
-  function download(type) {
+  const [error, setError] = useState('');
+  const [groups, setGroups] = useState([]);
+  const [filters, setFilters] = useState({
+    from_date: '',
+    to_date: '',
+    group_id: '',
+    payment_mode: '',
+  });
+
+  useEffect(() => {
+    api.get('/groups').then(setGroups).catch(() => {});
+  }, []);
+
+  async function download(type) {
+    setError('');
     const token = getToken();
-    fetch(`${API_URL}/reports/${type}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => res.blob())
-      .then((blob) => {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${type}-report.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
-      });
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v) params.set(k, v);
+    });
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    try {
+      const res = await fetch(`${API_URL}/reports/${type}${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.message || 'Failed to generate report');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${type}-report.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   return (
     <div className="card" style={{ marginBottom: 16 }}>
       <h3>Reports (CSV)</h3>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+      {error && <div className="banner-error">{error}</div>}
+      <div className="stat-grid" style={{ marginBottom: 12 }}>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label>From Date</label>
+          <input
+            type="date"
+            value={filters.from_date}
+            onChange={(e) => setFilters((f) => ({ ...f, from_date: e.target.value }))}
+          />
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label>To Date</label>
+          <input
+            type="date"
+            value={filters.to_date}
+            onChange={(e) => setFilters((f) => ({ ...f, to_date: e.target.value }))}
+          />
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label>Chit Group</label>
+          <select
+            value={filters.group_id}
+            onChange={(e) => setFilters((f) => ({ ...f, group_id: e.target.value }))}
+          >
+            <option value="">All Groups</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
+            ))}
+          </select>
+        </div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label>Payment Mode</label>
+          <select
+            value={filters.payment_mode}
+            onChange={(e) => setFilters((f) => ({ ...f, payment_mode: e.target.value }))}
+          >
+            <option value="">All Modes</option>
+            <option value="cash">Cash</option>
+            <option value="upi">UPI</option>
+            <option value="bank_transfer">Bank Transfer</option>
+          </select>
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
         {REPORT_TYPES.map((r) => (
           <button key={r.key} className="btn btn-secondary" onClick={() => download(r.key)}>
             {r.label}
           </button>
         ))}
+        {(filters.from_date || filters.to_date || filters.group_id || filters.payment_mode) && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setFilters({ from_date: '', to_date: '', group_id: '', payment_mode: '' })}
+          >
+            Clear Filters
+          </button>
+        )}
       </div>
     </div>
   );

@@ -252,11 +252,9 @@ class BackupService
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $name = $zip->getNameIndex($i);
             if (str_starts_with($name, $zipPrefix . '/') && !str_ends_with($name, '/')) {
-                $zip->extractTo($targetDir, $name);
-                $extractedNestedPath = $targetDir . '/' . $name;
-                $finalPath = $targetDir . '/' . basename($name);
-                if ($extractedNestedPath !== $finalPath && is_file($extractedNestedPath)) {
-                    rename($extractedNestedPath, $finalPath);
+                $content = $zip->getFromIndex($i);
+                if ($content !== false) {
+                    file_put_contents($targetDir . '/' . basename($name), $content);
                 }
             }
         }

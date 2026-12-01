@@ -2,9 +2,47 @@ import { useState } from 'react';
 import Modal from './Modal';
 import { api } from '../services/api';
 
+function parseAmountField(raw, label, required) {
+  const trimmed = String(raw ?? '').trim();
+  if (trimmed === '') {
+    if (required) {
+      return { error: `${label} is required.` };
+    }
+    return { value: null };
+  }
+
+  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+    return { error: `${label} must be a valid amount.` };
+  }
+
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return { error: `${label} must be a valid amount.` };
+  }
+  if (trimmed.startsWith('-') || num < 0) {
+    return { error: `${label} cannot be negative.` };
+  }
+  if (/\.\d{3,}$/.test(trimmed)) {
+    return { error: `${label} can have at most 2 decimal places.` };
+  }
+  if (num > 999999999999.99) {
+    return { error: `${label} exceeds the maximum allowed amount.` };
+  }
+
+  return { value: Math.round(num * 100) / 100 };
+}
+
 export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
   const [form, setForm] = useState({
-    group_id: '', installment_number: '', auction_date: '', auction_time: '', auction_type: 'physical', notes: '',
+    group_id: '',
+    installment_number: '',
+    auction_date: '',
+    auction_time: '',
+    auction_type: 'physical',
+    min_starting_amount: '',
+    max_starting_amount: '',
+    expected_discount_amount: '',
+    notes: '',
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -12,19 +50,58 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+
+    const minRes = parseAmountField(form.min_starting_amount, 'Minimum Starting Amount', true);
+    if (minRes.error) {
+      setError(minRes.error);
+      return;
+    }
+
+    const maxRes = parseAmountField(form.max_starting_amount, 'Maximum Starting Amount', true);
+    if (maxRes.error) {
+      setError(maxRes.error);
+      return;
+    }
+
+    if (maxRes.value < minRes.value) {
+      setError('Maximum Starting Amount must be greater than or equal to Minimum Starting Amount.');
+      return;
+    }
+
+    const expectedRes = parseAmountField(form.expected_discount_amount, 'Expected Discount Amount', false);
+    if (expectedRes.error) {
+      setError(expectedRes.error);
+      return;
+    }
+
+    if (
+      expectedRes.value !== null &&
+      (expectedRes.value < minRes.value || expectedRes.value > maxRes.value)
+    ) {
+      setError('Expected Discount Amount must be between Minimum Starting Amount and Maximum Starting Amount.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const auction = await api.post('/auctions', form);
+      const payload = {
+        ...form,
+        min_starting_amount: minRes.value,
+        max_starting_amount: maxRes.value,
+        expected_discount_amount: expectedRes.value,
+      };
+      const auction = await api.post('/auctions', payload);
       onSaved(auction);
     } catch (err) {
-      setError(err.message);
+      const firstFieldErr = err.errors ? Object.values(err.errors).flat()[0] : null;
+      setError(firstFieldErr || err.message);
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Modal title="Schedule Auction" onClose={onClose} width={460}>
+    <Modal title="Schedule Auction" onClose={onClose} width={500}>
       <form onSubmit={handleSubmit}>
         {error && <div className="banner-error">{error}</div>}
 
@@ -82,6 +159,43 @@ export default function ScheduleAuctionModal({ groups, onClose, onSaved }) {
             <option value="physical">Physical</option>
             <option value="online">Online (staff-recorded bids)</option>
           </select>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div className="field">
+            <label>Minimum Starting Amount (₹) *</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.min_starting_amount}
+              onChange={(e) => setForm((f) => ({ ...f, min_starting_amount: e.target.value }))}
+              required
+            />
+          </div>
+          <div className="field">
+            <label>Maximum Starting Amount (₹) *</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.max_starting_amount}
+              onChange={(e) => setForm((f) => ({ ...f, max_starting_amount: e.target.value }))}
+              required
+            />
+          </div>
+        </div>
+
+        <div className="field">
+          <label>Expected Discount Amount (₹)</label>
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            value={form.expected_discount_amount}
+            onChange={(e) => setForm((f) => ({ ...f, expected_discount_amount: e.target.value }))}
+            placeholder="Optional — within min and max starting range"
+          />
         </div>
 
         <button className="btn btn-block" type="submit" disabled={submitting}>

@@ -43,6 +43,22 @@ class GroupTicketRepository
         return (int) $stmt->fetchColumn();
     }
 
+    public function nextAvailableTicketNumber(int $groupId, int $maxTickets): ?int
+    {
+        $stmt = Database::connection()->prepare(
+            'SELECT ticket_number FROM group_tickets WHERE group_id = :group_id ORDER BY ticket_number ASC'
+        );
+        $stmt->execute(['group_id' => $groupId]);
+        $taken = array_flip(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN)));
+
+        for ($n = 1; $n <= $maxTickets; $n++) {
+            if (!isset($taken[$n])) {
+                return $n;
+            }
+        }
+        return null;
+    }
+
     public function ticketNumberTaken(int $groupId, int $ticketNumber): bool
     {
         $stmt = Database::connection()->prepare(

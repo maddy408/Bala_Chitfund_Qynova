@@ -38,14 +38,26 @@ class GroupTicketService
         if (!$group) {
             throw new InvalidArgumentException('Chit group not found');
         }
-
-        if (!$this->members->find((int) $data['member_id'])) {
-            throw new InvalidArgumentException('Member not found');
+        if ($group['status'] !== 'active') {
+            throw new InvalidArgumentException('Tickets can only be allocated to an active chit group');
         }
 
-        $ticketNumber = isset($data['ticket_number']) && $data['ticket_number'] !== ''
-            ? (int) $data['ticket_number']
-            : $this->tickets->countForGroup($groupId) + 1;
+        $member = $this->members->find((int) $data['member_id']);
+        if (!$member) {
+            throw new InvalidArgumentException('Member not found');
+        }
+        if (!(int) $member['is_active']) {
+            throw new InvalidArgumentException('Cannot allocate a ticket to an inactive member');
+        }
+
+        if (isset($data['ticket_number']) && $data['ticket_number'] !== '') {
+            $ticketNumber = (int) $data['ticket_number'];
+        } else {
+            $ticketNumber = $this->tickets->nextAvailableTicketNumber($groupId, (int) $group['ticket_count']);
+            if ($ticketNumber === null) {
+                throw new InvalidArgumentException('All tickets in this group are already allocated');
+            }
+        }
 
         if ($ticketNumber < 1 || $ticketNumber > (int) $group['ticket_count']) {
             throw new InvalidArgumentException("Ticket number must be between 1 and {$group['ticket_count']}");

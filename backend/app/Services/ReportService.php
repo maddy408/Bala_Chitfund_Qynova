@@ -71,7 +71,9 @@ class ReportService
     {
         $where = ['1=1'];
         $params = [];
-        if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }
+        if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = (int) $f['group_id']; }
+        if (!empty($f['from_date'])) { $where[] = 'a.auction_date >= :from_date'; $params['from_date'] = $f['from_date']; }
+        if (!empty($f['to_date'])) { $where[] = 'a.auction_date <= :to_date'; $params['to_date'] = $f['to_date']; }
 
         $sql = 'SELECT g.name AS "Group", a.installment_number AS "Month #", a.auction_date AS "Date",
                        a.auction_type AS "Type", a.status AS "Status",
@@ -93,7 +95,9 @@ class ReportService
     {
         $where = ['1=1'];
         $params = [];
-        if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }
+        if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = (int) $f['group_id']; }
+        if (!empty($f['from_date'])) { $where[] = 'a.auction_date >= :from_date'; $params['from_date'] = $f['from_date']; }
+        if (!empty($f['to_date'])) { $where[] = 'a.auction_date <= :to_date'; $params['to_date'] = $f['to_date']; }
 
         $sql = 'SELECT g.name AS "Group", a.installment_number AS "Auction Month #",
                        gt.ticket_number AS "Ticket", m.name AS "Member", d.amount AS "Dividend Amount"
@@ -112,17 +116,26 @@ class ReportService
 
     private function prizes(array $f): array
     {
-        $sql = "SELECT g.name AS \"Group\", gt.ticket_number AS \"Ticket\", m.name AS \"Member\",
-                       p.amount AS \"Amount\", p.payment_mode AS \"Mode\", p.payment_date AS \"Date\",
-                       p.receipt_number AS \"Receipt No\", p.status AS \"Status\"
+        $where = ["p.payment_type = 'prize'"];
+        $params = [];
+        if (!empty($f['from_date'])) { $where[] = 'p.payment_date >= :from_date'; $params['from_date'] = $f['from_date']; }
+        if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
+        if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = (int) $f['group_id']; }
+        if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+
+        $sql = 'SELECT g.name AS "Group", gt.ticket_number AS "Ticket", m.name AS "Member",
+                       p.amount AS "Amount", p.payment_mode AS "Mode", p.payment_date AS "Date",
+                       p.receipt_number AS "Receipt No", p.status AS "Status"
                 FROM payments p
                 JOIN members m ON m.id = p.member_id
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 LEFT JOIN chit_groups g ON g.id = gt.group_id
-                WHERE p.payment_type = 'prize'
-                ORDER BY p.payment_date DESC";
+                WHERE ' . implode(' AND ', $where) . '
+                ORDER BY p.payment_date DESC, p.id DESC';
 
-        return Database::connection()->query($sql)->fetchAll();
+        $stmt = Database::connection()->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll();
     }
 
     private function paymentModeSummary(array $f): array
@@ -131,9 +144,11 @@ class ReportService
         $params = [];
         if (!empty($f['from_date'])) { $where[] = 'p.payment_date >= :from_date'; $params['from_date'] = $f['from_date']; }
         if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
+        if (!empty($f['group_id'])) { $where[] = 'gt.group_id = :group_id'; $params['group_id'] = (int) $f['group_id']; }
 
         $sql = 'SELECT p.payment_mode AS "Payment Mode", COUNT(*) AS "Transaction Count", SUM(p.amount) AS "Total Amount"
                 FROM payments p
+                LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 WHERE ' . implode(' AND ', $where) . '
                 GROUP BY p.payment_mode';
 

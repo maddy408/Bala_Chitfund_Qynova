@@ -44,10 +44,24 @@ class UserController extends Controller
     public function update(Request $request): void
     {
         $id = (int) $request->params['id'];
+        $existing = $this->users->findById($id);
+        if (!$existing) {
+            Response::error('User not found', 404);
+        }
+
         $data = $this->validate($request->body, [
             'name' => 'required|max:100',
             'role' => 'required|in:owner,staff',
+            'is_active' => 'in:0,1',
         ]);
+
+        if (isset($data['password']) && $data['password'] !== '' && strlen((string) $data['password']) < 6) {
+            Response::error('Validation failed', 422, ['password' => ['password must be at least 6 characters']]);
+        }
+
+        if ($id === (int) ($request->user['user_id'] ?? 0) && array_key_exists('is_active', $data) && !(int) $data['is_active']) {
+            Response::error('You cannot deactivate your own account', 422);
+        }
 
         $this->users->update($id, $data);
         Audit::log($request->user['user_id'] ?? null, 'update', 'user', $id);

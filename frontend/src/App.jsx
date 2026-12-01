@@ -27,6 +27,14 @@ export default function App() {
         }
       />
       <Route
+        path="/offline-receipts/:uuid"
+        element={
+          <ProtectedRoute>
+            <Receipt />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/"
         element={
           <ProtectedRoute>

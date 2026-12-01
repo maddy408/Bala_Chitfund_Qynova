@@ -39,8 +39,11 @@ export default function Auctions() {
                 <th>Date</th>
                 <th>Type</th>
                 <th>Status</th>
+                <th>Min Starting</th>
+                <th>Max Starting</th>
+                <th>Expected Discount</th>
                 <th>Winner</th>
-                <th>Discount</th>
+                <th>Actual Discount</th>
                 <th></th>
               </tr>
             </thead>
@@ -52,8 +55,11 @@ export default function Auctions() {
                   <td>{formatDate(a.auction_date)}</td>
                   <td>{a.auction_type}</td>
                   <td><span className="badge">{a.status}</span></td>
+                  <td>{a.min_starting_amount != null ? formatCurrency(a.min_starting_amount) : '-'}</td>
+                  <td>{a.max_starting_amount != null ? formatCurrency(a.max_starting_amount) : '-'}</td>
+                  <td>{a.expected_discount_amount != null ? formatCurrency(a.expected_discount_amount) : '-'}</td>
                   <td>{a.winning_member_name ? `${a.winning_member_name} #${a.winning_ticket_number}` : '-'}</td>
-                  <td>{a.discount_amount ? formatCurrency(a.discount_amount) : '-'}</td>
+                  <td>{a.discount_amount != null ? formatCurrency(a.discount_amount) : '-'}</td>
                   <td><Link to={`/auctions/${a.id}`}>Manage</Link></td>
                 </tr>
               ))}

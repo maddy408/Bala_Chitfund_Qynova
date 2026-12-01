@@ -27,8 +27,17 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       // Offline: queue it instead of failing — it syncs automatically once
       // the connection returns, using a client_uuid so retries can't duplicate it.
       if (err instanceof ApiError && err.status === 0) {
-        await queuePayment(body);
-        onSaved({ ...body, queued: true, amount: body.amount, receipt_number: null });
+        const entry = await queuePayment(body, {
+          member_name: installment.member_name,
+          member_code: installment.member_code || '',
+          member_phone: installment.member_phone,
+          group_name: installment.group_name,
+          group_code: installment.group_code,
+          ticket_number: installment.ticket_number,
+          installment_number: installment.installment_number,
+          due_date: installment.due_date,
+        });
+        onSaved({ ...body, queued: true, offline_uuid: entry.uuid, amount: body.amount, receipt_number: null });
         return;
       }
       setError(err.message || 'Failed to record payment');
@@ -56,6 +65,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
           <input
             type="number"
             step="0.01"
+            min="0.01"
             max={remaining}
             value={form.amount}
             onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}

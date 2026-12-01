@@ -39,6 +39,9 @@ class AuctionController extends Controller
             'installment_number' => 'required|integer',
             'auction_date' => 'required|date',
             'auction_type' => 'in:physical,online',
+            'min_starting_amount' => 'required|numeric',
+            'max_starting_amount' => 'required|numeric',
+            'expected_discount_amount' => 'numeric',
         ]);
 
         try {

@@ -44,6 +44,7 @@ export default function DisburseModal({ row, onClose, onSaved }) {
           <input
             type="number"
             step="0.01"
+            min="0.01"
             value={form.amount}
             onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
             required

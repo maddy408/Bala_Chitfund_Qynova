@@ -5,6 +5,7 @@ namespace App\Middleware;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Token;
+use App\Repositories\UserRepository;
 
 class AuthMiddleware
 {
@@ -18,10 +19,17 @@ class AuthMiddleware
 
         $payload = Token::verify($token);
 
-        if (!$payload) {
+        if (!$payload || empty($payload['user_id'])) {
             Response::error('Invalid or expired session', 401);
         }
 
+        $user = (new UserRepository())->findById((int) $payload['user_id']);
+        if (!$user || !(int) $user['is_active']) {
+            Response::error('Invalid or expired session', 401);
+        }
+
+        $payload['role'] = $user['role'];
+        $payload['name'] = $user['name'];
         $request->user = $payload;
     }
 }

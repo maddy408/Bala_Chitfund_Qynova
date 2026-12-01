@@ -48,12 +48,12 @@ export default function GroupFormModal({ onClose, onSaved }) {
         <Field label="Group Name *" value={form.name} onChange={(v) => set('name', v)} error={errors.name} />
 
         <div className="grid-2">
-          <Field label="Chit Value (₹) *" type="number" value={form.chit_value} onChange={(v) => set('chit_value', v)} error={errors.chit_value} />
-          <Field label="Ticket Count *" type="number" value={form.ticket_count} onChange={handleTicketCount} error={errors.ticket_count} />
-          <Field label="Duration (months) *" type="number" value={form.duration_months} onChange={(v) => set('duration_months', v)} error={errors.duration_months} />
-          <Field label="Monthly Installment (₹) *" type="number" value={form.monthly_installment} onChange={(v) => set('monthly_installment', v)} error={errors.monthly_installment} />
+          <Field label="Chit Value (₹) *" type="number" min="1" value={form.chit_value} onChange={(v) => set('chit_value', v)} error={errors.chit_value} />
+          <Field label="Ticket Count *" type="number" min="1" value={form.ticket_count} onChange={handleTicketCount} error={errors.ticket_count} />
+          <Field label="Duration (months) *" type="number" min="1" value={form.duration_months} onChange={(v) => set('duration_months', v)} error={errors.duration_months} />
+          <Field label="Monthly Installment (₹) *" type="number" min="1" value={form.monthly_installment} onChange={(v) => set('monthly_installment', v)} error={errors.monthly_installment} />
           <Field label="Start Date *" type="date" value={form.start_date} onChange={(v) => set('start_date', v)} error={errors.start_date} />
-          <Field label="Auction Day of Month" type="number" value={form.auction_day_of_month} onChange={(v) => set('auction_day_of_month', v)} />
+          <Field label="Auction Day of Month" type="number" min="1" max="31" value={form.auction_day_of_month} onChange={(v) => set('auction_day_of_month', v)} />
         </div>
 
         <Field label="Notes" value={form.notes} onChange={(v) => set('notes', v)} textarea />
@@ -66,14 +66,14 @@ export default function GroupFormModal({ onClose, onSaved }) {
   );
 }
 
-function Field({ label, value, onChange, error, textarea, type = 'text' }) {
+function Field({ label, value, onChange, error, textarea, type = 'text', min, max }) {
   return (
     <div className="field">
       <label>{label}</label>
       {textarea ? (
         <textarea rows={2} value={value || ''} onChange={(e) => onChange(e.target.value)} />
       ) : (
-        <input type={type} value={value || ''} onChange={(e) => onChange(e.target.value)} />
+        <input type={type} min={min} max={max} value={value || ''} onChange={(e) => onChange(e.target.value)} />
       )}
       {error && <div className="error">{error[0]}</div>}
     </div>

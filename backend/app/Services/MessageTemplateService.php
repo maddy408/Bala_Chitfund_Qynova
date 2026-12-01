@@ -205,7 +205,9 @@ class MessageTemplateService
     {
         $digits = preg_replace('/\D/', '', $phone);
         if (strlen($digits) === 10) {
-            $digits = '91' . $digits;
+            $configuredCode = preg_replace('/\D/', '', (string) $this->settings->get('default_country_code', '91'));
+            $countryCode = $configuredCode !== '' ? $configuredCode : '91';
+            $digits = $countryCode . $digits;
         }
         return 'https://wa.me/' . $digits . '?text=' . rawurlencode($text);
     }

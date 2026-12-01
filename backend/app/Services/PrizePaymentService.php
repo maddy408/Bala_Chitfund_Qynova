@@ -75,6 +75,18 @@ class PrizePaymentService
             throw new InvalidArgumentException('Prize has already been disbursed for this auction');
         }
 
+        $rawAmount = $data['amount'] ?? null;
+        $amount = ($rawAmount === null || $rawAmount === '')
+            ? round((float) $auction['prize_amount'], 2)
+            : round((float) $rawAmount, 2);
+
+        if ($amount <= 0) {
+            throw new InvalidArgumentException('Disbursement amount must be greater than zero');
+        }
+        if ($amount > (float) $auction['chit_value']) {
+            throw new InvalidArgumentException('Disbursement amount cannot exceed the chit value');
+        }
+
         $winningTicket = Database::connection()->prepare(
             'SELECT member_id FROM group_tickets WHERE id = :id'
         );
@@ -90,7 +102,7 @@ class PrizePaymentService
                 'member_id' => $memberId,
                 'group_ticket_id' => $auction['winning_ticket_id'],
                 'auction_id' => $auctionId,
-                'amount' => $data['amount'] ?? $auction['prize_amount'],
+                'amount' => $amount,
                 'payment_mode' => $data['payment_mode'],
                 'transaction_reference' => $data['transaction_reference'] ?? null,
                 'payment_date' => $data['payment_date'] ?? date('Y-m-d'),

@@ -27,10 +27,17 @@ async function tx(storeName, mode) {
   return db.transaction(storeName, mode).objectStore(storeName);
 }
 
+function wrapRequest(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function cachePut(key, data) {
   try {
     const store = await tx('cache', 'readwrite');
-    store.put({ key, data, cachedAt: Date.now() });
+    await wrapRequest(store.put({ key, data, cachedAt: Date.now() }));
   } catch {
     // IndexedDB unavailable (private browsing etc.) — offline viewing just won't work.
   }
@@ -39,11 +46,8 @@ export async function cachePut(key, data) {
 export async function cacheGet(key) {
   try {
     const store = await tx('cache', 'readonly');
-    return await new Promise((resolve) => {
-      const req = store.get(key);
-      req.onsuccess = () => resolve(req.result?.data ?? null);
-      req.onerror = () => resolve(null);
-    });
+    const result = await wrapRequest(store.get(key));
+    return result?.data ?? null;
   } catch {
     return null;
   }
@@ -51,21 +55,28 @@ export async function cacheGet(key) {
 
 export async function outboxAdd(entry) {
   const store = await tx('outbox', 'readwrite');
-  store.put(entry);
+  await wrapRequest(store.put(entry));
+}
+
+export async function outboxGet(uuid) {
+  const store = await tx('outbox', 'readonly');
+  const result = await wrapRequest(store.get(uuid));
+  return result ?? null;
 }
 
 export async function outboxAll() {
-  const store = await tx('outbox', 'readonly');
-  return new Promise((resolve) => {
-    const req = store.getAll();
-    req.onsuccess = () => resolve(req.result || []);
-    req.onerror = () => resolve([]);
-  });
+  try {
+    const store = await tx('outbox', 'readonly');
+    const rows = await wrapRequest(store.getAll());
+    return (rows || []).sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
+  } catch {
+    return [];
+  }
 }
 
 export async function outboxRemove(uuid) {
   const store = await tx('outbox', 'readwrite');
-  store.delete(uuid);
+  await wrapRequest(store.delete(uuid));
 }
 
 export async function outboxCount() {

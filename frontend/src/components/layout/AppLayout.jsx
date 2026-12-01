@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
-import { subscribePendingCount, syncOutbox } from '../../offline/sync';
+import { subscribeOutboxState, syncOutbox } from '../../offline/sync';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', end: true },
@@ -17,17 +17,26 @@ const NAV_ITEMS = [
 export default function AppLayout() {
   const { user, logout } = useAuth();
   const isOnline = useOnlineStatus();
-  const [pendingCount, setPendingCount] = useState(0);
+  const location = useLocation();
+  const [outboxState, setOutboxState] = useState({ pendingCount: 0, failedCount: 0 });
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = subscribePendingCount(setPendingCount);
+    const unsubscribe = subscribeOutboxState(({ pendingCount, failedCount }) => {
+      setOutboxState({ pendingCount, failedCount });
+    });
     if (isOnline) syncOutbox();
     return unsubscribe;
   }, [isOnline]);
 
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} />}
+      <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
         <div className="brand">Chit Fund Manager</div>
         <nav>
           {NAV_ITEMS.map((item) => (
@@ -39,16 +48,31 @@ export default function AppLayout() {
       </aside>
       <div className="main-content">
         <header className="topbar">
-          <span className={`status-pill ${isOnline ? '' : 'offline'}`}>
-            {isOnline ? 'Online' : 'Offline'}
-          </span>
-          {pendingCount > 0 && (
-            <span className="status-pill offline" style={{ marginLeft: 8 }}>
-              {pendingCount} Pending Sync
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary mobile-menu-btn"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Toggle navigation menu"
+            >
+              ☰ Menu
+            </button>
+            <span className={`status-pill ${isOnline ? '' : 'offline'}`}>
+              {isOnline ? 'Online' : 'Offline'}
             </span>
-          )}
-          <div>
-            <span style={{ marginRight: 16 }}>
+            {outboxState.pendingCount > 0 && (
+              <Link to="/collections" className="status-pill pending">
+                {outboxState.pendingCount} Pending Sync
+              </Link>
+            )}
+            {outboxState.failedCount > 0 && (
+              <Link to="/collections" className="status-pill offline">
+                {outboxState.failedCount} Failed / Needs Attention
+              </Link>
+            )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span>
               {user?.name} <span className="badge">{user?.role}</span>
             </span>
             <button className="btn btn-secondary" onClick={logout}>

@@ -55,8 +55,8 @@ class ChitGroupRepository
             'duration_months' => $data['duration_months'],
             'monthly_installment' => $data['monthly_installment'],
             'start_date' => $data['start_date'],
-            'auction_day_of_month' => $data['auction_day_of_month'] ?? null,
-            'commission_percent' => $data['commission_percent'] ?? 0,
+            'auction_day_of_month' => ($data['auction_day_of_month'] ?? '') === '' ? null : (int) $data['auction_day_of_month'],
+            'commission_percent' => ($data['commission_percent'] ?? '') === '' ? 0 : (float) $data['commission_percent'],
             'status' => 'active',
             'notes' => $data['notes'] ?? null,
             'created_by' => $createdBy,
@@ -72,7 +72,9 @@ class ChitGroupRepository
         foreach ($allowed as $field) {
             if (array_key_exists($field, $data)) {
                 $fields[] = "$field = :$field";
-                $params[$field] = $data[$field];
+                $params[$field] = ($field === 'auction_day_of_month' && $data[$field] === '')
+                    ? null
+                    : $data[$field];
             }
         }
         if (empty($fields)) {

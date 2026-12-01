@@ -52,15 +52,25 @@ class AuctionRepository
     public function create(array $data, ?int $createdBy): int
     {
         $stmt = Database::connection()->prepare(
-            'INSERT INTO auctions (group_id, installment_number, auction_date, auction_time, auction_type, status, notes, created_by, created_at, updated_at)
-             VALUES (:group_id, :installment_number, :auction_date, :auction_time, :auction_type, :status, :notes, :created_by, NOW(), NOW())'
+            'INSERT INTO auctions (
+                group_id, installment_number, auction_date, auction_time, auction_type,
+                min_starting_amount, max_starting_amount, expected_discount_amount,
+                status, notes, created_by, created_at, updated_at
+             ) VALUES (
+                :group_id, :installment_number, :auction_date, :auction_time, :auction_type,
+                :min_starting_amount, :max_starting_amount, :expected_discount_amount,
+                :status, :notes, :created_by, NOW(), NOW()
+             )'
         );
         $stmt->execute([
             'group_id' => $data['group_id'],
             'installment_number' => $data['installment_number'],
             'auction_date' => $data['auction_date'],
-            'auction_time' => $data['auction_time'] ?? null,
+            'auction_time' => ($data['auction_time'] ?? '') === '' ? null : $data['auction_time'],
             'auction_type' => $data['auction_type'] ?? 'physical',
+            'min_starting_amount' => $data['min_starting_amount'],
+            'max_starting_amount' => $data['max_starting_amount'],
+            'expected_discount_amount' => $data['expected_discount_amount'] ?? null,
             'status' => 'scheduled',
             'notes' => $data['notes'] ?? null,
             'created_by' => $createdBy,

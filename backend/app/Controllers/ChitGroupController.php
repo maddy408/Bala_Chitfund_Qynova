@@ -55,12 +55,15 @@ class ChitGroupController extends Controller
     {
         $data = $this->validate($request->body, [
             'name' => 'required|max:150',
+            'status' => 'in:active,completed,cancelled',
+            'auction_day_of_month' => 'integer',
         ]);
 
         try {
             $group = $this->service->update((int) $request->params['id'], $data, $request->user['user_id'] ?? null);
         } catch (InvalidArgumentException $e) {
-            Response::error($e->getMessage(), 404);
+            $code = str_contains($e->getMessage(), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
         }
 
         Response::success($group, 'Chit group updated');

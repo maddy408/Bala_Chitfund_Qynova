@@ -9,8 +9,18 @@ class CorsMiddleware
 {
     public static function apply(): void
     {
-        $origin = Env::get('CORS_ALLOWED_ORIGIN', '*');
-        header("Access-Control-Allow-Origin: $origin");
+        $configured = Env::get('CORS_ALLOWED_ORIGIN', '*');
+        if ($configured === '*') {
+            header('Access-Control-Allow-Origin: *');
+        } else {
+            $allowed = array_values(array_filter(array_map('trim', explode(',', $configured))));
+            $requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+            $origin = ($requestOrigin !== '' && in_array($requestOrigin, $allowed, true))
+                ? $requestOrigin
+                : ($allowed[0] ?? '*');
+            header("Access-Control-Allow-Origin: $origin");
+            header('Vary: Origin');
+        }
         header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
         header('Access-Control-Allow-Headers: Content-Type, Authorization');
         header('Access-Control-Allow-Credentials: true');

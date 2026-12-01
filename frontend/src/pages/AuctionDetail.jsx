@@ -75,9 +75,21 @@ export default function AuctionDetail() {
       <div className="stat-grid">
         <Stat label="Status" value={auction.status} />
         <Stat label="Chit Value" value={formatCurrency(auction.chit_value)} />
-        {auction.discount_amount && <Stat label="Discount" value={formatCurrency(auction.discount_amount)} />}
-        {auction.prize_amount && <Stat label="Prize Amount" value={formatCurrency(auction.prize_amount)} />}
-        {auction.dividend_per_ticket && <Stat label="Dividend / Ticket" value={formatCurrency(auction.dividend_per_ticket)} />}
+        <Stat
+          label="Min Starting Amount"
+          value={auction.min_starting_amount != null ? formatCurrency(auction.min_starting_amount) : '-'}
+        />
+        <Stat
+          label="Max Starting Amount"
+          value={auction.max_starting_amount != null ? formatCurrency(auction.max_starting_amount) : '-'}
+        />
+        <Stat
+          label="Expected Discount"
+          value={auction.expected_discount_amount != null ? formatCurrency(auction.expected_discount_amount) : '-'}
+        />
+        {auction.discount_amount != null && <Stat label="Actual Discount" value={formatCurrency(auction.discount_amount)} />}
+        {auction.prize_amount != null && <Stat label="Prize Amount" value={formatCurrency(auction.prize_amount)} />}
+        {auction.dividend_per_ticket != null && <Stat label="Dividend / Ticket" value={formatCurrency(auction.dividend_per_ticket)} />}
       </div>
 
       <div className="grid-2">
