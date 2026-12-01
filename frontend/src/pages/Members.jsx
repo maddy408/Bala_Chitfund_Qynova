@@ -11,6 +11,16 @@ import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { MembersIcon } from '../components/ThemeIcons';
 import { ChevronRightIcon, PencilIcon, TrashIcon, UserXIcon, UserCheckIcon } from '../components/ActionIcons';
 
+function getDeleteBlockedReason(member) {
+  if (member?.delete_blocked_reason) {
+    return member.delete_blocked_reason;
+  }
+  if (member?.has_active_participation) {
+    return 'Cannot permanently delete: member has active chit group participation or unpaid dues. Deactivate is available once active group participation and unpaid dues are settled.';
+  }
+  return 'Cannot permanently delete: member has chit, payment, auction, or dependent history. Deactivate the member instead.';
+}
+
 export default function Members() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -42,6 +52,7 @@ export default function Members() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
+  const [deleteBlockedNotice, setDeleteBlockedNotice] = useState(null);
   const [modalMember, setModalMember] = useState(undefined); // undefined = closed, null = new, object = edit
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'deactivate'|'activate', member }
 
@@ -55,6 +66,10 @@ export default function Members() {
       .then(({ data, fromCache, cachedAt }) => {
         if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
           setPage(data.pagination.total_pages);
+          return;
+        }
+        if (data.pagination?.total_pages === 0 && page > 1) {
+          setPage(1);
           return;
         }
         setItems(data.items || []);
@@ -79,10 +94,12 @@ export default function Members() {
     const { type, member } = confirmAction;
     if (type === 'delete') {
       await api.delete(`/members/${member.id}`, { reason });
-      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was deleted.`);
+      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was permanently deleted.`);
+      setDeleteBlockedNotice(null);
     } else if (type === 'deactivate') {
       await api.post(`/members/${member.id}/deactivate`, { reason });
       setBannerSuccess(`Member "${member.name}" (${member.member_code}) was deactivated.`);
+      setDeleteBlockedNotice(null);
     } else if (type === 'activate') {
       await api.post(`/members/${member.id}/activate`, { reason });
       setBannerSuccess(`Member "${member.name}" (${member.member_code}) was activated.`);
@@ -129,6 +146,38 @@ export default function Members() {
       <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
+      {deleteBlockedNotice && (
+        <div
+          className="banner-warning"
+          role="status"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+        >
+          <span>
+            <strong>
+              {deleteBlockedNotice.member.name} ({deleteBlockedNotice.member.member_code})
+            </strong>{' '}
+            — {deleteBlockedNotice.reason}
+          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            {deleteBlockedNotice.member.can_deactivate && (
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-outline"
+                onClick={() => setConfirmAction({ type: 'deactivate', member: deleteBlockedNotice.member })}
+              >
+                Deactivate Instead
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              onClick={() => setDeleteBlockedNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="card">
         {loading ? (
@@ -151,6 +200,7 @@ export default function Members() {
               <tbody>
                 {items.map((m) => {
                   const isActive = Boolean(Number(m.is_active));
+                  const deleteBlockedReason = m.can_delete ? '' : getDeleteBlockedReason(m);
                   return (
                     <tr
                       key={m.id}
@@ -187,19 +237,41 @@ export default function Members() {
                           >
                             <PencilIcon />
                           </button>
-                          {isOwner && m.can_delete && (
-                            <button
-                              type="button"
-                              className="icon-btn icon-btn-danger"
-                              title="Delete"
-                              aria-label={`Delete ${m.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmAction({ type: 'delete', member: m });
-                              }}
-                            >
-                              <TrashIcon />
-                            </button>
+                          {isOwner && (
+                            m.can_delete ? (
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn-danger"
+                                title="Delete"
+                                aria-label={`Delete ${m.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteBlockedNotice(null);
+                                  setConfirmAction({ type: 'delete', member: m });
+                                }}
+                              >
+                                <TrashIcon />
+                              </button>
+                            ) : (
+                              <span
+                                className="icon-btn-disabled-wrap"
+                                title={deleteBlockedReason}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteBlockedNotice({ member: m, reason: deleteBlockedReason });
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn-danger"
+                                  disabled
+                                  title={deleteBlockedReason}
+                                  aria-label={`Delete ${m.name} unavailable: ${deleteBlockedReason}`}
+                                >
+                                  <TrashIcon />
+                                </button>
+                              </span>
+                            )
                           )}
                           {isOwner && !m.can_delete && m.can_deactivate && (
                             <button

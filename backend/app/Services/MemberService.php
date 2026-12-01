@@ -2,9 +2,12 @@
 
 namespace App\Services;
 
+use App\Config\Database;
 use App\Helpers\Audit;
 use App\Repositories\MemberRepository;
 use InvalidArgumentException;
+use PDOException;
+use Throwable;
 
 class MemberService
 {
@@ -124,23 +127,57 @@ class MemberService
 
     public function delete(int $id, ?int $userId, string $reason = ''): void
     {
-        $member = $this->members->find($id);
-        if (!$member) {
-            throw new InvalidArgumentException('Member not found');
-        }
-        if ($member['has_active_participation']) {
-            throw new InvalidArgumentException('Cannot delete member because they have active chit group participation or unpaid dues.');
-        }
-        if ($member['has_financial_history']) {
-            throw new InvalidArgumentException('Cannot permanently delete member because they have chit or payment history. Deactivate the member instead.');
-        }
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
 
-        $this->members->delete($id);
-        Audit::log($userId, 'delete', 'member', $id, [
-            'member_code' => $member['member_code'],
-            'name' => $member['name'],
-            'reason' => trim($reason) !== '' ? trim($reason) : 'Removed unused member record',
-        ]);
+        try {
+            $member = $this->members->findForDelete($pdo, $id);
+            if (!$member) {
+                throw new InvalidArgumentException('Member not found');
+            }
+            if (!empty($member['has_active_participation'])) {
+                throw new InvalidArgumentException(
+                    $member['delete_blocked_reason']
+                    ?? 'Cannot delete member because they have active chit group participation or unpaid dues.'
+                );
+            }
+            if (!empty($member['has_dependent_records']) || !empty($member['has_financial_history']) || empty($member['can_delete'])) {
+                throw new InvalidArgumentException(
+                    $member['delete_blocked_reason']
+                    ?? 'Cannot permanently delete member because they have chit, payment, auction, or dependent history. Deactivate the member instead.'
+                );
+            }
+
+            if (!$this->members->deleteWithPdo($pdo, $id)) {
+                throw new InvalidArgumentException('Member not found');
+            }
+
+            Audit::log($userId, 'delete', 'member', $id, [
+                'member_code' => $member['member_code'],
+                'name' => $member['name'],
+                'reason' => trim($reason) !== '' ? trim($reason) : 'Removed unused member record',
+            ]);
+
+            $pdo->commit();
+        } catch (InvalidArgumentException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            if ((string) $e->getCode() === '23000' || str_contains(strtolower($e->getMessage()), 'constraint')) {
+                throw new InvalidArgumentException('Cannot permanently delete member because dependent records exist. Deactivate the member instead.');
+            }
+            throw $e;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     public function deactivate(int $id, ?int $userId, string $reason = ''): array

@@ -157,7 +157,7 @@ class MemberController extends Controller
         try {
             $this->service->delete((int) $request->params['id'], $request->user['user_id'] ?? null, $reason);
         } catch (InvalidArgumentException $e) {
-            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            $code = strtolower($e->getMessage()) === 'member not found' ? 404 : 422;
             Response::error($e->getMessage(), $code);
         }
 

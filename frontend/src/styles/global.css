@@ -2325,6 +2325,15 @@ tbody tr.clickable-row:focus-visible {
   cursor: not-allowed;
 }
 
+.icon-btn-disabled-wrap {
+  display: inline-flex;
+  cursor: not-allowed;
+}
+
+.icon-btn-disabled-wrap > button:disabled {
+  pointer-events: none;
+}
+
 .row-chevron {
   display: inline-flex;
   align-items: center;

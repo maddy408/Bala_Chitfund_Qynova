@@ -46,6 +46,7 @@ export default function MemberLedger() {
   const [whatsAppPayment, setWhatsAppPayment] = useState(null);
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
+  const [deleteBlockedNotice, setDeleteBlockedNotice] = useState('');
   const [confirmAction, setConfirmAction] = useState(null);
 
   const queryStr = buildQuery();
@@ -120,6 +121,12 @@ export default function MemberLedger() {
   if (!member) return <div className="empty-state">Loading...</div>;
 
   const isActive = Boolean(Number(member.is_active));
+  const deleteBlockedReason = member.can_delete
+    ? ''
+    : member.delete_blocked_reason ||
+      (member.has_active_participation
+        ? 'Cannot permanently delete: member has active chit group participation or unpaid dues.'
+        : 'Cannot permanently delete: member has chit, payment, auction, or dependent history. Deactivate the member instead.');
 
   return (
     <div>
@@ -136,14 +143,32 @@ export default function MemberLedger() {
           </h2>
         </div>
         <div className="table-actions">
-          {isOwner && member.can_delete && (
-            <button
-              type="button"
-              className="btn btn-danger-outline"
-              onClick={() => setConfirmAction({ type: 'delete_member' })}
-            >
-              Delete Member
-            </button>
+          {isOwner && (
+            member.can_delete ? (
+              <button
+                type="button"
+                className="btn btn-danger-outline"
+                onClick={() => setConfirmAction({ type: 'delete_member' })}
+              >
+                Delete Member
+              </button>
+            ) : (
+              <span
+                className="icon-btn-disabled-wrap"
+                title={deleteBlockedReason}
+                onClick={() => setDeleteBlockedNotice(deleteBlockedReason)}
+              >
+                <button
+                  type="button"
+                  className="btn btn-danger-outline"
+                  disabled
+                  title={deleteBlockedReason}
+                  aria-label={`Delete ${member.name} unavailable: ${deleteBlockedReason}`}
+                >
+                  Delete Member
+                </button>
+              </span>
+            )
           )}
           {isOwner && !member.can_delete && member.can_deactivate && (
             <button
@@ -172,6 +197,22 @@ export default function MemberLedger() {
       <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
+      {deleteBlockedNotice && (
+        <div
+          className="banner-warning"
+          role="status"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+        >
+          <span>{deleteBlockedNotice}</span>
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            onClick={() => setDeleteBlockedNotice('')}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="card" style={{ marginBottom: 16 }}>
         <strong>{member.member_code}</strong> · {member.phone} {member.email ? `· ${member.email}` : ''}

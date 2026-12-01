@@ -124,6 +124,22 @@ class MemberRepository
         return $this->attachFlags([$row])[0];
     }
 
+    /**
+     * Loads a member row inside an active transaction with a row lock (MySQL)
+     * and computes fresh dependency flags on that same connection.
+     */
+    public function findForDelete(PDO $pdo, int $id): ?array
+    {
+        $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $pdo->prepare("SELECT * FROM members WHERE id = :id$lock");
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return null;
+        }
+        return $this->attachFlags([$row], $pdo)[0];
+    }
+
     public function findByPhone(string $phone): ?array
     {
         $normalized = trim($phone);
@@ -249,27 +265,32 @@ class MemberRepository
 
     public function delete(int $id): void
     {
-        Database::connection()
-            ->prepare('DELETE FROM members WHERE id = :id')
-            ->execute(['id' => $id]);
+        $this->deleteWithPdo(Database::connection(), $id);
+    }
+
+    public function deleteWithPdo(PDO $pdo, int $id): bool
+    {
+        $stmt = $pdo->prepare('DELETE FROM members WHERE id = :id');
+        $stmt->execute(['id' => $id]);
+        return $stmt->rowCount() > 0;
     }
 
     /**
-     * Attaches participation and financial history counts plus can_delete / can_deactivate flags.
+     * Attaches participation and dependent-record counts plus can_delete / can_deactivate flags.
      */
-    private function attachFlags(array $rows): array
+    private function attachFlags(array $rows, ?PDO $pdo = null): array
     {
         if (empty($rows)) {
             return $rows;
         }
 
-        $pdo = Database::connection();
+        $pdo = $pdo ?? Database::connection();
         $ids = array_values(array_unique(array_map(fn ($r) => (int) $r['id'], $rows)));
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
 
-        $fetchMap = function (string $sql) use ($pdo, $ids): array {
+        $fetchMap = function (string $sql, ?array $bindIds = null) use ($pdo, $ids): array {
             $stmt = $pdo->prepare($sql);
-            $stmt->execute($ids);
+            $stmt->execute($bindIds ?? $ids);
             $map = [];
             foreach ($stmt->fetchAll() as $row) {
                 $map[(int) $row['member_id']] = (int) $row['cnt'];
@@ -277,9 +298,82 @@ class MemberRepository
             return $map;
         };
 
-        $tickets = $fetchMap("SELECT member_id, COUNT(*) AS cnt FROM group_tickets WHERE member_id IN ($placeholders) GROUP BY member_id");
-        $payments = $fetchMap("SELECT member_id, COUNT(*) AS cnt FROM payments WHERE member_id IN ($placeholders) GROUP BY member_id");
-        $bids = $fetchMap("SELECT gt.member_id, COUNT(*) AS cnt FROM auction_bids b JOIN group_tickets gt ON gt.id = b.group_ticket_id WHERE gt.member_id IN ($placeholders) GROUP BY gt.member_id");
+        $tickets = $fetchMap(
+            "SELECT member_id, COUNT(*) AS cnt FROM group_tickets WHERE member_id IN ($placeholders) GROUP BY member_id"
+        );
+        $installments = $fetchMap(
+            "SELECT gt.member_id, COUNT(*) AS cnt
+             FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             WHERE gt.member_id IN ($placeholders)
+             GROUP BY gt.member_id"
+        );
+        $payments = $fetchMap(
+            "SELECT member_id, COUNT(*) AS cnt
+             FROM (
+                 SELECT p.id, p.member_id
+                 FROM payments p
+                 WHERE p.member_id IN ($placeholders)
+                 UNION
+                 SELECT p.id, gt.member_id
+                 FROM payments p
+                 JOIN group_tickets gt ON gt.id = p.group_ticket_id
+                 WHERE gt.member_id IN ($placeholders)
+             ) member_payments
+             GROUP BY member_id",
+            array_merge($ids, $ids)
+        );
+        $prizePayments = $fetchMap(
+            "SELECT member_id, COUNT(*) AS cnt
+             FROM (
+                 SELECT p.id, p.member_id
+                 FROM payments p
+                 WHERE p.payment_type = 'prize' AND p.member_id IN ($placeholders)
+                 UNION
+                 SELECT p.id, gt.member_id
+                 FROM payments p
+                 JOIN group_tickets gt ON gt.id = p.group_ticket_id
+                 WHERE p.payment_type = 'prize' AND gt.member_id IN ($placeholders)
+             ) member_prize_payments
+             GROUP BY member_id",
+            array_merge($ids, $ids)
+        );
+        $bids = $fetchMap(
+            "SELECT gt.member_id, COUNT(*) AS cnt
+             FROM auction_bids b
+             JOIN group_tickets gt ON gt.id = b.group_ticket_id
+             WHERE gt.member_id IN ($placeholders)
+             GROUP BY gt.member_id"
+        );
+        $auctionWins = $fetchMap(
+            "SELECT gt.member_id, COUNT(*) AS cnt
+             FROM auctions a
+             JOIN group_tickets gt ON gt.id = a.winning_ticket_id
+             WHERE gt.member_id IN ($placeholders)
+             GROUP BY gt.member_id"
+        );
+        $dividends = $fetchMap(
+            "SELECT gt.member_id, COUNT(*) AS cnt
+             FROM dividends d
+             JOIN group_tickets gt ON gt.id = d.group_ticket_id
+             WHERE gt.member_id IN ($placeholders)
+             GROUP BY gt.member_id"
+        );
+        $messageLogs = $fetchMap(
+            "SELECT member_id, COUNT(*) AS cnt
+             FROM (
+                 SELECT ml.id, ml.member_id
+                 FROM message_logs ml
+                 WHERE ml.member_id IN ($placeholders)
+                 UNION
+                 SELECT ml.id, gt.member_id
+                 FROM message_logs ml
+                 JOIN group_tickets gt ON gt.id = ml.group_ticket_id
+                 WHERE gt.member_id IN ($placeholders)
+             ) member_messages
+             GROUP BY member_id",
+            array_merge($ids, $ids)
+        );
         $activeTickets = $fetchMap(
             "SELECT gt.member_id, COUNT(*) AS cnt
              FROM group_tickets gt
@@ -310,27 +404,101 @@ class MemberRepository
         foreach ($rows as &$row) {
             $id = (int) $row['id'];
             $tCount = $tickets[$id] ?? 0;
+            $iCount = $installments[$id] ?? 0;
             $pCount = $payments[$id] ?? 0;
+            $ppCount = $prizePayments[$id] ?? 0;
             $bCount = $bids[$id] ?? 0;
+            $winCount = $auctionWins[$id] ?? 0;
+            $dCount = $dividends[$id] ?? 0;
+            $msgCount = $messageLogs[$id] ?? 0;
             $aCount = $activeTickets[$id] ?? 0;
             $uCount = $unpaidInstallments[$id] ?? 0;
             $wCount = $undisbursedWins[$id] ?? 0;
 
-            $hasHistory = ($tCount > 0 || $pCount > 0 || $bCount > 0);
+            $hasFinancialHistory = ($tCount > 0 || $iCount > 0 || $pCount > 0 || $bCount > 0 || $winCount > 0 || $dCount > 0);
+            $hasDependentRecords = ($hasFinancialHistory || $msgCount > 0);
             $hasActiveParticipation = ($aCount > 0 || $uCount > 0 || $wCount > 0);
             $isActive = (bool) (int) ($row['is_active'] ?? 1);
+            $canDelete = !$hasDependentRecords;
+            $canDeactivate = $isActive && !$hasActiveParticipation;
 
             $row['tickets_count'] = $tCount;
+            $row['installments_count'] = $iCount;
             $row['payments_count'] = $pCount;
+            $row['prize_payments_count'] = $ppCount;
+            $row['auction_bids_count'] = $bCount;
+            $row['auction_wins_count'] = $winCount;
+            $row['dividends_count'] = $dCount;
+            $row['message_logs_count'] = $msgCount;
             $row['active_tickets_count'] = $aCount;
             $row['unpaid_installments_count'] = $uCount;
-            $row['has_financial_history'] = $hasHistory;
+            $row['has_financial_history'] = $hasFinancialHistory;
+            $row['has_dependent_records'] = $hasDependentRecords;
             $row['has_active_participation'] = $hasActiveParticipation;
-            $row['can_delete'] = !$hasHistory;
-            $row['can_deactivate'] = $isActive && !$hasActiveParticipation;
+            $row['can_delete'] = $canDelete;
+            $row['can_deactivate'] = $canDeactivate;
+            $row['delete_blocked_reason'] = $canDelete
+                ? null
+                : $this->buildDeleteBlockedReason([
+                    'tickets' => $tCount,
+                    'installments' => $iCount,
+                    'payments' => $pCount,
+                    'prize_payments' => $ppCount,
+                    'auction_bids' => $bCount,
+                    'auction_wins' => $winCount,
+                    'dividends' => $dCount,
+                    'message_logs' => $msgCount,
+                ], $canDeactivate, $isActive);
         }
 
         return $rows;
+    }
+
+    private function buildDeleteBlockedReason(array $counts, bool $canDeactivate, bool $isActive): string
+    {
+        $parts = [];
+        $plural = fn (int $n, string $singular, string $pluralForm): string =>
+            $n . ' ' . ($n === 1 ? $singular : $pluralForm);
+
+        if ($counts['tickets'] > 0) {
+            $parts[] = $plural($counts['tickets'], 'chit ticket', 'chit tickets');
+        }
+        if ($counts['installments'] > 0) {
+            $parts[] = $plural($counts['installments'], 'installment', 'installments');
+        }
+        if ($counts['payments'] > 0) {
+            $collectionCount = max(0, $counts['payments'] - $counts['prize_payments']);
+            if ($counts['prize_payments'] > 0 && $collectionCount > 0) {
+                $parts[] = $plural($collectionCount, 'collection payment', 'collection payments');
+                $parts[] = $plural($counts['prize_payments'], 'prize payment', 'prize payments');
+            } elseif ($counts['prize_payments'] > 0) {
+                $parts[] = $plural($counts['prize_payments'], 'prize payment', 'prize payments');
+            } else {
+                $parts[] = $plural($counts['payments'], 'payment', 'payments');
+            }
+        }
+        if ($counts['auction_bids'] > 0) {
+            $parts[] = $plural($counts['auction_bids'], 'auction bid', 'auction bids');
+        }
+        if ($counts['auction_wins'] > 0) {
+            $parts[] = $plural($counts['auction_wins'], 'auction win', 'auction wins');
+        }
+        if ($counts['dividends'] > 0) {
+            $parts[] = $plural($counts['dividends'], 'dividend record', 'dividend records');
+        }
+        if ($counts['message_logs'] > 0) {
+            $parts[] = $plural($counts['message_logs'], 'message log', 'message logs');
+        }
+
+        $summary = empty($parts) ? 'dependent records' : implode(', ', $parts);
+
+        if ($canDeactivate) {
+            return "Cannot permanently delete: member has {$summary}. Deactivate the member instead.";
+        }
+        if ($isActive) {
+            return "Cannot permanently delete: member has {$summary}. Deactivate is available once active group participation and unpaid dues are settled.";
+        }
+        return "Cannot permanently delete: member has {$summary}. Their record is deactivated to preserve history.";
     }
 
     public function findByClientUuid(string $uuid): ?array
