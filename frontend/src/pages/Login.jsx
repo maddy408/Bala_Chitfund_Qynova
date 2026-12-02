@@ -27,7 +27,7 @@ export default function Login() {
 
   return (
     <div className="login-wrap">
-      <form className="login-card compact-form" onSubmit={handleSubmit}>
+      <form className="login-card login-form" onSubmit={handleSubmit}>
         <h1>{companyName}</h1>
         <p className="subtitle">Sign in with your staff account</p>
 
@@ -53,7 +53,7 @@ export default function Login() {
           />
         </div>
 
-        <button className="btn btn-block" style={{ marginTop: 4 }} type="submit" disabled={submitting}>
+        <button className="btn btn-block" type="submit" disabled={submitting}>
           {submitting ? 'Signing in...' : 'Sign In'}
         </button>
       </form>
