@@ -28,7 +28,7 @@ class PrizePaymentController extends Controller
         ], 'finalized_at', 'DESC');
 
         $workflowStatus = trim((string) $request->input('workflow_status', ''));
-        if ($workflowStatus !== '' && !in_array($workflowStatus, ['pending_approval', 'approved_pending_disbursement', 'disbursed', 'all'], true)) {
+        if ($workflowStatus !== '' && !in_array($workflowStatus, ['pending_approval', 'approved_pending_disbursement', 'partially_paid', 'disbursed', 'all'], true)) {
             $workflowStatus = '';
         }
 

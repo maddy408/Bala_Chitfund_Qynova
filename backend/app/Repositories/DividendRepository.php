@@ -59,14 +59,23 @@ class DividendRepository
         }
 
         $sql = "SELECT d.id, d.auction_id, d.group_ticket_id, d.amount,
-                       gt.ticket_number, m.name AS member_name, m.member_code
+                       gt.ticket_number, gt.member_id, m.name AS member_name, m.member_code,
+                       ms.member_ticket_count, ms.member_total_dividend
                 FROM dividends d
                 JOIN group_tickets gt ON gt.id = d.group_ticket_id
                 JOIN members m ON m.id = gt.member_id
+                JOIN (
+                    SELECT gt2.member_id, COUNT(*) AS member_ticket_count, SUM(d2.amount) AS member_total_dividend
+                    FROM dividends d2
+                    JOIN group_tickets gt2 ON gt2.id = d2.group_ticket_id
+                    WHERE d2.auction_id = :auction_id_sub
+                    GROUP BY gt2.member_id
+                ) ms ON ms.member_id = gt.member_id
                 $whereSql
                 ORDER BY $sortExpr $sortDir, d.id ASC
                 LIMIT :limit OFFSET :offset";
 
+        $params['auction_id_sub'] = $auctionId;
         $stmt = $pdo->prepare($sql);
         Paginator::bindAndExecute($stmt, $params, $limit, $offset);
 

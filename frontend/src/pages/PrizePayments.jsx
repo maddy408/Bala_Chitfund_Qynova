@@ -15,8 +15,16 @@ import { BanknoteIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon, XCircleIcon
 
 const STATUS_LABEL = {
   pending_approval: 'Pending Owner Approval',
-  approved_pending_disbursement: 'Approved — Awaiting Disbursement',
-  disbursed: 'Disbursed',
+  approved_pending_disbursement: 'Pending',
+  partially_paid: 'Partially Paid',
+  disbursed: 'Fully Paid',
+};
+
+const STATUS_BADGE = {
+  pending_approval: 'badge badge-neutral',
+  approved_pending_disbursement: 'badge badge-warning',
+  partially_paid: 'badge badge-warning',
+  disbursed: 'badge badge-success',
 };
 
 export default function PrizePayments() {
@@ -51,8 +59,9 @@ export default function PrizePayments() {
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [busyId, setBusyId] = useState(null);
   const [disburseRow, setDisburseRow] = useState(null);
-  const [notifyRow, setNotifyRow] = useState(null);
-  const [confirmAction, setConfirmAction] = useState(null); // { type: 'revoke_approval'|'reverse_disbursement', row }
+  const [notifyContext, setNotifyContext] = useState(null);
+  const [expandedRows, setExpandedRows] = useState({});
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'revoke_approval'|'reverse_disbursement', row, payment? }
 
   const queryStr = buildQuery();
 
@@ -95,16 +104,36 @@ export default function PrizePayments() {
 
   async function executeConfirm(reason) {
     if (!confirmAction) return;
-    const { type, row } = confirmAction;
+    const { type, row, payment } = confirmAction;
     if (type === 'revoke_approval') {
       await api.post(`/prize-payments/${row.id}/revoke-approval`, { reason });
       setBannerSuccess(`Prize approval for ${row.winning_member_name} (${row.group_name} #${row.winning_ticket_number}) was revoked.`);
     } else if (type === 'reverse_disbursement') {
-      await api.post(`/payments/${row.payment_id}/reverse`, { reason });
-      setBannerSuccess(`Prize disbursement ${row.receipt_number || ''} (${formatCurrency(row.paid_amount ?? row.prize_amount)}) was reversed.`);
+      const targetPaymentId = payment?.id ?? row.payment_id;
+      const targetReceipt = payment?.receipt_number ?? row.receipt_number ?? '';
+      const targetAmount = payment?.amount ?? row.last_paid_amount ?? row.paid_amount ?? row.prize_amount;
+      await api.post(`/payments/${targetPaymentId}/reverse`, { reason });
+      setBannerSuccess(`Prize disbursement ${targetReceipt} (${formatCurrency(targetAmount)}) was reversed.`);
     }
     setConfirmAction(null);
     load();
+  }
+
+  function toggleExpanded(auctionId) {
+    setExpandedRows((prev) => ({ ...prev, [auctionId]: !prev[auctionId] }));
+  }
+
+  function openWhatsAppForPayment(row, payment) {
+    const isFullyPaid = Number(row.remaining_balance ?? 0) <= 0;
+    const isLatest = payment && row.payment_id && Number(payment.id) === Number(row.payment_id);
+    const useFullTemplate = isFullyPaid && (!payment || isLatest);
+    setNotifyContext({
+      auctionId: row.id,
+      paymentId: payment?.id ?? row.payment_id ?? null,
+      memberId: row.winning_member_id,
+      groupTicketId: row.winning_ticket_id,
+      templateKey: useFullTemplate ? 'prize_notification' : 'prize_partial_notification',
+    });
   }
 
   return (
@@ -133,8 +162,9 @@ export default function PrizePayments() {
             <select value={filters.workflow_status} onChange={(e) => setFilter('workflow_status', e.target.value)}>
               <option value="">All Statuses</option>
               <option value="pending_approval">Pending Owner Approval</option>
-              <option value="approved_pending_disbursement">Approved — Awaiting Disbursement</option>
-              <option value="disbursed">Disbursed</option>
+              <option value="approved_pending_disbursement">Pending (Approved)</option>
+              <option value="partially_paid">Partially Paid</option>
+              <option value="disbursed">Fully Paid</option>
             </select>
           </div>
           <div className="field list-toolbar-filter">
@@ -166,93 +196,214 @@ export default function PrizePayments() {
                 <tr>
                   <SortableTh label="Group / Ticket" column="group_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <SortableTh label="Winner" column="winning_member_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Prize Amount" column="prize_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label="Prize / Balance" column="prize_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <th>Status</th>
-                  <th>Receipt</th>
+                  <th>Payments</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id}>
-                    <td>{r.group_name} ({r.group_code}) #{r.winning_ticket_number}</td>
-                    <td>{r.winning_member_name} ({r.winning_member_phone})</td>
-                    <td>{formatCurrency(r.prize_amount)}</td>
-                    <td><span className="badge">{STATUS_LABEL[r.workflow_status]}</span></td>
-                    <td>{r.receipt_number || '-'}</td>
-                    <td>
-                      {r.workflow_status === 'pending_approval' && (
-                        user.role === 'owner' ? (
-                          <button className="btn" disabled={busyId === r.id} onClick={() => handleApprove(r)}>
-                            Approve
-                          </button>
-                        ) : (
-                          <span style={{ color: 'var(--color-muted)', fontSize: 13 }}>Needs owner</span>
-                        )
-                      )}
-                      {r.workflow_status === 'approved_pending_disbursement' && (
-                        <div className="row-actions">
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Disburse Prize"
-                            aria-label="Disburse Prize"
-                            onClick={() => setDisburseRow(r)}
-                          >
-                            <BanknoteIcon />
-                          </button>
-                          {user.role === 'owner' && (
-                            <button
-                              type="button"
-                              className="icon-btn icon-btn-danger"
-                              title="Revoke Approval"
-                              aria-label="Revoke Approval"
-                              onClick={() => setConfirmAction({ type: 'revoke_approval', row: r })}
-                            >
-                              <XCircleIcon />
-                            </button>
+                {rows.map((r) => {
+                  const payments = Array.isArray(r.payments) ? r.payments : [];
+                  const isExpanded = Boolean(expandedRows[r.id]);
+                  const paidAmount = Number(r.paid_amount ?? 0);
+                  const remainingBalance = Number(r.remaining_balance ?? Math.max(0, Number(r.prize_amount || 0) - paidAmount));
+
+                  return (
+                    <>
+                      <tr key={r.id}>
+                        <td>{r.group_name} ({r.group_code}) #{r.winning_ticket_number}</td>
+                        <td>{r.winning_member_name} ({r.winning_member_phone})</td>
+                        <td>
+                          <div><strong>{formatCurrency(r.prize_amount)}</strong></div>
+                          <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>
+                            Paid: {formatCurrency(paidAmount)} · Bal: <strong>{formatCurrency(remainingBalance)}</strong>
+                          </div>
+                        </td>
+                        <td>
+                          <span className={STATUS_BADGE[r.workflow_status] || 'badge'}>
+                            {STATUS_LABEL[r.workflow_status] || r.workflow_status}
+                          </span>
+                        </td>
+                        <td>
+                          {payments.length === 0 ? (
+                            '-'
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span>{r.receipt_number || `${payments.length} payment(s)`}</span>
+                              <button
+                                type="button"
+                                className="btn-link"
+                                style={{ fontSize: 12, padding: 0, textAlign: 'left', background: 'none', border: 'none', color: 'var(--color-primary)', cursor: 'pointer' }}
+                                onClick={() => toggleExpanded(r.id)}
+                              >
+                                {isExpanded ? 'Hide' : 'View'} {payments.length} {payments.length === 1 ? 'transaction' : 'transactions'}
+                              </button>
+                            </div>
                           )}
-                        </div>
-                      )}
-                      {r.workflow_status === 'disbursed' && (
-                        <div className="row-actions">
-                          <span>{formatDate(r.payment_date)} · {r.payment_mode}</span>
-                          {r.payment_id && (
-                            <Link
-                              className="icon-btn"
-                              title="Receipt"
-                              aria-label="View Receipt"
-                              to={`/payments/${r.payment_id}/receipt`}
-                              target="_blank"
-                            >
-                              <PrinterIcon />
-                            </Link>
+                        </td>
+                        <td>
+                          {r.workflow_status === 'pending_approval' && (
+                            user.role === 'owner' ? (
+                              <button className="btn" disabled={busyId === r.id} onClick={() => handleApprove(r)}>
+                                Approve
+                              </button>
+                            ) : (
+                              <span style={{ color: 'var(--color-muted)', fontSize: 13 }}>Needs owner</span>
+                            )
                           )}
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Send WhatsApp Message"
-                            aria-label="Send WhatsApp Message"
-                            onClick={() => setNotifyRow(r)}
-                          >
-                            <WhatsAppLogoIcon />
-                          </button>
-                          {user.role === 'owner' && r.payment_id && r.group_status !== 'completed' && (
-                            <button
-                              type="button"
-                              className="icon-btn icon-btn-danger"
-                              title="Reverse Disbursement"
-                              aria-label="Reverse Disbursement"
-                              onClick={() => setConfirmAction({ type: 'reverse_disbursement', row: r })}
-                            >
-                              <RotateCcwIcon />
-                            </button>
+                          {(r.workflow_status === 'approved_pending_disbursement' || r.workflow_status === 'partially_paid') && (
+                            <div className="row-actions">
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title={r.workflow_status === 'partially_paid' ? 'Disburse Remaining / Partial Prize' : 'Disburse Prize'}
+                                aria-label="Disburse Prize"
+                                onClick={() => setDisburseRow(r)}
+                              >
+                                <BanknoteIcon />
+                              </button>
+                              {r.payment_id && (
+                                <>
+                                  <Link
+                                    className="icon-btn"
+                                    title="Latest Receipt"
+                                    aria-label="View Latest Receipt"
+                                    to={`/payments/${r.payment_id}/receipt`}
+                                    target="_blank"
+                                  >
+                                    <PrinterIcon />
+                                  </Link>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    title="Send WhatsApp Message"
+                                    aria-label="Send WhatsApp Message"
+                                    onClick={() => openWhatsAppForPayment(r, payments[payments.length - 1])}
+                                  >
+                                    <WhatsAppLogoIcon />
+                                  </button>
+                                </>
+                              )}
+                              {r.workflow_status === 'approved_pending_disbursement' && user.role === 'owner' && (
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn-danger"
+                                  title="Revoke Approval"
+                                  aria-label="Revoke Approval"
+                                  onClick={() => setConfirmAction({ type: 'revoke_approval', row: r })}
+                                >
+                                  <XCircleIcon />
+                                </button>
+                              )}
+                            </div>
                           )}
-                        </div>
+                          {r.workflow_status === 'disbursed' && (
+                            <div className="row-actions">
+                              <span>{formatDate(r.payment_date)} · {r.payment_mode}</span>
+                              {r.payment_id && (
+                                <Link
+                                  className="icon-btn"
+                                  title="Latest Receipt"
+                                  aria-label="View Receipt"
+                                  to={`/payments/${r.payment_id}/receipt`}
+                                  target="_blank"
+                                >
+                                  <PrinterIcon />
+                                </Link>
+                              )}
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Send WhatsApp Message"
+                                aria-label="Send WhatsApp Message"
+                                onClick={() => openWhatsAppForPayment(r, payments[payments.length - 1])}
+                              >
+                                <WhatsAppLogoIcon />
+                              </button>
+                              {user.role === 'owner' && r.payment_id && payments.length === 1 && r.group_status !== 'completed' && (
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn-danger"
+                                  title="Reverse Disbursement"
+                                  aria-label="Reverse Disbursement"
+                                  onClick={() => setConfirmAction({ type: 'reverse_disbursement', row: r, payment: payments[0] })}
+                                >
+                                  <RotateCcwIcon />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                      {isExpanded && payments.length > 0 && (
+                        <tr key={`${r.id}-history`} style={{ background: 'var(--color-surface-subtle, #f8fafc)' }}>
+                          <td colSpan={6} style={{ padding: '10px 16px' }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
+                              Disbursement History — Computed Prize: {formatCurrency(r.prize_amount)} | Total Paid: {formatCurrency(paidAmount)} | Remaining Balance: {formatCurrency(remainingBalance)}
+                            </div>
+                            <table style={{ width: '100%', fontSize: 12.5 }}>
+                              <thead>
+                                <tr>
+                                  <th>Receipt #</th>
+                                  <th>Date</th>
+                                  <th>Mode</th>
+                                  <th>Reference</th>
+                                  <th>Amount Disbursed</th>
+                                  <th></th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {payments.map((p) => (
+                                  <tr key={p.id}>
+                                    <td>{p.receipt_number || `#${p.id}`}</td>
+                                    <td>{formatDate(p.payment_date)}</td>
+                                    <td>{p.payment_mode}</td>
+                                    <td>{p.transaction_reference || '-'}</td>
+                                    <td><strong>{formatCurrency(p.amount)}</strong></td>
+                                    <td>
+                                      <div className="row-actions">
+                                        <Link
+                                          className="icon-btn"
+                                          title="View Receipt"
+                                          aria-label="View Receipt"
+                                          to={`/payments/${p.id}/receipt`}
+                                          target="_blank"
+                                        >
+                                          <PrinterIcon />
+                                        </Link>
+                                        <button
+                                          type="button"
+                                          className="icon-btn"
+                                          title="Send WhatsApp Notification"
+                                          aria-label="Send WhatsApp Notification"
+                                          onClick={() => openWhatsAppForPayment(r, p)}
+                                        >
+                                          <WhatsAppLogoIcon />
+                                        </button>
+                                        {user.role === 'owner' && r.group_status !== 'completed' && (
+                                          <button
+                                            type="button"
+                                            className="icon-btn icon-btn-danger"
+                                            title="Reverse This Disbursement"
+                                            aria-label="Reverse This Disbursement"
+                                            onClick={() => setConfirmAction({ type: 'reverse_disbursement', row: r, payment: p })}
+                                          >
+                                            <RotateCcwIcon />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                  </tr>
-                ))}
+                    </>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -273,22 +424,28 @@ export default function PrizePayments() {
         <DisburseModal
           row={disburseRow}
           onClose={() => setDisburseRow(null)}
-          onSaved={() => {
+          onSaved={(payment) => {
             const disbursed = disburseRow;
             setDisburseRow(null);
             load();
-            setNotifyRow(disbursed);
+            setNotifyContext({
+              auctionId: disbursed.id,
+              paymentId: payment?.id ?? null,
+              memberId: disbursed.winning_member_id,
+              groupTicketId: disbursed.winning_ticket_id,
+              templateKey: payment?.is_fully_paid ? 'prize_notification' : 'prize_partial_notification',
+            });
           }}
         />
       )}
 
-      {notifyRow && (
+      {notifyContext && (
         <WhatsAppModal
-          templateKey="prize_notification"
-          context={{ auction_id: notifyRow.id }}
-          memberId={notifyRow.winning_member_id}
-          groupTicketId={notifyRow.winning_ticket_id}
-          onClose={() => setNotifyRow(null)}
+          templateKey={notifyContext.templateKey}
+          context={{ auction_id: notifyContext.auctionId, payment_id: notifyContext.paymentId }}
+          memberId={notifyContext.memberId}
+          groupTicketId={notifyContext.groupTicketId}
+          onClose={() => setNotifyContext(null)}
         />
       )}
 
@@ -298,7 +455,7 @@ export default function PrizePayments() {
           message={
             confirmAction.type === 'revoke_approval'
               ? `Revoke owner approval for ${confirmAction.row.winning_member_name} (${confirmAction.row.group_name} #${confirmAction.row.winning_ticket_number}, ${formatCurrency(confirmAction.row.prize_amount)})?`
-              : `Reverse prize disbursement ${confirmAction.row.receipt_number || ''} of ${formatCurrency(confirmAction.row.paid_amount ?? confirmAction.row.prize_amount)} for ${confirmAction.row.winning_member_name}? The payment will be marked cancelled and the auction will return to awaiting disbursement.`
+              : `Reverse prize disbursement ${confirmAction.payment?.receipt_number || confirmAction.row.receipt_number || ''} of ${formatCurrency(confirmAction.payment?.amount ?? confirmAction.row.last_paid_amount ?? confirmAction.row.paid_amount ?? confirmAction.row.prize_amount)} for ${confirmAction.row.winning_member_name}? The payment will be marked cancelled and the remaining prize balance will be updated.`
           }
           confirmLabel={confirmAction.type === 'revoke_approval' ? 'Revoke Approval' : 'Reverse Disbursement'}
           requireReason={confirmAction.type === 'reverse_disbursement'}

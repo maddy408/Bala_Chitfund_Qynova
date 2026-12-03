@@ -66,11 +66,27 @@ class AuctionRepository
             return ['data' => [], 'total' => 0];
         }
 
-        $sql = "SELECT a.id, a.group_id, a.installment_number, a.auction_date, a.auction_time, a.auction_type,
+        $sequenceExpr = "CASE
+            WHEN a.status = 'cancelled' THEN NULL
+            ELSE (
+                SELECT COUNT(*)
+                FROM auctions a2
+                WHERE a2.group_id = a.group_id
+                  AND a2.status != 'cancelled'
+                  AND (
+                      a2.installment_number < a.installment_number
+                      OR (a2.installment_number = a.installment_number AND a2.id <= a.id)
+                  )
+            )
+        END";
+
+        $sql = "SELECT a.id, a.group_id, a.installment_number, $sequenceExpr AS auction_sequence_number,
+                       a.auction_date, a.auction_time, a.auction_type,
                        a.min_starting_amount, a.max_starting_amount, a.expected_discount_amount,
                        a.status, a.winning_ticket_id, a.discount_amount, a.dividend_per_ticket, a.prize_amount,
                        a.finalized_at, a.created_at,
                        g.name AS group_name, g.group_code, g.status AS group_status,
+                       g.duration_months AS group_duration_months,
                        gt.ticket_number AS winning_ticket_number, m.name AS winning_member_name
                 FROM auctions a
                 JOIN chit_groups g ON g.id = a.group_id
@@ -83,7 +99,14 @@ class AuctionRepository
         $stmt = $pdo->prepare($sql);
         Paginator::bindAndExecute($stmt, $params, $limit, $offset);
 
-        return ['data' => $this->attachFlags($stmt->fetchAll()), 'total' => $total];
+        $rows = array_map(function (array $row): array {
+            $row['auction_sequence_number'] = $row['auction_sequence_number'] !== null
+                ? (int) $row['auction_sequence_number']
+                : null;
+            return $row;
+        }, $stmt->fetchAll());
+
+        return ['data' => $this->attachFlags($rows), 'total' => $total];
     }
 
     public function list(?int $groupId): array
@@ -95,30 +118,89 @@ class AuctionRepository
     public function find(int $id): ?array
     {
         $stmt = Database::connection()->prepare(
-            'SELECT a.*, g.name AS group_name, g.group_code, g.chit_value, g.ticket_count, g.status AS group_status,
+            "SELECT a.*,
+                    CASE
+                        WHEN a.status = 'cancelled' THEN NULL
+                        ELSE (
+                            SELECT COUNT(*)
+                            FROM auctions a2
+                            WHERE a2.group_id = a.group_id
+                              AND a2.status != 'cancelled'
+                              AND (
+                                  a2.installment_number < a.installment_number
+                                  OR (a2.installment_number = a.installment_number AND a2.id <= a.id)
+                              )
+                        )
+                    END AS auction_sequence_number,
+                    g.name AS group_name, g.group_code, g.chit_value, g.ticket_count, g.status AS group_status,
+                    g.monthly_installment, g.start_date AS group_start_date, g.duration_months AS group_duration_months,
+                    g.winner_extra_monthly_amount AS group_winner_extra_monthly_amount,
+                    g.winner_extra_effective_date AS group_winner_extra_effective_date,
                     m.id AS winning_member_id, m.name AS winning_member_name, m.phone AS winning_member_phone,
                     gt.ticket_number AS winning_ticket_number
              FROM auctions a
              JOIN chit_groups g ON g.id = a.group_id
              LEFT JOIN group_tickets gt ON gt.id = a.winning_ticket_id
              LEFT JOIN members m ON m.id = gt.member_id
-             WHERE a.id = :id'
+             WHERE a.id = :id"
         );
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch();
         if (!$row) {
             return null;
         }
+        $row['auction_sequence_number'] = $row['auction_sequence_number'] !== null
+            ? (int) $row['auction_sequence_number']
+            : null;
+        $groupExtra = round((float) ($row['group_winner_extra_monthly_amount'] ?? 0), 2);
+        $row['applicable_winner_extra_amount'] = $groupExtra > 0 ? $groupExtra : 0.0;
+
+        $monthNumber = (int) ($row['auction_sequence_number'] ?? $row['installment_number'] ?? 0);
+        if (!empty($row['group_start_date']) && $monthNumber >= 1) {
+            $baseMonth = new \DateTimeImmutable(substr((string) $row['group_start_date'], 0, 7) . '-01');
+            $row['auction_month_label'] = $baseMonth->modify('+' . ($monthNumber - 1) . ' months')->format('F Y');
+        } elseif (!empty($row['auction_date'])) {
+            $row['auction_month_label'] = (new \DateTimeImmutable((string) $row['auction_date']))->format('F Y');
+        } else {
+            $row['auction_month_label'] = null;
+        }
+
         return $this->attachFlags([$row])[0];
     }
 
-    public function isInstallmentNumberUsed(int $groupId, int $installmentNumber): bool
+    public function isInstallmentNumberUsed(int $groupId, int $installmentNumber, ?int $excludeAuctionId = null): bool
+    {
+        $sql = "SELECT COUNT(*) FROM auctions WHERE group_id = :group_id AND installment_number = :n AND status != 'cancelled'";
+        $params = ['group_id' => $groupId, 'n' => $installmentNumber];
+        if ($excludeAuctionId !== null) {
+            $sql .= ' AND id != :exclude_id';
+            $params['exclude_id'] = $excludeAuctionId;
+        }
+        $stmt = Database::connection()->prepare($sql);
+        $stmt->execute($params);
+        return ((int) $stmt->fetchColumn()) > 0;
+    }
+
+    /**
+     * Returns the next sequential month/installment number for a specific chit group,
+     * ignoring other groups and cancelled/deleted auctions.
+     */
+    public function nextInstallmentNumber(int $groupId): int
     {
         $stmt = Database::connection()->prepare(
-            'SELECT COUNT(*) FROM auctions WHERE group_id = :group_id AND installment_number = :n'
+            "SELECT installment_number FROM auctions WHERE group_id = :group_id AND status != 'cancelled' ORDER BY installment_number ASC"
         );
-        $stmt->execute(['group_id' => $groupId, 'n' => $installmentNumber]);
-        return ((int) $stmt->fetchColumn()) > 0;
+        $stmt->execute(['group_id' => $groupId]);
+        $used = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+        $candidate = 1;
+        foreach ($used as $num) {
+            if ($num === $candidate) {
+                $candidate++;
+            } elseif ($num > $candidate) {
+                break;
+            }
+        }
+        return $candidate;
     }
 
     public function create(array $data, ?int $createdBy): int
@@ -186,6 +268,7 @@ class AuctionRepository
                 discount_amount = :discount_amount,
                 dividend_per_ticket = :dividend_per_ticket,
                 prize_amount = :prize_amount,
+                winner_extra_monthly_amount = :winner_extra_monthly_amount,
                 status = 'completed',
                 finalized_at = NOW(),
                 finalized_by = :finalized_by,
@@ -197,6 +280,7 @@ class AuctionRepository
             'discount_amount' => $data['discount_amount'],
             'dividend_per_ticket' => $data['dividend_per_ticket'],
             'prize_amount' => $data['prize_amount'],
+            'winner_extra_monthly_amount' => $data['winner_extra_monthly_amount'] ?? 0.0,
             'finalized_by' => $userId,
             'id' => $auctionId,
         ]);
@@ -223,13 +307,16 @@ class AuctionRepository
         $workflowStatus = trim((string) ($filters['workflow_status'] ?? ''));
         $needsPaymentJoinForCount = false;
         if ($workflowStatus === 'disbursed') {
-            $where[] = "p.status = 'completed'";
+            $where[] = 'COALESCE(ps.total_paid, 0) > 0 AND ROUND(a.prize_amount - COALESCE(ps.total_paid, 0), 2) <= 0';
+            $needsPaymentJoinForCount = true;
+        } elseif ($workflowStatus === 'partially_paid') {
+            $where[] = 'COALESCE(ps.total_paid, 0) > 0 AND ROUND(a.prize_amount - COALESCE(ps.total_paid, 0), 2) > 0';
             $needsPaymentJoinForCount = true;
         } elseif ($workflowStatus === 'approved_pending_disbursement') {
-            $where[] = "(p.status IS NULL OR p.status != 'completed') AND a.prize_approved_at IS NOT NULL";
+            $where[] = 'COALESCE(ps.total_paid, 0) <= 0 AND a.prize_approved_at IS NOT NULL';
             $needsPaymentJoinForCount = true;
         } elseif ($workflowStatus === 'pending_approval') {
-            $where[] = "(p.status IS NULL OR p.status != 'completed') AND a.prize_approved_at IS NULL";
+            $where[] = 'COALESCE(ps.total_paid, 0) <= 0 AND a.prize_approved_at IS NULL';
             $needsPaymentJoinForCount = true;
         }
 
@@ -237,25 +324,36 @@ class AuctionRepository
         $needsFullJoinForCount = false;
         if ($search !== '') {
             $like = "%$search%";
-            $where[] = '(g.name LIKE :s1 OR g.group_code LIKE :s2 OR m.name LIKE :s3 OR m.phone LIKE :s4 OR p.receipt_number LIKE :s5)';
+            $where[] = "(g.name LIKE :s1 OR g.group_code LIKE :s2 OR m.name LIKE :s3 OR m.phone LIKE :s4 OR EXISTS (SELECT 1 FROM payments sp WHERE sp.auction_id = a.id AND sp.payment_type = 'prize' AND sp.status != 'cancelled' AND sp.receipt_number LIKE :s5))";
             $params['s1'] = $like;
             $params['s2'] = $like;
             $params['s3'] = $like;
             $params['s4'] = $like;
             $params['s5'] = $like;
-            $needsPaymentJoinForCount = true;
             $needsFullJoinForCount = true;
         }
+
+        $prizeSummarySql = "LEFT JOIN (
+                                SELECT auction_id,
+                                       SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS total_paid,
+                                       COUNT(CASE WHEN status = 'completed' THEN 1 END) AS payment_count,
+                                       MAX(CASE WHEN status = 'completed' THEN id END) AS latest_payment_id
+                                FROM payments
+                                WHERE payment_type = 'prize' AND status != 'cancelled'
+                                GROUP BY auction_id
+                            ) ps ON ps.auction_id = a.id";
 
         $whereSql = 'WHERE ' . implode(' AND ', $where);
         $countJoins = '';
         if ($needsFullJoinForCount) {
             $countJoins = "JOIN chit_groups g ON g.id = a.group_id
                            JOIN group_tickets gt ON gt.id = a.winning_ticket_id
-                           JOIN members m ON m.id = gt.member_id
-                           LEFT JOIN payments p ON p.auction_id = a.id AND p.payment_type = 'prize' AND p.status != 'cancelled'";
+                           JOIN members m ON m.id = gt.member_id";
+            if ($needsPaymentJoinForCount) {
+                $countJoins .= "\n                           $prizeSummarySql";
+            }
         } elseif ($needsPaymentJoinForCount) {
-            $countJoins = "LEFT JOIN payments p ON p.auction_id = a.id AND p.payment_type = 'prize' AND p.status != 'cancelled'";
+            $countJoins = $prizeSummarySql;
         }
 
         $countStmt = $pdo->prepare("SELECT COUNT(*) FROM auctions a $countJoins $whereSql");
@@ -271,13 +369,16 @@ class AuctionRepository
                        g.name AS group_name, g.group_code, g.status AS group_status,
                        gt.ticket_number AS winning_ticket_number,
                        m.id AS winning_member_id, m.name AS winning_member_name, m.phone AS winning_member_phone,
-                       p.id AS payment_id, p.status AS payment_status, p.amount AS paid_amount,
-                       p.payment_mode, p.payment_date, p.receipt_number
+                       COALESCE(ps.total_paid, 0) AS paid_amount,
+                       COALESCE(ps.payment_count, 0) AS payment_count,
+                       lp.id AS payment_id, lp.status AS payment_status, lp.amount AS last_paid_amount,
+                       lp.payment_mode, lp.payment_date, lp.receipt_number
                 FROM auctions a
                 JOIN chit_groups g ON g.id = a.group_id
                 JOIN group_tickets gt ON gt.id = a.winning_ticket_id
                 JOIN members m ON m.id = gt.member_id
-                LEFT JOIN payments p ON p.auction_id = a.id AND p.payment_type = 'prize' AND p.status != 'cancelled'
+                $prizeSummarySql
+                LEFT JOIN payments lp ON lp.id = ps.latest_payment_id
                 $whereSql
                 ORDER BY $sortExpr $sortDir, a.id DESC
                 LIMIT :limit OFFSET :offset";
@@ -295,13 +396,24 @@ class AuctionRepository
                        g.name AS group_name, g.group_code, g.status AS group_status,
                        gt.ticket_number AS winning_ticket_number,
                        m.id AS winning_member_id, m.name AS winning_member_name, m.phone AS winning_member_phone,
-                       p.id AS payment_id, p.status AS payment_status, p.amount AS paid_amount,
-                       p.payment_mode, p.payment_date, p.receipt_number
+                       COALESCE(ps.total_paid, 0) AS paid_amount,
+                       COALESCE(ps.payment_count, 0) AS payment_count,
+                       lp.id AS payment_id, lp.status AS payment_status, lp.amount AS last_paid_amount,
+                       lp.payment_mode, lp.payment_date, lp.receipt_number
                 FROM auctions a
                 JOIN chit_groups g ON g.id = a.group_id
                 JOIN group_tickets gt ON gt.id = a.winning_ticket_id
                 JOIN members m ON m.id = gt.member_id
-                LEFT JOIN payments p ON p.auction_id = a.id AND p.payment_type = 'prize' AND p.status != 'cancelled'
+                LEFT JOIN (
+                    SELECT auction_id,
+                           SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END) AS total_paid,
+                           COUNT(CASE WHEN status = 'completed' THEN 1 END) AS payment_count,
+                           MAX(CASE WHEN status = 'completed' THEN id END) AS latest_payment_id
+                    FROM payments
+                    WHERE payment_type = 'prize' AND status != 'cancelled'
+                    GROUP BY auction_id
+                ) ps ON ps.auction_id = a.id
+                LEFT JOIN payments lp ON lp.id = ps.latest_payment_id
                 WHERE a.id = :id AND a.status = 'completed'
                 LIMIT 1";
         $stmt = Database::connection()->prepare($sql);

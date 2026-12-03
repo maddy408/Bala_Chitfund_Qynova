@@ -9,6 +9,7 @@ use App\Repositories\AuctionRepository;
 use App\Repositories\ChitGroupRepository;
 use App\Repositories\DividendRepository;
 use App\Repositories\GroupTicketRepository;
+use App\Repositories\InstallmentRepository;
 use InvalidArgumentException;
 
 class AuctionService
@@ -19,6 +20,7 @@ class AuctionService
         private DividendRepository $dividends = new DividendRepository(),
         private ChitGroupRepository $groups = new ChitGroupRepository(),
         private GroupTicketRepository $tickets = new GroupTicketRepository(),
+        private InstallmentRepository $installments = new InstallmentRepository(),
     ) {
     }
 
@@ -90,7 +92,11 @@ class AuctionService
             throw new InvalidArgumentException('Auctions can only be scheduled for an active chit group');
         }
 
-        $installmentNumber = (int) $data['installment_number'];
+        $installmentNumber = (isset($data['installment_number']) && $data['installment_number'] !== '' && $data['installment_number'] !== null)
+            ? (int) $data['installment_number']
+            : $this->auctions->nextInstallmentNumber((int) $data['group_id']);
+        $data['installment_number'] = $installmentNumber;
+
         if ($installmentNumber < 1 || $installmentNumber > (int) $group['duration_months']) {
             throw new InvalidArgumentException("Installment number must be between 1 and {$group['duration_months']}");
         }
@@ -143,7 +149,7 @@ class AuctionService
         if ($group && ($installmentNumber < 1 || $installmentNumber > (int) $group['duration_months'])) {
             throw new InvalidArgumentException("Installment number must be between 1 and {$group['duration_months']}");
         }
-        if ($installmentNumber !== (int) $auction['installment_number'] && $this->auctions->isInstallmentNumberUsed((int) $auction['group_id'], $installmentNumber)) {
+        if ($installmentNumber !== (int) $auction['installment_number'] && $this->auctions->isInstallmentNumberUsed((int) $auction['group_id'], $installmentNumber, $id)) {
             throw new InvalidArgumentException("An auction for installment #$installmentNumber already exists in this group");
         }
 
@@ -312,8 +318,14 @@ class AuctionService
         $dividendPerTicket = round($discountAmount / $ticketCount, 2);
         $prizeAmount = round((float) $auction['chit_value'] - $discountAmount, 2);
 
+        $group = $this->groups->find((int) $auction['group_id']);
+        $configuredExtra = round((float) ($group['winner_extra_monthly_amount'] ?? 0), 2);
+        $winnerExtraAmount = $configuredExtra > 0 ? $configuredExtra : 0.0;
+        $completionDate = date('Y-m-d');
+
         $pdo = Database::connection();
         $pdo->beginTransaction();
+        $adjustedInstallments = 0;
 
         try {
             $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
@@ -331,9 +343,20 @@ class AuctionService
                 'discount_amount' => $discountAmount,
                 'dividend_per_ticket' => $dividendPerTicket,
                 'prize_amount' => $prizeAmount,
+                'winner_extra_monthly_amount' => $winnerExtraAmount,
             ], (int) $userId);
 
             $this->tickets->markWon($pdo, $winningTicket['id'], $auctionId);
+
+            if ($winnerExtraAmount > 0) {
+                $adjustedInstallments = $this->installments->applyWinnerExtraAmount(
+                    $pdo,
+                    (int) $winningTicket['id'],
+                    (int) $auction['installment_number'],
+                    $winnerExtraAmount,
+                    $completionDate
+                );
+            }
 
             // Rule: the discount is split equally across every allocated ticket in
             // the group, including the winner's — a member with multiple tickets
@@ -353,6 +376,8 @@ class AuctionService
             'discount_amount' => $discountAmount,
             'dividend_per_ticket' => $dividendPerTicket,
             'prize_amount' => $prizeAmount,
+            'winner_extra_monthly_amount' => $winnerExtraAmount,
+            'adjusted_installments' => $adjustedInstallments,
         ]);
 
         return $this->find($auctionId);
@@ -419,6 +444,13 @@ class AuctionService
         $pdo->beginTransaction();
         try {
             if (!empty($auction['winning_ticket_id'])) {
+                if ((float) ($auction['winner_extra_monthly_amount'] ?? 0) > 0) {
+                    $this->installments->reverseWinnerExtraAmount(
+                        $pdo,
+                        (int) $auction['winning_ticket_id'],
+                        (int) $auction['installment_number']
+                    );
+                }
                 $this->tickets->resetWin($pdo, (int) $auction['winning_ticket_id']);
             }
             $this->bids->clearWinnerForAuction($pdo, $id);

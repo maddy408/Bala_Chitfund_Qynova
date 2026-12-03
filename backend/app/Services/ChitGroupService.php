@@ -65,9 +65,17 @@ class ChitGroupService
                 throw new InvalidArgumentException('Auction day of month must be between 1 and 31');
             }
         }
+
         if (isset($data['commission_percent']) && (float) $data['commission_percent'] < 0) {
             throw new InvalidArgumentException('Commission percent cannot be negative');
         }
+
+        $winnerExtra = ($data['winner_extra_monthly_amount'] ?? '') === '' ? 0.0 : round((float) $data['winner_extra_monthly_amount'], 2);
+        if ($winnerExtra < 0) {
+            throw new InvalidArgumentException('Extra monthly amount for auction winner cannot be negative');
+        }
+        $data['winner_extra_monthly_amount'] = $winnerExtra;
+        $data['winner_extra_effective_date'] = null;
 
         if ($monthlyInstallment * $durationMonths > $chitValue * 1.5) {
             // Sanity guard only - not a hard business rule, just catches obvious data-entry mistakes.
@@ -131,7 +139,7 @@ class ChitGroupService
 
     /**
      * Validates optional initial member-ticket assignments for a new group.
-     * Prevents duplicate members, duplicate ticket numbers, and out-of-range tickets.
+     * Supports multiple tickets per member while preventing duplicate ticket numbers and out-of-range tickets.
      */
     private function validateInitialAssignments(mixed $rawAssignments, int $ticketCount): array
     {
@@ -145,7 +153,7 @@ class ChitGroupService
             throw new InvalidArgumentException("Cannot assign more than {$ticketCount} ticket(s) to this group.");
         }
 
-        $seenMembers = [];
+        $memberCache = [];
         $usedNumbers = [];
         $pendingAutoAssign = [];
         $normalized = [];
@@ -158,17 +166,16 @@ class ChitGroupService
             if ($memberId <= 0) {
                 throw new InvalidArgumentException('Invalid member selected at row ' . ($idx + 1));
             }
-            if (isset($seenMembers[$memberId])) {
-                throw new InvalidArgumentException('Duplicate member selection is not allowed when creating a group.');
+            if (!isset($memberCache[$memberId])) {
+                $member = $this->members->find($memberId);
+                if (!$member) {
+                    throw new InvalidArgumentException("Member #{$memberId} not found");
+                }
+                if (!(int) $member['is_active']) {
+                    throw new InvalidArgumentException("Cannot allocate a ticket to inactive member {$member['name']}");
+                }
+                $memberCache[$memberId] = $member;
             }
-            $member = $this->members->find($memberId);
-            if (!$member) {
-                throw new InvalidArgumentException("Member #{$memberId} not found");
-            }
-            if (!(int) $member['is_active']) {
-                throw new InvalidArgumentException("Cannot allocate a ticket to inactive member {$member['name']}");
-            }
-            $seenMembers[$memberId] = true;
 
             $rawTicket = $item['ticket_number'] ?? null;
             if ($rawTicket !== null && $rawTicket !== '') {
@@ -240,40 +247,93 @@ class ChitGroupService
             }
         }
 
-        $hasFinancialHistory = ((int) ($group['completed_auctions_count'] ?? 0)) > 0
-            || ((int) ($group['active_payments_count'] ?? 0)) > 0;
+        if (array_key_exists('winner_extra_monthly_amount', $data)) {
+            $newExtra = ($data['winner_extra_monthly_amount'] === '' || $data['winner_extra_monthly_amount'] === null)
+                ? 0.0
+                : round((float) $data['winner_extra_monthly_amount'], 2);
+            if ($newExtra < 0) {
+                throw new InvalidArgumentException('Extra monthly amount for auction winner cannot be negative');
+            }
+            $data['winner_extra_monthly_amount'] = $newExtra;
+        }
+        $data['winner_extra_effective_date'] = null;
+
         $allocatedTickets = (int) ($group['allocated_tickets'] ?? 0);
 
         if ($allocatedTickets > 0 && isset($data['ticket_count']) && (int) $data['ticket_count'] < $allocatedTickets) {
             throw new InvalidArgumentException("Ticket count cannot be less than already allocated tickets ({$allocatedTickets}).");
         }
 
-        if ($hasFinancialHistory) {
-            $immutable = ['chit_value', 'ticket_count', 'duration_months', 'monthly_installment', 'start_date'];
-            foreach ($immutable as $field) {
-                if (!isset($data[$field])) {
-                    continue;
-                }
-                $changed = match ($field) {
-                    'chit_value', 'monthly_installment' => round((float) $data[$field], 2) !== round((float) $group[$field], 2),
-                    'ticket_count', 'duration_months' => (int) $data[$field] !== (int) $group[$field],
-                    default => (string) $data[$field] !== (string) $group[$field],
-                };
-                if ($changed) {
-                    throw new InvalidArgumentException('Cannot modify core financial terms (chit value, ticket count, duration, installment, or start date) because this group already has payments or completed auctions.');
-                }
+        $newDuration = isset($data['duration_months']) ? (int) $data['duration_months'] : (int) $group['duration_months'];
+        $newInstallment = isset($data['monthly_installment']) ? (float) $data['monthly_installment'] : (float) $group['monthly_installment'];
+        $newStartDate = isset($data['start_date']) ? (string) $data['start_date'] : (string) $group['start_date'];
+
+        $scheduleChanged = $allocatedTickets > 0 && (
+            $newDuration !== (int) $group['duration_months']
+            || round($newInstallment, 2) !== round((float) $group['monthly_installment'], 2)
+            || $newStartDate !== (string) $group['start_date']
+        );
+
+        $pdo = Database::connection();
+
+        if ($newDuration < (int) $group['duration_months']) {
+            $maxAuctionStmt = $pdo->prepare(
+                "SELECT COALESCE(MAX(installment_number), 0) FROM auctions WHERE group_id = :group_id AND status != 'cancelled'"
+            );
+            $maxAuctionStmt->execute(['group_id' => $id]);
+            $maxAuctionInst = (int) $maxAuctionStmt->fetchColumn();
+            if ($maxAuctionInst > $newDuration) {
+                throw new InvalidArgumentException("Duration cannot be less than existing auction installment #{$maxAuctionInst}.");
             }
-        } elseif ($allocatedTickets > 0) {
-            $scheduleFields = ['duration_months', 'monthly_installment', 'start_date'];
-            foreach ($scheduleFields as $field) {
-                if (isset($data[$field]) && (string) $data[$field] !== (string) $group[$field]) {
-                    throw new InvalidArgumentException('Cannot modify duration, monthly installment, or start date after tickets have been allocated.');
+
+            if ($allocatedTickets > 0) {
+                $maxPaidRefStmt = $pdo->prepare(
+                    'SELECT COALESCE(MAX(i.installment_number), 0)
+                     FROM installments i
+                     JOIN group_tickets gt ON gt.id = i.group_ticket_id
+                     WHERE gt.group_id = :group_id
+                       AND (i.paid_amount > 0 OR EXISTS (SELECT 1 FROM payments p WHERE p.installment_id = i.id))'
+                );
+                $maxPaidRefStmt->execute(['group_id' => $id]);
+                $maxRef = (int) $maxPaidRefStmt->fetchColumn();
+                if ($maxRef > $newDuration) {
+                    throw new InvalidArgumentException("Cannot reduce duration below installment #{$maxRef} because payment history references it.");
                 }
             }
         }
 
-        $this->groups->update($id, $data);
-        Audit::log($userId, 'update', 'chit_group', $id);
+        if ($scheduleChanged) {
+            $maxCompletedStmt = $pdo->prepare(
+                "SELECT COALESCE(MAX(installment_number), 0) FROM auctions WHERE group_id = :group_id AND status = 'completed'"
+            );
+            $maxCompletedStmt->execute(['group_id' => $id]);
+            $minFutureInstallment = (int) $maxCompletedStmt->fetchColumn();
+
+            $pdo->beginTransaction();
+            try {
+                $this->groups->update($id, $data);
+                $this->installments->syncScheduleForGroup(
+                    $pdo,
+                    $id,
+                    $newDuration,
+                    $newInstallment,
+                    $newStartDate,
+                    $minFutureInstallment
+                );
+                $pdo->commit();
+            } catch (\Throwable $e) {
+                $pdo->rollBack();
+                throw $e;
+            }
+        } else {
+            $this->groups->update($id, $data);
+        }
+
+        Audit::log($userId, 'update', 'chit_group', $id, array_filter([
+            'winner_extra_monthly_amount' => $data['winner_extra_monthly_amount'] ?? null,
+            'winner_extra_effective_date' => $data['winner_extra_effective_date'] ?? null,
+            'schedule_resynced' => $scheduleChanged ? true : null,
+        ], fn ($v) => $v !== null));
         return $this->groups->find($id);
     }
 

@@ -45,7 +45,8 @@ class DashboardService
              JOIN chit_groups g ON g.id = gt.group_id
              WHERE g.status != 'cancelled'
                AND i.status IN ('pending', 'partial', 'overdue')
-               AND i.due_date <= CURDATE()"
+               AND i.due_date <= CURDATE()
+               AND i.paid_amount < i.due_amount"
         )->fetch();
 
         $upcomingAuctions = $pdo->query(

@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, useCallback, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
@@ -15,23 +15,22 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
+import SearchableSelect from '../components/SearchableSelect';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { RupeeIcon } from '../components/ThemeIcons';
 import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
-const MONTH_STATUS_FILTERS = [
-  { value: '', label: 'All in Month' },
-  { value: 'unpaid', label: 'All Unpaid' },
+const STATUS_FILTERS = [
+  { value: '', label: 'All' },
   { value: 'pending', label: 'Pending' },
   { value: 'partial', label: 'Partial' },
   { value: 'overdue', label: 'Overdue' },
-  { value: 'paid', label: 'Paid (Incl. Advance)' },
+  { value: 'paid', label: 'Paid' },
 ];
 
-const OVERDUE_STATUS_FILTERS = [
-  { value: '', label: 'All Overdue' },
-  { value: 'overdue', label: 'Overdue Only' },
-  { value: 'partial', label: 'Partially Paid' },
+const VIEW_OPTIONS = [
+  { value: 'installments', label: 'Installments' },
+  { value: 'history', label: 'Payment History' },
 ];
 
 function currentMonthStr() {
@@ -82,8 +81,10 @@ function formatModeLabel(mode) {
 export default function Collections() {
   const { user } = useAuth();
   const isOwner = user?.role === 'owner';
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState('month'); // 'month' | 'overdue' | 'history'
+  const rawView = searchParams.get('view') || (searchParams.get('tab') === 'history' ? 'history' : 'installments');
+  const activeView = rawView === 'history' ? 'history' : 'installments';
   const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
 
   const dueParams = usePaginatedParams({
@@ -99,7 +100,7 @@ export default function Collections() {
     defaultSortBy: 'created_at',
     defaultSortDir: 'desc',
     defaultLimit: 10,
-    defaultFilters: { payment_type: 'collection', payment_mode: '' },
+    defaultFilters: { payment_type: 'collection', payment_mode: '', group_id: '', from_date: '', to_date: '' },
   });
 
   const [due, setDue] = useState([]);
@@ -128,17 +129,15 @@ export default function Collections() {
   const payQueryStr = payParams.buildQuery();
 
   useEffect(() => {
-    api.get('/groups/options').then(setGroups).catch(() => {});
+    api.get('/groups/options').then(setGroups).catch(() => { });
   }, []);
 
   const loadDue = useCallback(() => {
-    if (activeTab === 'history') return;
     setDueLoading(true);
     setError('');
-    const viewParam = activeTab === 'overdue' ? 'overdue' : 'month';
-    const monthParam = activeTab === 'month' ? `&month=${encodeURIComponent(selectedMonth)}` : '';
+    const monthParam = `&month=${encodeURIComponent(selectedMonth)}`;
     api
-      .getWithMeta(`/installments/due?${dueQueryStr}&view=${viewParam}${monthParam}`)
+      .getWithMeta(`/installments/due?${dueQueryStr}&view=month${monthParam}`)
       .then(({ data, fromCache, cachedAt }) => {
         if (data.pagination?.total_pages > 0 && dueParams.page > data.pagination.total_pages) {
           dueParams.setPage(data.pagination.total_pages);
@@ -153,7 +152,7 @@ export default function Collections() {
       })
       .catch((err) => setError(err.message))
       .finally(() => setDueLoading(false));
-  }, [activeTab, selectedMonth, dueQueryStr, dueParams.page, dueParams.limit, dueParams.setPage]);
+  }, [selectedMonth, dueQueryStr, dueParams.page, dueParams.limit, dueParams.setPage]);
 
   const loadPayments = useCallback(() => {
     setPayLoading(true);
@@ -198,17 +197,36 @@ export default function Collections() {
     };
   }, [loadAll]);
 
-  function handleTabChange(nextTab) {
-    setActiveTab(nextTab);
-    if (nextTab === 'overdue') {
-      if (['pending', 'paid', 'unpaid'].includes(dueParams.filters.status)) {
-        dueParams.setFilter('status', '');
+  function handleViewChange(nextView) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tab');
+      if (nextView === 'history') {
+        next.set('view', 'history');
+        next.delete('pay_page');
       } else {
-        dueParams.setPage(1);
+        next.delete('view');
+        next.delete('due_page');
       }
-    } else if (nextTab === 'month') {
-      dueParams.setPage(1);
-    }
+      return next;
+    });
+  }
+
+  function handleGroupChange(val) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (val === '' || val === null || val === undefined) {
+        next.delete('due_group_id');
+        next.delete('pay_group_id');
+      } else {
+        const groupId = String(val);
+        next.set('due_group_id', groupId);
+        next.set('pay_group_id', groupId);
+      }
+      next.delete('due_page');
+      next.delete('pay_page');
+      return next;
+    });
   }
 
   function handleSaved(payment, meta = null) {
@@ -291,10 +309,58 @@ export default function Collections() {
     });
   }
 
+  const groupOptions = useMemo(
+    () => [
+      { value: '', label: 'All Groups' },
+      ...groups.map((g) => ({ value: String(g.id), label: `${g.name} (${g.group_code})` })),
+    ],
+    [groups]
+  );
+
   const isFromCache = dueCache.fromCache || payCache.fromCache;
   const cachedAt = dueCache.cachedAt || payCache.cachedAt;
   const isCurrentMonth = selectedMonth === currentMonthStr();
-  const statusOptions = activeTab === 'overdue' ? OVERDUE_STATUS_FILTERS : MONTH_STATUS_FILTERS;
+  const selectedGroupId = activeView === 'history' ? payParams.filters.group_id : dueParams.filters.group_id;
+  const selectedGroup = useMemo(
+    () => groups.find((g) => String(g.id) === String(selectedGroupId)) || null,
+    [groups, selectedGroupId]
+  );
+  const selectedGroupLabel = selectedGroup ? `${selectedGroup.name} (${selectedGroup.group_code})` : 'All Groups';
+  const scopeLabel = `${formatMonthHeading(selectedMonth)} · ${selectedGroupLabel}`;
+
+  const emptyDueMessage = useMemo(() => {
+    const monthLabel = formatMonthHeading(selectedMonth);
+    const hasSearch = Boolean(dueParams.search?.trim());
+    const statusFilter = dueParams.filters.status;
+
+    if (hasSearch || statusFilter) {
+      const statusText = statusFilter ? `${statusFilter} ` : '';
+      return `No ${statusText}installments found${selectedGroup ? ` for ${selectedGroupLabel}` : ''} in ${monthLabel}${hasSearch ? ` matching "${dueParams.search.trim()}"` : ''}.`;
+    }
+
+    if (selectedGroup) {
+      if (selectedGroup.status === 'cancelled') {
+        return `${selectedGroupLabel} is cancelled, so no installments are due.`;
+      }
+      if (Number(selectedGroup.allocated_tickets ?? 0) === 0) {
+        return `${selectedGroupLabel} has no allocated tickets yet. Allocate members to generate installment dues.`;
+      }
+      if (selectedGroup.start_date) {
+        const startMonth = String(selectedGroup.start_date).slice(0, 7);
+        const duration = Math.max(1, Number(selectedGroup.duration_months || 1));
+        const endMonth = shiftMonth(startMonth, duration - 1);
+        if (selectedMonth < startMonth) {
+          return `${selectedGroupLabel} starts on ${formatDate(selectedGroup.start_date)}. No installments are due for ${monthLabel} before its start period.`;
+        }
+        if (selectedMonth > endMonth) {
+          return `${selectedGroupLabel} completed its ${duration}-month schedule in ${formatMonthHeading(endMonth)}. No installments are due for ${monthLabel}.`;
+        }
+      }
+      return `No installments are scheduled for ${selectedGroupLabel} in ${monthLabel}.`;
+    }
+
+    return `No installments are scheduled or due for ${monthLabel}.`;
+  }, [selectedMonth, selectedGroup, selectedGroupLabel, dueParams.search, dueParams.filters.status]);
 
   return (
     <div className="collections-page">
@@ -306,33 +372,37 @@ export default function Collections() {
           <h2>Collections</h2>
         </div>
 
-        <div className="segmented-tabs" role="tablist" aria-label="Collections views">
+        <div className="month-nav-controls" role="group" aria-label="Month navigation">
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === 'month'}
-            className={`segmented-tab ${activeTab === 'month' ? 'active' : ''}`}
-            onClick={() => handleTabChange('month')}
+            className="btn btn-secondary month-nav-btn"
+            onClick={() => { setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
+            title="Previous month"
           >
-            This Month
+            &lsaquo; Prev
+          </button>
+          <input
+            type="month"
+            className="month-nav-input"
+            value={selectedMonth}
+            onChange={(e) => { if (e.target.value) { setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
+            aria-label="Select Month and Year"
+          />
+          <button
+            type="button"
+            className="btn btn-secondary month-nav-btn"
+            onClick={() => { setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
+            title="Next month"
+          >
+            Next &rsaquo;
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === 'overdue'}
-            className={`segmented-tab ${activeTab === 'overdue' ? 'active' : ''}`}
-            onClick={() => handleTabChange('overdue')}
+            className={`btn month-nav-btn ${isCurrentMonth ? 'btn-secondary' : ''}`}
+            onClick={() => { setSelectedMonth(currentMonthStr()); dueParams.setPage(1); }}
+            disabled={isCurrentMonth}
           >
-            Overdue
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'history'}
-            className={`segmented-tab ${activeTab === 'history' ? 'active' : ''}`}
-            onClick={() => handleTabChange('history')}
-          >
-            Payment History
+            Today
           </button>
         </div>
       </div>
@@ -451,264 +521,257 @@ export default function Collections() {
         </div>
       )}
 
-      {activeTab !== 'history' && (
-        <>
-          <div className="collections-summary-grid">
-            <div className="collections-stat-card collections-stat-card--due">
-              <div className="collections-stat-label">
-                {activeTab === 'overdue' ? 'Total Overdue' : `Total Due · ${formatMonthHeading(selectedMonth)}`}
-              </div>
-              <div className="collections-stat-value">{formatCurrency(dueSummary.total_due)}</div>
-            </div>
-            <div className="collections-stat-card collections-stat-card--collected">
-              <div className="collections-stat-label">Collected</div>
-              <div className="collections-stat-value">{formatCurrency(dueSummary.collected)}</div>
-            </div>
-            <div className="collections-stat-card collections-stat-card--balance">
-              <div className="collections-stat-label">Balance</div>
-              <div className="collections-stat-value">{formatCurrency(dueSummary.balance)}</div>
-            </div>
-          </div>
+      <div className="collections-summary-grid">
+        <div className="collections-stat-card collections-stat-card--due">
+          <div className="collections-stat-label">Total Due &middot; {scopeLabel}</div>
+          <div className="collections-stat-value">{formatCurrency(dueSummary.total_due)}</div>
+        </div>
+        <div className="collections-stat-card collections-stat-card--collected">
+          <div className="collections-stat-label">Collected &middot; {scopeLabel}</div>
+          <div className="collections-stat-value">{formatCurrency(dueSummary.collected)}</div>
+        </div>
+        <div className="collections-stat-card collections-stat-card--balance">
+          <div className="collections-stat-label">Outstanding Balance &middot; {scopeLabel}</div>
+          <div className="collections-stat-value">{formatCurrency(dueSummary.balance)}</div>
+        </div>
+      </div>
 
-          <div className="card collections-main-card">
-            <div className="collections-card-top">
-              <div className="collections-card-title">
-                <h3>
-                  {activeTab === 'overdue' ? 'Overdue Installments' : formatMonthHeading(selectedMonth)}
-                </h3>
-                {dueSummary.total_count > 0 && (
-                  <span className="collections-count-pill">
-                    {dueSummary.paid_count} / {dueSummary.total_count} paid
-                  </span>
-                )}
-              </div>
-
-              {activeTab === 'month' && (
-                <div className="month-nav-controls" role="group" aria-label="Month navigation">
-                  <button
-                    type="button"
-                    className="btn btn-secondary month-nav-btn"
-                    onClick={() => { setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
-                    title="Previous month"
-                  >
-                    &lsaquo; Prev
-                  </button>
-                  <input
-                    type="month"
-                    className="month-nav-input"
-                    value={selectedMonth}
-                    onChange={(e) => { if (e.target.value) { setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
-                    aria-label="Select Month and Year"
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-secondary month-nav-btn"
-                    onClick={() => { setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
-                    title="Next month"
-                  >
-                    Next &rsaquo;
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn month-nav-btn ${isCurrentMonth ? 'btn-secondary' : ''}`}
-                    onClick={() => { setSelectedMonth(currentMonthStr()); dueParams.setPage(1); }}
-                    disabled={isCurrentMonth}
-                  >
-                    Today
-                  </button>
-                </div>
+      {activeView === 'installments' && (
+        <div className="card collections-main-card">
+          <div className="collections-card-top">
+            <div className="collections-card-title">
+              <h3>Installments &middot; {scopeLabel}</h3>
+              {dueSummary.total_count > 0 && (
+                <span className="collections-count-pill">
+                  {dueSummary.paid_count} / {dueSummary.total_count} paid
+                </span>
               )}
             </div>
+          </div>
 
-            <div className="list-toolbar compact-form collections-toolbar">
-              <div className="field list-toolbar-search">
-                <label>Search</label>
-                <input
-                  placeholder="Member name, phone, ticket or group..."
-                  value={dueParams.searchInput}
-                  onChange={(e) => dueParams.setSearchInput(e.target.value)}
-                />
-              </div>
-              <div className="field list-toolbar-filter">
-                <label>Status</label>
-                <select value={dueParams.filters.status} onChange={(e) => dueParams.setFilter('status', e.target.value)}>
-                  {statusOptions.map((s) => (
-                    <option key={s.value} value={s.value}>{s.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field list-toolbar-filter">
-                <label>Chit Group</label>
-                <select value={dueParams.filters.group_id} onChange={(e) => dueParams.setFilter('group_id', e.target.value)}>
-                  <option value="">All Groups</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
-                  ))}
-                </select>
-              </div>
+          <div className="list-toolbar compact-form collections-toolbar collections-due-toolbar">
+            <div className="field list-toolbar-search">
+              <label>Search</label>
+              <input
+                placeholder="Member name, phone, ticket or group..."
+                value={dueParams.searchInput}
+                onChange={(e) => dueParams.setSearchInput(e.target.value)}
+              />
             </div>
+            <div className={`field list-toolbar-filter${dueParams.filters.status ? ' filter-active' : ''}`}>
+              <label>Status</label>
+              <select value={dueParams.filters.status} onChange={(e) => dueParams.setFilter('status', e.target.value)}>
+                {STATUS_FILTERS.map((s) => (
+                  <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className={`field list-toolbar-filter list-toolbar-group${selectedGroupId ? ' filter-active' : ''}`}>
+              <label>Chit Group</label>
+              <SearchableSelect
+                value={selectedGroupId}
+                onChange={handleGroupChange}
+                options={groupOptions}
+                placeholder="All Groups"
+                searchPlaceholder="Search chit group or code..."
+                emptyText="No matching chit groups"
+                ariaLabel="Filter by Chit Group"
+              />
+            </div>
+            <div className="field list-toolbar-filter list-toolbar-view">
+              <label>View</label>
+              <select value={activeView} onChange={(e) => handleViewChange(e.target.value)}>
+                {VIEW_OPTIONS.map((v) => (
+                  <option key={v.value} value={v.value}>{v.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
 
-            {dueLoading ? (
-              <div className="empty-state empty-state-compact">Loading installments...</div>
-            ) : due.length === 0 ? (
-              <div className="empty-state empty-state-compact">
-                <svg
-                  className="empty-state-icon"
-                  width="28"
-                  height="28"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <path d="m9 12 2 2 4-4" />
-                </svg>
-                <span>Nothing due for this view. All caught up!</span>
-              </div>
-            ) : (
-              <>
-                <div className="table-wrap collections-desktop-table">
-                  <table className="collections-table">
-                    <thead>
-                      <tr>
-                        <SortableTh label="Member" column="member_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                        <SortableTh label="Group / Ticket" column="group_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                        <SortableTh label="Installment" column="installment_number" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                        <SortableTh label="Due Date" column="due_date" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                        <SortableTh label="Remaining" column="due_amount" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} style={{ textAlign: 'right' }} />
-                        <SortableTh label="Status" column="status" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                        <th style={{ textAlign: 'right' }}>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {due.map((i) => {
-                        const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
-                        const isPaid = i.status === 'paid' || rem <= 0;
-                        const instMonth = formatInstallmentMonth(i.due_date);
-                        return (
-                          <tr key={i.id}>
-                            <td>
-                              <div className="collections-member-name">{i.member_name}</div>
-                              <div className="collections-member-sub">{i.member_phone}</div>
-                            </td>
-                            <td>
-                              <div className="collections-member-name">{i.group_name}</div>
-                              <div className="collections-member-sub">Ticket #{i.ticket_number}</div>
-                            </td>
-                            <td>
-                              <div className="collections-member-name">#{i.installment_number}</div>
-                              {instMonth && <div className="collections-member-sub">{instMonth}</div>}
-                            </td>
-                            <td style={{ whiteSpace: 'nowrap' }}>{formatDate(i.due_date)}</td>
-                            <td className="collections-amount-cell">
-                              <div>{formatCurrency(isPaid ? 0 : rem)}</div>
-                              {i.status === 'partial' && (
-                                <div className="collections-amount-sub">of {formatCurrency(i.due_amount)}</div>
-                              )}
-                            </td>
-                            <td>
-                              <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
-                                {statusLabel(i.status, isPaid)}
-                              </span>
-                            </td>
-                            <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
-                              {isPaid ? (
-                                <span style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>Settled</span>
-                              ) : (
-                                <div className="row-actions">
-                                  <button type="button" className="btn btn-collect" onClick={() => setSelectedInstallment(i)}>
-                                    Collect
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    title="Send WhatsApp Reminder"
-                                    aria-label={`Send WhatsApp reminder to ${i.member_name}`}
-                                    onClick={() => openReminderWhatsApp(i)}
-                                  >
-                                    <WhatsAppLogoIcon />
-                                  </button>
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="collections-mobile-list">
-                  {due.map((i) => {
-                    const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
-                    const isPaid = i.status === 'paid' || rem <= 0;
-                    const instMonth = formatInstallmentMonth(i.due_date);
-                    return (
-                      <div key={i.id} className="collection-mobile-card">
-                        <div className="collection-mobile-top">
-                          <div>
+          {dueLoading ? (
+            <div className="empty-state empty-state-compact">Loading installments...</div>
+          ) : due.length === 0 ? (
+            <div className="empty-state empty-state-compact">
+              <svg
+                className="empty-state-icon"
+                width="28"
+                height="28"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <span>{emptyDueMessage}</span>
+            </div>
+          ) : (
+            <>
+              <div className="table-wrap collections-desktop-table">
+                <table className="collections-table">
+                  <thead>
+                    <tr>
+                      <SortableTh label="Member" column="member_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label="Group / Ticket" column="group_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label="Installment" column="installment_number" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label="Due Date" column="due_date" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label="Installment Amt" column="due_amount" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} align="right" />
+                      <th style={{ textAlign: 'right' }}>Paid</th>
+                      <th style={{ textAlign: 'right' }}>Balance</th>
+                      <SortableTh label="Status" column="status" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {due.map((i) => {
+                      const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
+                      const isPaid = i.status === 'paid' || rem <= 0;
+                      const instMonth = formatInstallmentMonth(i.due_date);
+                      return (
+                        <tr key={i.id}>
+                          <td>
                             <div className="collections-member-name">{i.member_name}</div>
-                            <div className="collections-member-sub">{i.member_phone}</div>
-                          </div>
-                          <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
-                            {statusLabel(i.status, isPaid)}
-                          </span>
-                        </div>
-                        <div className="collection-mobile-meta">
-                          <span>{i.group_name} #{i.ticket_number}</span>
-                          <span>Inst #{i.installment_number}{instMonth ? ` (${instMonth})` : ''}</span>
-                          <span>Due {formatDate(i.due_date)}</span>
-                        </div>
-                        <div className="collection-mobile-bottom">
-                          <div className="collection-mobile-amount">
-                            <span>Remaining</span>
-                            <strong>{formatCurrency(isPaid ? 0 : rem)}</strong>
-                          </div>
-                          {isPaid ? (
-                            <span style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>Settled</span>
-                          ) : (
-                            <div className="row-actions">
-                              <button type="button" className="btn btn-collect" onClick={() => setSelectedInstallment(i)}>
-                                Collect
-                              </button>
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                title="Send WhatsApp Reminder"
-                                aria-label={`Send WhatsApp reminder to ${i.member_name}`}
-                                onClick={() => openReminderWhatsApp(i)}
-                              >
-                                <WhatsAppLogoIcon />
-                              </button>
+                            <div className="collections-member-sub">
+                              {i.member_code ? `${i.member_code}${i.member_phone ? ` · ${i.member_phone}` : ''}` : i.member_phone}
                             </div>
+                          </td>
+                          <td>
+                            <div className="collections-member-name">
+                              {i.group_name}{i.group_code ? ` (${i.group_code})` : ''}
+                            </div>
+                            <div className="collections-member-sub">Ticket #{i.ticket_number}</div>
+                          </td>
+                          <td>
+                            <div className="collections-member-name">#{i.installment_number}</div>
+                            {instMonth && <div className="collections-member-sub">{instMonth}</div>}
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{formatDate(i.due_date)}</td>
+                          <td className="collections-amount-cell">
+                            <div>{formatCurrency(i.due_amount)}</div>
+                            {Number(i.winner_extra_amount || 0) > 0 && (
+                              <div className="collections-amount-sub">
+                                incl. +{formatCurrency(i.winner_extra_amount)} winner extra
+                              </div>
+                            )}
+                          </td>
+                          <td className="collections-amount-cell">
+                            <div>{formatCurrency(i.paid_amount)}</div>
+                          </td>
+                          <td className="collections-amount-cell">
+                            <div>{formatCurrency(isPaid ? 0 : rem)}</div>
+                          </td>
+                          <td>
+                            <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
+                              {statusLabel(i.status, isPaid)}
+                            </span>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                            {isPaid ? (
+                              <span style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>Settled</span>
+                            ) : (
+                              <div className="row-actions">
+                                <button type="button" className="btn btn-collect" title="Collect payment" onClick={() => setSelectedInstallment(i)}>
+                                  Collect
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  title="Send WhatsApp Reminder"
+                                  aria-label={`Send WhatsApp reminder to ${i.member_name}`}
+                                  onClick={() => openReminderWhatsApp(i)}
+                                >
+                                  <WhatsAppLogoIcon />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="collections-mobile-list">
+                {due.map((i) => {
+                  const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
+                  const isPaid = i.status === 'paid' || rem <= 0;
+                  const instMonth = formatInstallmentMonth(i.due_date);
+                  return (
+                    <div key={i.id} className="collection-mobile-card">
+                      <div className="collection-mobile-top">
+                        <div>
+                          <div className="collections-member-name">{i.member_name}</div>
+                          <div className="collections-member-sub">
+                            {i.member_code ? `${i.member_code}${i.member_phone ? ` · ${i.member_phone}` : ''}` : i.member_phone}
+                          </div>
+                        </div>
+                        <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
+                          {statusLabel(i.status, isPaid)}
+                        </span>
+                      </div>
+                      <div className="collection-mobile-meta">
+                        <span>{i.group_name}{i.group_code ? ` (${i.group_code})` : ''} #{i.ticket_number}</span>
+                        <span>Inst #{i.installment_number}{instMonth ? ` (${instMonth})` : ''}</span>
+                        <span>Due {formatDate(i.due_date)}</span>
+                      </div>
+                      <div className="collection-mobile-bottom">
+                        <div className="collection-mobile-amount">
+                          <span>Balance</span>
+                          <strong>{formatCurrency(isPaid ? 0 : rem)}</strong>
+                          <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>
+                            Amt {formatCurrency(i.due_amount)} · Paid {formatCurrency(i.paid_amount)}
+                          </span>
+                          {Number(i.winner_extra_amount || 0) > 0 && (
+                            <span style={{ fontSize: 11, color: 'var(--color-muted)' }}>
+                              incl. +{formatCurrency(i.winner_extra_amount)} winner extra
+                            </span>
                           )}
                         </div>
+                        {isPaid ? (
+                          <span style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>Settled</span>
+                        ) : (
+                          <div className="row-actions">
+                            <button type="button" className="btn btn-collect" title="Collect payment" onClick={() => setSelectedInstallment(i)}>
+                              Collect
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="Send WhatsApp Reminder"
+                              aria-label={`Send WhatsApp reminder to ${i.member_name}`}
+                              onClick={() => openReminderWhatsApp(i)}
+                            >
+                              <WhatsAppLogoIcon />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
-            <Pagination
-              compact
-              page={duePagination.page}
-              limit={duePagination.limit}
-              totalRecords={duePagination.total_records}
-              totalPages={duePagination.total_pages}
-              onPageChange={dueParams.setPage}
-              onLimitChange={dueParams.setLimit}
-              disabled={dueLoading}
-            />
-          </div>
-        </>
+          <Pagination
+            compact
+            page={duePagination.page}
+            limit={duePagination.limit}
+            totalRecords={duePagination.total_records}
+            totalPages={duePagination.total_pages}
+            onPageChange={dueParams.setPage}
+            onLimitChange={dueParams.setLimit}
+            disabled={dueLoading}
+          />
+        </div>
       )}
 
-      {activeTab === 'history' && (
+      {activeView === 'history' && (
         <div className="card collections-main-card">
           <div className="collections-card-top">
             <div className="collections-card-title">
@@ -727,6 +790,28 @@ export default function Collections() {
                 value={payParams.searchInput}
                 onChange={(e) => payParams.setSearchInput(e.target.value)}
               />
+            </div>
+
+            <div className={`field list-toolbar-filter list-toolbar-group${selectedGroupId ? ' filter-active' : ''}`}>
+              <label>Chit Group</label>
+              <SearchableSelect
+                value={selectedGroupId}
+                onChange={handleGroupChange}
+                options={groupOptions}
+                placeholder="All Groups"
+                searchPlaceholder="Search chit group or code..."
+                emptyText="No matching chit groups"
+                ariaLabel="Filter by Chit Group"
+              />
+            </div>
+
+            <div className="field list-toolbar-filter list-toolbar-view">
+              <label>View</label>
+              <select value={activeView} onChange={(e) => handleViewChange(e.target.value)}>
+                {VIEW_OPTIONS.map((v) => (
+                  <option key={v.value} value={v.value}>{v.label}</option>
+                ))}
+              </select>
             </div>
 
             <div className="field list-toolbar-filter">
@@ -752,6 +837,24 @@ export default function Collections() {
                 <option value="bank_transfer">Bank Transfer</option>
               </select>
             </div>
+
+            <div className={`field list-toolbar-filter${payParams.filters.from_date ? ' filter-active' : ''}`}>
+              <label>From Date</label>
+              <input
+                type="date"
+                value={payParams.filters.from_date}
+                onChange={(e) => payParams.setFilter('from_date', e.target.value)}
+              />
+            </div>
+
+            <div className={`field list-toolbar-filter${payParams.filters.to_date ? ' filter-active' : ''}`}>
+              <label>To Date</label>
+              <input
+                type="date"
+                value={payParams.filters.to_date}
+                onChange={(e) => payParams.setFilter('to_date', e.target.value)}
+              />
+            </div>
           </div>
 
           {payLoading ? (
@@ -769,7 +872,7 @@ export default function Collections() {
                       <SortableTh label="Receipt #" column="receipt_number" sortBy={payParams.sortBy} sortDir={payParams.sortDir} onSort={payParams.setSort} />
                       <th>Member</th>
                       <th>Group / Ticket</th>
-                      <SortableTh label="Amount" column="amount" sortBy={payParams.sortBy} sortDir={payParams.sortDir} onSort={payParams.setSort} style={{ textAlign: 'right' }} />
+                      <SortableTh label="Amount" column="amount" sortBy={payParams.sortBy} sortDir={payParams.sortDir} onSort={payParams.setSort} align="right" />
                       <SortableTh label="Mode" column="payment_mode" sortBy={payParams.sortBy} sortDir={payParams.sortDir} onSort={payParams.setSort} />
                       <SortableTh label="Date" column="payment_date" sortBy={payParams.sortBy} sortDir={payParams.sortDir} onSort={payParams.setSort} />
                       <th>Status</th>
@@ -959,16 +1062,14 @@ export default function Collections() {
           }
           message={
             confirmAction.type === 'discard_outbox'
-              ? `Discard failed offline transaction (${
-                  confirmAction.entry.meta?.member_name ||
-                  `Installment #${confirmAction.entry.body.installment_id}`
-                }, ${formatCurrency(confirmAction.entry.body.amount)}) from the local queue? It will not be sent to the server.`
-              : `Reverse payment ${
-                  confirmAction.payment.receipt_number ||
-                  `#${confirmAction.payment.id}`
-                } for ${confirmAction.payment.member_name} (${formatCurrency(
-                  confirmAction.payment.amount
-                )})? This marks the receipt cancelled and restores the installment balance.`
+              ? `Discard failed offline transaction (${confirmAction.entry.meta?.member_name ||
+              `Installment #${confirmAction.entry.body.installment_id}`
+              }, ${formatCurrency(confirmAction.entry.body.amount)}) from the local queue? It will not be sent to the server.`
+              : `Reverse payment ${confirmAction.payment.receipt_number ||
+              `#${confirmAction.payment.id}`
+              } for ${confirmAction.payment.member_name} (${formatCurrency(
+                confirmAction.payment.amount
+              )})? This marks the receipt cancelled and restores the installment balance.`
           }
           confirmLabel={
             confirmAction.type === 'discard_outbox'

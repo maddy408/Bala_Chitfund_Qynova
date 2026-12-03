@@ -1,11 +1,23 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Modal from './Modal';
 import { api } from '../services/api';
 import { formatCurrency } from '../utils/format';
 
+function createClientUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `pz-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 export default function DisburseModal({ row, onClose, onSaved }) {
+  const computedPrize = Math.round(Number(row.computed_prize ?? row.prize_amount ?? 0) * 100) / 100;
+  const alreadyPaid = Math.round(Number(row.paid_amount ?? 0) * 100) / 100;
+  const remainingBalance = Math.max(0, Math.round((computedPrize - alreadyPaid) * 100) / 100);
+
+  const clientUuidRef = useRef(createClientUuid());
   const [form, setForm] = useState({
-    amount: row.prize_amount,
+    amount: String(remainingBalance),
     payment_mode: 'bank_transfer',
     transaction_reference: '',
     payment_date: new Date().toISOString().slice(0, 10),
@@ -14,12 +26,35 @@ export default function DisburseModal({ row, onClose, onSaved }) {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const parsedAmount = Number(form.amount);
+  const hasNumericAmount = form.amount !== '' && Number.isFinite(parsedAmount);
+  const roundedAmount = hasNumericAmount ? Math.round(parsedAmount * 100) / 100 : 0;
+  const amountError = !hasNumericAmount
+    ? 'Enter a valid disbursement amount.'
+    : roundedAmount <= 0
+      ? 'Disbursement amount must be greater than zero.'
+      : roundedAmount > remainingBalance
+        ? `Amount cannot exceed remaining balance of ${formatCurrency(remainingBalance)}.`
+        : '';
+
+  const totalPaidAfter = hasNumericAmount && !amountError
+    ? Math.round((alreadyPaid + roundedAmount) * 100) / 100
+    : alreadyPaid;
+  const balanceAfter = hasNumericAmount && !amountError
+    ? Math.max(0, Math.round((remainingBalance - roundedAmount) * 100) / 100)
+    : remainingBalance;
+
   async function handleSubmit(e) {
     e.preventDefault();
+    if (submitting || amountError) return;
     setError('');
     setSubmitting(true);
     try {
-      const payment = await api.post(`/prize-payments/${row.id}/disburse`, form);
+      const payment = await api.post(`/prize-payments/${row.id}/disburse`, {
+        ...form,
+        amount: roundedAmount,
+        client_uuid: clientUuidRef.current,
+      });
       onSaved(payment);
     } catch (err) {
       setError(err.message);
@@ -29,15 +64,27 @@ export default function DisburseModal({ row, onClose, onSaved }) {
   }
 
   return (
-    <Modal title="Disburse Prize Payment" onClose={onClose} width={540}>
-      <div className="card card-subtle form-summary-card">
+    <Modal title="Disburse Prize Payment" onClose={onClose} width={560}>
+      <div className="card card-subtle form-summary-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
         <div>
           <div><strong>{row.winning_member_name}</strong> ({row.winning_member_phone})</div>
-          <div>{row.group_name} ({row.group_code}) · Ticket #{row.winning_ticket_number}</div>
+          <div style={{ fontSize: 13, color: 'var(--color-muted)' }}>
+            {row.group_name} ({row.group_code}) · Ticket #{row.winning_ticket_number}
+          </div>
         </div>
-        <div className="form-summary-highlight">
-          Computed Prize
-          <strong>{formatCurrency(row.prize_amount)}</strong>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, paddingTop: 8, borderTop: '1px solid var(--color-border)' }}>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>Computed Prize</div>
+            <strong style={{ fontSize: 14 }}>{formatCurrency(computedPrize)}</strong>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>Already Paid</div>
+            <strong style={{ fontSize: 14 }}>{formatCurrency(alreadyPaid)}</strong>
+          </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>Remaining Balance</div>
+            <strong style={{ fontSize: 14, color: 'var(--color-primary)' }}>{formatCurrency(remainingBalance)}</strong>
+          </div>
         </div>
       </div>
 
@@ -52,10 +99,12 @@ export default function DisburseModal({ row, onClose, onSaved }) {
                 type="number"
                 step="0.01"
                 min="0.01"
+                max={remainingBalance}
                 value={form.amount}
                 onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
                 required
               />
+              {amountError && <div className="error">{amountError}</div>}
             </div>
 
             <div className="field">
@@ -82,7 +131,27 @@ export default function DisburseModal({ row, onClose, onSaved }) {
               <input
                 value={form.transaction_reference}
                 onChange={(e) => setForm((f) => ({ ...f, transaction_reference: e.target.value }))}
+                placeholder="UTR / Cheque / Reference #"
               />
+            </div>
+          </div>
+
+          <div className="card card-subtle" style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
+            <div>
+              <span style={{ color: 'var(--color-muted)' }}>Total Paid After Payment: </span>
+              <strong>{formatCurrency(totalPaidAfter)}</strong>
+            </div>
+            <div>
+              <span style={{ color: 'var(--color-muted)' }}>Balance After Payment: </span>
+              <strong style={{ color: balanceAfter === 0 && !amountError ? 'var(--color-success)' : 'inherit' }}>
+                {amountError ? '-' : formatCurrency(balanceAfter)}
+              </strong>
+              {!amountError && balanceAfter === 0 && (
+                <span className="badge badge-success" style={{ marginLeft: 8 }}>Full Payment</span>
+              )}
+              {!amountError && balanceAfter > 0 && (
+                <span className="badge badge-warning" style={{ marginLeft: 8 }}>Partial Payment</span>
+              )}
             </div>
           </div>
 
@@ -101,7 +170,7 @@ export default function DisburseModal({ row, onClose, onSaved }) {
           <button className="btn btn-secondary" type="button" onClick={onClose} disabled={submitting}>
             Cancel
           </button>
-          <button className="btn" type="submit" disabled={submitting}>
+          <button className="btn" type="submit" disabled={submitting || Boolean(amountError) || remainingBalance <= 0}>
             {submitting ? 'Recording...' : 'Confirm Disbursement'}
           </button>
         </div>

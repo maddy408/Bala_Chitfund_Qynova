@@ -126,10 +126,11 @@ class ReportService
                 $whereSql = implode(' AND ', $where);
                 $joins = 'JOIN chit_groups g ON g.id = a.group_id LEFT JOIN group_tickets gt ON gt.id = a.winning_ticket_id LEFT JOIN members m ON m.id = gt.member_id';
                 $countJoins = $fullJoinCount ? $joins : '';
+                $seqSql = "CASE WHEN a.status = 'cancelled' THEN a.installment_number ELSE (SELECT COUNT(*) FROM auctions a2 WHERE a2.group_id = a.group_id AND a2.status != 'cancelled' AND (a2.installment_number < a.installment_number OR (a2.installment_number = a.installment_number AND a2.id <= a.id))) END";
                 return [
                     'columns' => ['Group', 'Month #', 'Date', 'Type', 'Status', 'Winner', 'Winning Ticket', 'Discount', 'Prize Amount'],
                     'count_sql' => "SELECT COUNT(*) FROM auctions a $countJoins WHERE $whereSql",
-                    'select_sql' => "SELECT g.name AS \"Group\", a.installment_number AS \"Month #\", a.auction_date AS \"Date\", a.auction_type AS \"Type\", a.status AS \"Status\", m.name AS \"Winner\", gt.ticket_number AS \"Winning Ticket\", a.discount_amount AS \"Discount\", a.prize_amount AS \"Prize Amount\" FROM auctions a $joins WHERE $whereSql",
+                    'select_sql' => "SELECT g.name AS \"Group\", $seqSql AS \"Month #\", a.auction_date AS \"Date\", a.auction_type AS \"Type\", a.status AS \"Status\", m.name AS \"Winner\", gt.ticket_number AS \"Winning Ticket\", a.discount_amount AS \"Discount\", a.prize_amount AS \"Prize Amount\" FROM auctions a $joins WHERE $whereSql",
                     'params' => $params,
                     'default_order' => 'a.auction_date DESC, a.id DESC',
                     'sort_map' => ['Group' => 'g.name', 'Month #' => 'a.installment_number', 'Date' => 'a.auction_date', 'Status' => 'a.status', 'Discount' => 'a.discount_amount', 'Prize Amount' => 'a.prize_amount'],
@@ -151,10 +152,11 @@ class ReportService
                 $whereSql = implode(' AND ', $where);
                 $joins = 'JOIN auctions a ON a.id = d.auction_id JOIN chit_groups g ON g.id = a.group_id JOIN group_tickets gt ON gt.id = d.group_ticket_id JOIN members m ON m.id = gt.member_id';
                 $countJoins = $fullJoinCount ? $joins : ($needsAuctionCount ? 'JOIN auctions a ON a.id = d.auction_id' : '');
+                $seqSql = "CASE WHEN a.status = 'cancelled' THEN a.installment_number ELSE (SELECT COUNT(*) FROM auctions a2 WHERE a2.group_id = a.group_id AND a2.status != 'cancelled' AND (a2.installment_number < a.installment_number OR (a2.installment_number = a.installment_number AND a2.id <= a.id))) END";
                 return [
                     'columns' => ['Group', 'Auction Month #', 'Ticket', 'Member', 'Dividend Amount'],
                     'count_sql' => "SELECT COUNT(*) FROM dividends d $countJoins WHERE $whereSql",
-                    'select_sql' => "SELECT g.name AS \"Group\", a.installment_number AS \"Auction Month #\", gt.ticket_number AS \"Ticket\", m.name AS \"Member\", d.amount AS \"Dividend Amount\" FROM dividends d $joins WHERE $whereSql",
+                    'select_sql' => "SELECT g.name AS \"Group\", $seqSql AS \"Auction Month #\", gt.ticket_number AS \"Ticket\", m.name AS \"Member\", d.amount AS \"Dividend Amount\" FROM dividends d $joins WHERE $whereSql",
                     'params' => $params,
                     'default_order' => 'a.auction_date DESC, gt.ticket_number ASC',
                     'sort_map' => ['Group' => 'g.name', 'Auction Month #' => 'a.installment_number', 'Ticket' => 'gt.ticket_number', 'Member' => 'm.name', 'Dividend Amount' => 'd.amount'],
@@ -290,15 +292,16 @@ class ReportService
         if (!empty($f['from_date'])) { $where[] = 'a.auction_date >= :from_date'; $params['from_date'] = $f['from_date']; }
         if (!empty($f['to_date'])) { $where[] = 'a.auction_date <= :to_date'; $params['to_date'] = $f['to_date']; }
 
-        $sql = 'SELECT g.name AS "Group", a.installment_number AS "Month #", a.auction_date AS "Date",
-                       a.auction_type AS "Type", a.status AS "Status",
-                       m.name AS "Winner", gt.ticket_number AS "Winning Ticket",
-                       a.discount_amount AS "Discount", a.prize_amount AS "Prize Amount"
+        $seqSql = "CASE WHEN a.status = 'cancelled' THEN a.installment_number ELSE (SELECT COUNT(*) FROM auctions a2 WHERE a2.group_id = a.group_id AND a2.status != 'cancelled' AND (a2.installment_number < a.installment_number OR (a2.installment_number = a.installment_number AND a2.id <= a.id))) END";
+        $sql = "SELECT g.name AS \"Group\", $seqSql AS \"Month #\", a.auction_date AS \"Date\",
+                       a.auction_type AS \"Type\", a.status AS \"Status\",
+                       m.name AS \"Winner\", gt.ticket_number AS \"Winning Ticket\",
+                       a.discount_amount AS \"Discount\", a.prize_amount AS \"Prize Amount\"
                 FROM auctions a
                 JOIN chit_groups g ON g.id = a.group_id
                 LEFT JOIN group_tickets gt ON gt.id = a.winning_ticket_id
                 LEFT JOIN members m ON m.id = gt.member_id
-                WHERE ' . implode(' AND ', $where) . '
+                WHERE " . implode(' AND ', $where) . '
                 ORDER BY a.auction_date DESC';
 
         $stmt = Database::connection()->prepare($sql);
@@ -314,14 +317,15 @@ class ReportService
         if (!empty($f['from_date'])) { $where[] = 'a.auction_date >= :from_date'; $params['from_date'] = $f['from_date']; }
         if (!empty($f['to_date'])) { $where[] = 'a.auction_date <= :to_date'; $params['to_date'] = $f['to_date']; }
 
-        $sql = 'SELECT g.name AS "Group", a.installment_number AS "Auction Month #",
-                       gt.ticket_number AS "Ticket", m.name AS "Member", d.amount AS "Dividend Amount"
+        $seqSql = "CASE WHEN a.status = 'cancelled' THEN a.installment_number ELSE (SELECT COUNT(*) FROM auctions a2 WHERE a2.group_id = a.group_id AND a2.status != 'cancelled' AND (a2.installment_number < a.installment_number OR (a2.installment_number = a.installment_number AND a2.id <= a.id))) END";
+        $sql = "SELECT g.name AS \"Group\", $seqSql AS \"Auction Month #\",
+                       gt.ticket_number AS \"Ticket\", m.name AS \"Member\", d.amount AS \"Dividend Amount\"
                 FROM dividends d
                 JOIN auctions a ON a.id = d.auction_id
                 JOIN chit_groups g ON g.id = a.group_id
                 JOIN group_tickets gt ON gt.id = d.group_ticket_id
                 JOIN members m ON m.id = gt.member_id
-                WHERE ' . implode(' AND ', $where) . '
+                WHERE " . implode(' AND ', $where) . '
                 ORDER BY a.auction_date DESC, gt.ticket_number';
 
         $stmt = Database::connection()->prepare($sql);

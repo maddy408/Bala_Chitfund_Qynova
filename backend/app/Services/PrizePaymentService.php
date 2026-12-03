@@ -18,12 +18,57 @@ class PrizePaymentService
 
     private function addWorkflowStatus(array $row): array
     {
+        $computedPrize = round((float) $row['prize_amount'], 2);
+        $paidAmount = round((float) ($row['paid_amount'] ?? 0), 2);
+        $remainingBalance = round(max(0, $computedPrize - $paidAmount), 2);
+
+        $row['computed_prize'] = $computedPrize;
+        $row['paid_amount'] = $paidAmount;
+        $row['remaining_balance'] = $remainingBalance;
+        $row['payment_count'] = (int) ($row['payment_count'] ?? 0);
         $row['workflow_status'] = match (true) {
-            $row['payment_status'] === 'completed' => 'disbursed',
+            $paidAmount > 0 && $remainingBalance <= 0 => 'disbursed',
+            $paidAmount > 0 && $remainingBalance > 0 => 'partially_paid',
             $row['prize_approved_at'] !== null => 'approved_pending_disbursement',
             default => 'pending_approval',
         };
+        $row['payment_status_label'] = match ($row['workflow_status']) {
+            'disbursed' => 'Fully Paid',
+            'partially_paid' => 'Partially Paid',
+            default => 'Pending',
+        };
+
         return $row;
+    }
+
+    private function attachPayments(array $rows): array
+    {
+        if (empty($rows)) {
+            return $rows;
+        }
+
+        $auctionIds = array_values(array_unique(array_map(fn (array $r) => (int) $r['id'], $rows)));
+        $placeholders = implode(',', array_fill(0, count($auctionIds), '?'));
+        $stmt = Database::connection()->prepare(
+            "SELECT id, auction_id, amount, payment_mode, transaction_reference, payment_date,
+                    receipt_number, verification_notes, status, created_at
+             FROM payments
+             WHERE auction_id IN ($placeholders) AND payment_type = 'prize' AND status != 'cancelled'
+             ORDER BY payment_date ASC, id ASC"
+        );
+        $stmt->execute($auctionIds);
+
+        $grouped = [];
+        foreach ($stmt->fetchAll() as $payment) {
+            $payment['amount'] = round((float) $payment['amount'], 2);
+            $grouped[(int) $payment['auction_id']][] = $payment;
+        }
+
+        foreach ($rows as &$row) {
+            $row['payments'] = $grouped[(int) $row['id']] ?? [];
+        }
+
+        return $rows;
     }
 
     /**
@@ -46,6 +91,7 @@ class PrizePaymentService
             $sortDir
         );
         $result['data'] = array_map(fn (array $row) => $this->addWorkflowStatus($row), $result['data']);
+        $result['data'] = $this->attachPayments($result['data']);
         return $result;
     }
 
@@ -99,7 +145,7 @@ class PrizePaymentService
         if (!empty($data['client_uuid'])) {
             $existing = $this->payments->findByClientUuid($data['client_uuid']);
             if ($existing) {
-                return $this->payments->find($existing['id']);
+                return $this->enrichDisbursementResponse($this->payments->find($existing['id']), $auctionId);
             }
         }
 
@@ -111,23 +157,6 @@ class PrizePaymentService
             throw new InvalidArgumentException('Owner approval is required before disbursing the prize');
         }
 
-        $existingPayment = $this->findExistingPrizePayment($auctionId);
-        if ($existingPayment) {
-            throw new InvalidArgumentException('Prize has already been disbursed for this auction');
-        }
-
-        $rawAmount = $data['amount'] ?? null;
-        $amount = ($rawAmount === null || $rawAmount === '')
-            ? round((float) $auction['prize_amount'], 2)
-            : round((float) $rawAmount, 2);
-
-        if ($amount <= 0) {
-            throw new InvalidArgumentException('Disbursement amount must be greater than zero');
-        }
-        if ($amount > (float) $auction['chit_value']) {
-            throw new InvalidArgumentException('Disbursement amount cannot exceed the chit value');
-        }
-
         $winningTicket = Database::connection()->prepare(
             'SELECT member_id FROM group_tickets WHERE id = :id'
         );
@@ -137,9 +166,13 @@ class PrizePaymentService
         $pdo = Database::connection();
         $pdo->beginTransaction();
 
+        $previouslyPaid = 0.0;
+        $computedPrize = 0.0;
+        $amount = 0.0;
+
         try {
             $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
-            $lockStmt = $pdo->prepare("SELECT status, prize_approved_at FROM auctions WHERE id = :id$lock");
+            $lockStmt = $pdo->prepare("SELECT status, prize_approved_at, prize_amount FROM auctions WHERE id = :id$lock");
             $lockStmt->execute(['id' => $auctionId]);
             $lockedAuction = $lockStmt->fetch();
             if (!$lockedAuction || $lockedAuction['status'] !== 'completed') {
@@ -149,10 +182,30 @@ class PrizePaymentService
                 throw new InvalidArgumentException('Owner approval is required before disbursing the prize');
             }
 
-            $dupStmt = $pdo->prepare("SELECT id FROM payments WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed' LIMIT 1");
-            $dupStmt->execute(['aid' => $auctionId]);
-            if ($dupStmt->fetchColumn() !== false) {
-                throw new InvalidArgumentException('Prize has already been disbursed for this auction');
+            $sumStmt = $pdo->prepare(
+                "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed'"
+            );
+            $sumStmt->execute(['aid' => $auctionId]);
+            $previouslyPaid = round((float) $sumStmt->fetchColumn(), 2);
+            $computedPrize = round((float) $lockedAuction['prize_amount'], 2);
+            $remainingBefore = round($computedPrize - $previouslyPaid, 2);
+
+            if ($remainingBefore <= 0) {
+                throw new InvalidArgumentException('Prize has already been fully paid for this auction');
+            }
+
+            $rawAmount = $data['amount'] ?? null;
+            $amount = ($rawAmount === null || $rawAmount === '')
+                ? $remainingBefore
+                : round((float) $rawAmount, 2);
+
+            if ($amount <= 0) {
+                throw new InvalidArgumentException('Disbursement amount must be greater than zero');
+            }
+            if ($amount > $remainingBefore) {
+                throw new InvalidArgumentException(
+                    'Disbursement amount (₹' . number_format($amount, 2) . ') cannot exceed the remaining prize balance of ₹' . number_format($remainingBefore, 2)
+                );
             }
 
             $paymentId = $this->payments->create($pdo, [
@@ -184,15 +237,55 @@ class PrizePaymentService
             throw $e;
         }
 
-        Audit::log($userId, 'disburse_prize', 'payment', $paymentId, ['auction_id' => $auctionId]);
+        $totalPaid = round($previouslyPaid + $amount, 2);
+        $remainingBalance = round(max(0, $computedPrize - $totalPaid), 2);
 
-        return $this->payments->find($paymentId);
+        Audit::log($userId, 'disburse_prize', 'payment', $paymentId, [
+            'auction_id' => $auctionId,
+            'amount' => $amount,
+            'previously_paid' => $previouslyPaid,
+            'total_paid' => $totalPaid,
+            'remaining_balance' => $remainingBalance,
+        ]);
+
+        $payment = $this->payments->find($paymentId);
+        $payment['computed_prize'] = $computedPrize;
+        $payment['previously_paid'] = $previouslyPaid;
+        $payment['current_disbursement'] = $amount;
+        $payment['total_paid'] = $totalPaid;
+        $payment['remaining_balance'] = $remainingBalance;
+        $payment['is_fully_paid'] = $remainingBalance <= 0;
+
+        return $payment;
+    }
+
+    private function enrichDisbursementResponse(array $payment, int $auctionId): array
+    {
+        $auction = $this->auctions->find($auctionId);
+        $computedPrize = $auction ? round((float) $auction['prize_amount'], 2) : 0.0;
+        $stmt = Database::connection()->prepare(
+            "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed' AND id <= :pid"
+        );
+        $stmt->execute(['aid' => $auctionId, 'pid' => $payment['id']]);
+        $totalPaid = round((float) $stmt->fetchColumn(), 2);
+        $currentAmount = round((float) $payment['amount'], 2);
+        $previouslyPaid = round(max(0, $totalPaid - $currentAmount), 2);
+        $remainingBalance = round(max(0, $computedPrize - $totalPaid), 2);
+
+        $payment['computed_prize'] = $computedPrize;
+        $payment['previously_paid'] = $previouslyPaid;
+        $payment['current_disbursement'] = $currentAmount;
+        $payment['total_paid'] = $totalPaid;
+        $payment['remaining_balance'] = $remainingBalance;
+        $payment['is_fully_paid'] = $remainingBalance <= 0;
+
+        return $payment;
     }
 
     private function findExistingPrizePayment(int $auctionId): ?array
     {
         $stmt = Database::connection()->prepare(
-            "SELECT * FROM payments WHERE auction_id = :auction_id AND payment_type = 'prize' AND status != 'cancelled'"
+            "SELECT * FROM payments WHERE auction_id = :auction_id AND payment_type = 'prize' AND status != 'cancelled' ORDER BY id DESC LIMIT 1"
         );
         $stmt->execute(['auction_id' => $auctionId]);
         $row = $stmt->fetch();
@@ -205,6 +298,7 @@ class PrizePaymentService
         if (!$row) {
             throw new InvalidArgumentException('Auction not found');
         }
-        return $this->addWorkflowStatus($row);
+        $rows = $this->attachPayments([$this->addWorkflowStatus($row)]);
+        return $rows[0];
     }
 }

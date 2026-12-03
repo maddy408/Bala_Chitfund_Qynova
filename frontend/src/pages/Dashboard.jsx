@@ -1,7 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { useCompanySettings } from '../context/CompanySettingsContext';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
+import { ChevronRightIcon } from '../components/ActionIcons';
 import {
   BarChartIcon,
   CalendarIcon,
@@ -47,6 +49,11 @@ export default function Dashboard() {
     return <div className="empty-state">Loading dashboard...</div>;
   }
 
+  const now = new Date();
+  const todayStr = toLocalDateStr(now);
+  const monthStartStr = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
+  const monthEndStr = toLocalDateStr(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+
   return (
     <div>
       <div className="page-header">
@@ -67,12 +74,14 @@ export default function Dashboard() {
           sub={`${summary.groups.active} active`}
           accent="sky"
           Icon={GroupsIcon}
+          to="/groups"
         />
         <StatCard
           label="Members"
           value={summary.members.total}
           accent="mint"
           Icon={MembersIcon}
+          to="/members"
         />
         <StatCard
           label="Tickets"
@@ -80,24 +89,28 @@ export default function Dashboard() {
           sub={`${summary.tickets.active} active · ${summary.tickets.won} won`}
           accent="amber"
           Icon={TicketIcon}
+          to="/groups"
         />
         <StatCard
           label="Collected Today"
           value={formatCurrency(summary.collections.today)}
           accent="purple"
           Icon={RupeeIcon}
+          to={`/collections?tab=history&pay_payment_type=collection&pay_from_date=${todayStr}&pay_to_date=${todayStr}`}
         />
         <StatCard
           label="Collected This Month"
           value={formatCurrency(summary.collections.this_month)}
           accent="lime"
           Icon={RupeeIcon}
+          to={`/collections?tab=history&pay_payment_type=collection&pay_from_date=${monthStartStr}&pay_to_date=${monthEndStr}`}
         />
         <StatCard
           label="Outstanding Dues"
           value={formatCurrency(summary.outstanding_dues)}
           accent="purple"
           Icon={RupeeIcon}
+          to="/collections?tab=unpaid&due_status=unpaid"
         />
       </div>
 
@@ -179,19 +192,56 @@ export default function Dashboard() {
   );
 }
 
-function StatCard({ label, value, sub, accent = 'purple', Icon }) {
-  return (
-    <div className={`card stat-card has-icon accent-${accent}`}>
+function toLocalDateStr(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function StatCard({ label, value, sub, accent = 'purple', Icon, to }) {
+  const content = (
+    <>
       {Icon && (
         <span className={`stat-icon accent-${accent}`}>
           <Icon size={22} />
         </span>
       )}
       <div className="stat-body">
-        <div className="stat-label">{label}</div>
+        <div className="stat-label-row">
+          <div className="stat-label">{label}</div>
+          {to && (
+            <span className="stat-card-arrow" aria-hidden="true">
+              <ChevronRightIcon size={13} />
+            </span>
+          )}
+        </div>
         <div className="stat-value">{value}</div>
         {sub && <div className="stat-sub">{sub}</div>}
       </div>
+    </>
+  );
+
+  if (to) {
+    return (
+      <Link
+        to={to}
+        className={`card stat-card stat-card-link has-icon accent-${accent}`}
+        onClick={(e) => {
+          const interactive = e.target.closest('button, a');
+          if (interactive && interactive !== e.currentTarget) {
+            e.preventDefault();
+          }
+        }}
+      >
+        {content}
+      </Link>
+    );
+  }
+
+  return (
+    <div className={`card stat-card has-icon accent-${accent}`}>
+      {content}
     </div>
   );
 }

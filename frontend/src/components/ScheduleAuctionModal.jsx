@@ -103,8 +103,28 @@ export default function ScheduleAuctionModal({ groups, auction = null, onClose, 
     }
   }
 
+  const modalTitle = isEdit
+    ? `Edit Auction #${auction.status === 'cancelled' ? auction.installment_number : (auction.auction_sequence_number || auction.installment_number)}`
+    : 'Schedule Auction';
+
+  function handleGroupChange(newGroupId) {
+    if (isEdit) {
+      setForm((f) => ({ ...f, group_id: newGroupId }));
+      return;
+    }
+    const selectedGroup = groups.find((g) => String(g.id) === String(newGroupId));
+    const suggestedMonth = newGroupId
+      ? String(selectedGroup?.next_auction_number ?? 1)
+      : '';
+    setForm((f) => ({
+      ...f,
+      group_id: newGroupId,
+      installment_number: suggestedMonth,
+    }));
+  }
+
   return (
-    <Modal title={isEdit ? `Edit Auction #${auction.installment_number}` : 'Schedule Auction'} onClose={onClose} width={600}>
+    <Modal title={modalTitle} onClose={onClose} width={600}>
       <form className="modal-form compact-form" onSubmit={handleSubmit}>
         <div className="form-fields">
           {error && <div className="banner-error">{error}</div>}
@@ -114,7 +134,7 @@ export default function ScheduleAuctionModal({ groups, auction = null, onClose, 
               <label>Chit Group *</label>
               <select
                 value={form.group_id}
-                onChange={(e) => setForm((f) => ({ ...f, group_id: e.target.value }))}
+                onChange={(e) => handleGroupChange(e.target.value)}
                 required
                 disabled={isEdit}
               >

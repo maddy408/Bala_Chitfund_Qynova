@@ -243,7 +243,8 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
                             </span>
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>
-                            Due {formatDate(row.due_date)} · Due {formatCurrency(row.due_amount)} · Remaining {formatCurrency(rem)}
+                            Due {formatDate(row.due_date)} · Due {formatCurrency(row.due_amount)}
+                            {Number(row.winner_extra_amount || 0) > 0 ? ` (incl. +${formatCurrency(row.winner_extra_amount)} winner extra)` : ''} · Remaining {formatCurrency(rem)}
                           </div>
                         </div>
                       </label>

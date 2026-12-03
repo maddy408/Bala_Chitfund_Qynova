@@ -230,20 +230,35 @@ export default function MemberLedger() {
                   <th>Group</th>
                   <th>Ticket #</th>
                   <th>Chit Value</th>
-                  <th>Monthly Installment</th>
+                  <th>Normal Monthly</th>
+                  <th>Winner Extra</th>
+                  <th>Monthly Payable</th>
+                  <th>Total Due / Balance</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {tickets.map((t) => (
-                  <tr key={t.id}>
-                    <td>{t.group_name} ({t.group_code})</td>
-                    <td>{t.ticket_number}</td>
-                    <td>{formatCurrency(t.chit_value)}</td>
-                    <td>{formatCurrency(t.monthly_installment)}</td>
-                    <td><span className="badge">{t.status}</span></td>
-                  </tr>
-                ))}
+                {tickets.map((t) => {
+                  const extra = Number(t.winner_extra_monthly_amount || 0);
+                  const payable = Number(t.current_monthly_payable ?? t.monthly_installment);
+                  return (
+                    <tr key={t.id}>
+                      <td>{t.group_name} ({t.group_code})</td>
+                      <td>#{t.ticket_number}</td>
+                      <td>{formatCurrency(t.chit_value)}</td>
+                      <td>{formatCurrency(t.monthly_installment)}</td>
+                      <td>{extra > 0 ? `+${formatCurrency(extra)}` : '-'}</td>
+                      <td><strong>{formatCurrency(payable)}</strong></td>
+                      <td>
+                        <div>{formatCurrency(t.total_due ?? 0)}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>
+                          Bal: {formatCurrency(t.balance_due ?? 0)}
+                        </div>
+                      </td>
+                      <td><span className="badge">{t.status}</span></td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -168,20 +168,18 @@ export default function GroupDetail() {
   if (!group) return <div className="empty-state">Loading...</div>;
 
   const allocatedCount = Number(group.allocated_tickets ?? ticketsPagination.total_records ?? 0);
-  const remainingSlots = group.ticket_count - allocatedCount;
+  const remainingSlots = Math.max(0, group.ticket_count - allocatedCount);
+  const winnerExtra = Number(group.winner_extra_monthly_amount || 0);
 
   return (
-    <div>
+    <div className="group-detail-page">
       <div className="page-header">
         <div className="page-header-title">
           <span className="page-header-icon">
             <GroupsIcon size={18} />
           </span>
           <h2>
-            {group.name} <span className="badge">{group.group_code}</span>{' '}
-            <span className={`badge ${group.status === 'cancelled' ? 'badge-danger' : group.status === 'completed' ? 'badge-success' : ''}`}>
-              {group.status}
-            </span>
+            {group.name} <span className="badge">{group.group_code}</span>
           </h2>
         </div>
         <div className="table-actions">
@@ -245,64 +243,242 @@ export default function GroupDetail() {
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
-      <div className="stat-grid">
-        <Stat label="Chit Value" value={formatCurrency(group.chit_value)} />
-        <Stat label="Monthly Installment" value={formatCurrency(group.monthly_installment)} />
-        <Stat label="Duration" value={`${group.duration_months} months`} />
-        <Stat label="Tickets Allocated" value={`${allocatedCount} / ${group.ticket_count}`} />
-        <Stat label="Remaining Tickets" value={Math.max(0, remainingSlots)} />
+      {/* Compact Horizontal Summary */}
+      <div className="card group-summary-card">
+        <div className="group-summary-metrics">
+          <div className="group-summary-item">
+            <span className="group-summary-label">Chit Value</span>
+            <span className="group-summary-value">{formatCurrency(group.chit_value)}</span>
+          </div>
+          <div className="group-summary-item">
+            <span className="group-summary-label">Monthly Installment</span>
+            <span className="group-summary-value">{formatCurrency(group.monthly_installment)}</span>
+          </div>
+          <div className="group-summary-item">
+            <span className="group-summary-label">Duration</span>
+            <span className="group-summary-value">{group.duration_months} months</span>
+          </div>
+          <div className="group-summary-item">
+            <span className="group-summary-label">Tickets Allocated</span>
+            <span className="group-summary-value">
+              {allocatedCount} / {group.ticket_count}
+            </span>
+          </div>
+        </div>
+
+        <div className="group-summary-meta">
+          <span className="group-meta-item">
+            <span className="group-meta-label">Winner Extra / Month:</span>{' '}
+            <strong>{winnerExtra > 0 ? formatCurrency(winnerExtra) : '₹0.00'}</strong>
+          </span>
+          <span className="group-meta-sep" aria-hidden="true">•</span>
+          <span className="group-meta-item">
+            <span className="group-meta-label">Group Status:</span>{' '}
+            <span
+              className={`badge ${
+                group.status === 'cancelled'
+                  ? 'badge-danger'
+                  : group.status === 'completed'
+                    ? 'badge-success'
+                    : ''
+              }`}
+            >
+              {group.status}
+            </span>
+          </span>
+          {group.auction_day_of_month && (
+            <>
+              <span className="group-meta-sep" aria-hidden="true">•</span>
+              <span className="group-meta-item">
+                <span className="group-meta-label">Auction Day:</span>{' '}
+                <strong>Day {group.auction_day_of_month}</strong>
+              </span>
+            </>
+          )}
+        </div>
       </div>
 
-      <div className="grid-2">
-        <div className="card">
-          <h3>Assigned Members &amp; Tickets</h3>
-
-          <div className="list-toolbar compact-form">
-            <div className="field list-toolbar-search">
-              <input
-                placeholder="Search ticket #, member name or code..."
-                value={ticketParams.searchInput}
-                onChange={(e) => ticketParams.setSearchInput(e.target.value)}
-              />
-            </div>
-            <div className="field list-toolbar-filter">
-              <select
-                value={ticketParams.filters.status}
-                onChange={(e) => ticketParams.setFilter('status', e.target.value)}
-              >
-                <option value="">All Statuses</option>
-                <option value="active">Active</option>
-                <option value="won">Won</option>
-                <option value="completed">Completed</option>
-              </select>
-            </div>
+      {/* Separate Financial Summary Area */}
+      <div className="group-financial-bar" aria-label="Financial Summary">
+        <span className="group-financial-heading">Financial Summary</span>
+        <div className="group-financial-items">
+          <div className="group-financial-item">
+            <span className="group-financial-label">Monthly Due Total</span>
+            <strong className="group-financial-value">
+              {formatCurrency(group.next_monthly_due_total || 0)}
+            </strong>
           </div>
+          <div className="group-financial-item">
+            <span className="group-financial-label">Group Outstanding</span>
+            <strong className="group-financial-value group-financial-outstanding">
+              {formatCurrency(group.total_outstanding_amount || 0)}
+            </strong>
+          </div>
+        </div>
+      </div>
 
-          {ticketsLoading ? (
-            <div className="empty-state">Loading tickets...</div>
-          ) : tickets.length === 0 ? (
-            <div className="empty-state">No tickets found.</div>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <SortableTh label="#" column="ticket_number" sortBy={ticketParams.sortBy} sortDir={ticketParams.sortDir} onSort={ticketParams.setSort} />
-                    <SortableTh label="Member" column="member_name" sortBy={ticketParams.sortBy} sortDir={ticketParams.sortDir} onSort={ticketParams.setSort} />
-                    <SortableTh label="Status" column="status" sortBy={ticketParams.sortBy} sortDir={ticketParams.sortDir} onSort={ticketParams.setSort} />
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tickets.map((t) => (
+      {/* Compact Allocate Ticket Section */}
+      {group.status !== 'active' ? (
+        <div className="group-allocate-notice">
+          Tickets cannot be allocated to a {group.status} group.
+        </div>
+      ) : remainingSlots <= 0 ? (
+        <div className="group-allocate-notice group-allocate-complete">
+          All tickets are allocated.
+        </div>
+      ) : (
+        <div className="card group-allocate-card">
+          <div className="group-allocate-header">
+            <div className="group-allocate-title-row">
+              <h3>Allocate Ticket</h3>
+              <span className="badge">{remainingSlots} remaining</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              onClick={() => setShowAssignModal(true)}
+            >
+              + Add Multiple
+            </button>
+          </div>
+          <form className="group-allocate-form compact-form" onSubmit={handleAllocate}>
+            {allocateError && <div className="banner-error">{allocateError}</div>}
+            <div className="group-allocate-row">
+              <div className="field group-allocate-member">
+                <label>Member *</label>
+                <select
+                  value={allocateForm.member_id}
+                  onChange={(e) => setAllocateForm((f) => ({ ...f, member_id: e.target.value }))}
+                  required
+                >
+                  <option value="">Select member...</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.member_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field group-allocate-ticket">
+                <label>Ticket # (auto)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={group.ticket_count}
+                  placeholder="Auto"
+                  value={allocateForm.ticket_number}
+                  onChange={(e) => setAllocateForm((f) => ({ ...f, ticket_number: e.target.value }))}
+                />
+              </div>
+              <div className="group-allocate-submit">
+                <button className="btn" type="submit" disabled={allocating}>
+                  {allocating ? 'Allocating...' : 'Allocate Ticket'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Main Focus: Assigned Members & Tickets */}
+      <div className="card group-tickets-card">
+        <div className="group-tickets-header">
+          <h3>Assigned Members &amp; Tickets</h3>
+          <span className="group-tickets-count">
+            {ticketsPagination.total_records} {ticketsPagination.total_records === 1 ? 'ticket' : 'tickets'}
+          </span>
+        </div>
+
+        <div className="list-toolbar compact-form">
+          <div className="field list-toolbar-search">
+            <input
+              placeholder="Search ticket #, member name, code or phone..."
+              value={ticketParams.searchInput}
+              onChange={(e) => ticketParams.setSearchInput(e.target.value)}
+            />
+          </div>
+          <div className="field list-toolbar-filter">
+            <select
+              value={ticketParams.filters.status}
+              onChange={(e) => ticketParams.setFilter('status', e.target.value)}
+            >
+              <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="won">Won</option>
+              <option value="completed">Completed</option>
+            </select>
+          </div>
+        </div>
+
+        {ticketsLoading ? (
+          <div className="empty-state">Loading tickets...</div>
+        ) : tickets.length === 0 ? (
+          <div className="empty-state">No tickets found.</div>
+        ) : (
+          <div className="table-wrap">
+            <table className="group-tickets-table">
+              <thead>
+                <tr>
+                  <SortableTh
+                    label="Ticket #"
+                    column="ticket_number"
+                    sortBy={ticketParams.sortBy}
+                    sortDir={ticketParams.sortDir}
+                    onSort={ticketParams.setSort}
+                  />
+                  <SortableTh
+                    label="Member"
+                    column="member_name"
+                    sortBy={ticketParams.sortBy}
+                    sortDir={ticketParams.sortDir}
+                    onSort={ticketParams.setSort}
+                  />
+                  <th>Phone</th>
+                  <SortableTh
+                    label="Status"
+                    column="status"
+                    sortBy={ticketParams.sortBy}
+                    sortDir={ticketParams.sortDir}
+                    onSort={ticketParams.setSort}
+                  />
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tickets.map((t) => {
+                  const multiCount = Number(t.member_tickets_in_group || 1);
+                  return (
                     <Fragment key={t.id}>
                       <tr>
-                        <td>#{t.ticket_number}</td>
+                        <td className="ticket-num-cell">#{t.ticket_number}</td>
                         <td>
-                          <div><strong>{t.member_name}</strong> <span style={{ color: 'var(--color-muted)', fontSize: 12 }}>({t.member_code})</span></div>
-                          {t.member_phone && <div style={{ color: 'var(--color-muted)', fontSize: 12 }}>{t.member_phone}</div>}
+                          <div className="ticket-member-cell">
+                            <strong>{t.member_name}</strong>
+                            <span className="ticket-member-code">{t.member_code}</span>
+                            {multiCount > 1 && (
+                              <span
+                                className="ticket-multi-badge"
+                                title={`This member holds ${multiCount} tickets in this group`}
+                              >
+                                {multiCount} tickets
+                              </span>
+                            )}
+                          </div>
                         </td>
-                        <td><span className="badge">{t.status}</span></td>
+                        <td className="ticket-phone-cell">{t.member_phone || '—'}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              t.status === 'won'
+                                ? 'badge-warning'
+                                : t.status === 'completed'
+                                  ? 'badge-success'
+                                  : ''
+                            }`}
+                          >
+                            {t.status}
+                          </span>
+                        </td>
                         <td style={{ textAlign: 'right' }}>
                           <div className="row-actions">
                             <button
@@ -341,89 +517,38 @@ export default function GroupDetail() {
                       </tr>
                       {expandedTicket === t.id && (
                         <tr>
-                          <td colSpan={4}>
+                          <td colSpan={5}>
                             <InstallmentMiniTable
                               rows={instState.items}
                               loading={instState.loading}
                               pagination={instState.pagination}
                               onPageChange={setInstPage}
-                              onLimitChange={(newLim) => { setInstLimit(newLim); setInstPage(1); }}
+                              onLimitChange={(newLim) => {
+                                setInstLimit(newLim);
+                                setInstPage(1);
+                              }}
                             />
                           </td>
                         </tr>
                       )}
                     </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <Pagination
-            page={ticketsPagination.page}
-            limit={ticketsPagination.limit}
-            totalRecords={ticketsPagination.total_records}
-            totalPages={ticketsPagination.total_pages}
-            onPageChange={ticketParams.setPage}
-            onLimitChange={ticketParams.setLimit}
-            disabled={ticketsLoading}
-            compact
-          />
-        </div>
-
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
-            <h3 style={{ margin: 0 }}>Allocate Ticket</h3>
-            {group.status === 'active' && remainingSlots > 0 && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setShowAssignModal(true)}
-              >
-                + Add Members
-              </button>
-            )}
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-          {group.status !== 'active' ? (
-            <div className="empty-state">Tickets cannot be allocated to a {group.status} group.</div>
-          ) : remainingSlots <= 0 ? (
-            <div className="empty-state">All {group.ticket_count} tickets are allocated.</div>
-          ) : (
-            <form className="compact-form" onSubmit={handleAllocate}>
-              {allocateError && <div className="banner-error">{allocateError}</div>}
-              <div className="form-grid form-grid-2">
-                <div className="field">
-                  <label>Member *</label>
-                  <select
-                    value={allocateForm.member_id}
-                    onChange={(e) => setAllocateForm((f) => ({ ...f, member_id: e.target.value }))}
-                    required
-                  >
-                    <option value="">Select member...</option>
-                    {members.map((m) => (
-                      <option key={m.id} value={m.id}>{m.name} ({m.member_code})</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Ticket # (optional — auto)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={group.ticket_count}
-                    value={allocateForm.ticket_number}
-                    onChange={(e) => setAllocateForm((f) => ({ ...f, ticket_number: e.target.value }))}
-                  />
-                </div>
-              </div>
-              <div className="form-actions">
-                <button className="btn" type="submit" disabled={allocating}>
-                  {allocating ? 'Allocating...' : 'Allocate Ticket'}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
+        )}
+
+        <Pagination
+          page={ticketsPagination.page}
+          limit={ticketsPagination.limit}
+          totalRecords={ticketsPagination.total_records}
+          totalPages={ticketsPagination.total_pages}
+          onPageChange={ticketParams.setPage}
+          onLimitChange={ticketParams.setLimit}
+          disabled={ticketsLoading}
+          compact
+        />
       </div>
 
       {showAssignModal && group && (
@@ -443,10 +568,15 @@ export default function GroupDetail() {
         <GroupFormModal
           group={group}
           onClose={() => setShowEditGroup(false)}
+          onMembersChanged={() => {
+            loadGroupAndOptions();
+            loadTickets();
+          }}
           onSaved={(saved) => {
             setShowEditGroup(false);
             setBannerSuccess(`Chit group "${saved.name}" updated.`);
             loadGroupAndOptions();
+            loadTickets();
           }}
         />
       )}
@@ -508,7 +638,14 @@ function InstallmentMiniTable({ rows, loading, pagination, onPageChange, onLimit
             <tr key={i.id}>
               <td>{i.installment_number}</td>
               <td>{formatDate(i.due_date)}</td>
-              <td>{formatCurrency(i.due_amount)}</td>
+              <td>
+                <div>{formatCurrency(i.due_amount)}</div>
+                {Number(i.winner_extra_amount || 0) > 0 && (
+                  <div style={{ fontSize: 11, color: 'var(--color-muted)' }}>
+                    incl. +{formatCurrency(i.winner_extra_amount)} winner extra
+                  </div>
+                )}
+              </td>
               <td>{formatCurrency(i.paid_amount)}</td>
               <td><span className="badge">{i.status}</span></td>
             </tr>
@@ -524,15 +661,6 @@ function InstallmentMiniTable({ rows, loading, pagination, onPageChange, onLimit
         onLimitChange={onLimitChange}
         compact
       />
-    </div>
-  );
-}
-
-function Stat({ label, value }) {
-  return (
-    <div className="card stat-card">
-      <div className="stat-label">{label}</div>
-      <div className="stat-value">{value}</div>
     </div>
   );
 }

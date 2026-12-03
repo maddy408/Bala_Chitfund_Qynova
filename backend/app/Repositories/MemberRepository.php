@@ -513,9 +513,15 @@ class MemberRepository
     {
         $tickets = Database::connection()->prepare(
             'SELECT gt.id, gt.ticket_number, gt.status, g.id AS group_id, g.name AS group_name, g.group_code,
-                    g.chit_value, g.monthly_installment
+                    g.chit_value, g.monthly_installment,
+                    COALESCE(a.winner_extra_monthly_amount, 0) AS winner_extra_monthly_amount,
+                    (g.monthly_installment + COALESCE(a.winner_extra_monthly_amount, 0)) AS current_monthly_payable,
+                    (SELECT COALESCE(SUM(i.due_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id) AS total_due,
+                    (SELECT COALESCE(SUM(i.paid_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id) AS total_paid,
+                    (SELECT COALESCE(SUM(i.due_amount - i.paid_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id) AS balance_due
              FROM group_tickets gt
              JOIN chit_groups g ON g.id = gt.group_id
+             LEFT JOIN auctions a ON a.id = gt.won_auction_id
              WHERE gt.member_id = :member_id
              ORDER BY g.name, gt.ticket_number'
         );

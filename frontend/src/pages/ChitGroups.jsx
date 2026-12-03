@@ -273,6 +273,7 @@ export default function ChitGroups() {
         <GroupFormModal
           group={editGroup}
           onClose={() => { setShowModal(false); setEditGroup(null); }}
+          onMembersChanged={load}
           onSaved={(savedGroup) => {
             const wasEdit = Boolean(editGroup);
             setShowModal(false);

@@ -53,7 +53,8 @@ class GroupTicketRepository
         $sql = "SELECT gt.id, gt.group_id, gt.ticket_number, gt.member_id, gt.status,
                        gt.won_auction_id, gt.allocated_at,
                        m.name AS member_name, m.phone AS member_phone, m.member_code,
-                       g.status AS group_status
+                       g.status AS group_status,
+                       (SELECT COUNT(*) FROM group_tickets gt2 WHERE gt2.group_id = gt.group_id AND gt2.member_id = gt.member_id) AS member_tickets_in_group
                 FROM group_tickets gt
                 JOIN chit_groups g ON g.id = gt.group_id
                 JOIN members m ON m.id = gt.member_id
@@ -70,14 +71,16 @@ class GroupTicketRepository
     public function forGroup(int $groupId): array
     {
         $stmt = Database::connection()->prepare(
-            'SELECT gt.*, m.name AS member_name, m.phone AS member_phone, m.member_code
+            'SELECT gt.*, m.name AS member_name, m.phone AS member_phone, m.member_code,
+                    g.status AS group_status
              FROM group_tickets gt
+             JOIN chit_groups g ON g.id = gt.group_id
              JOIN members m ON m.id = gt.member_id
              WHERE gt.group_id = :group_id
              ORDER BY gt.ticket_number ASC'
         );
         $stmt->execute(['group_id' => $groupId]);
-        return $stmt->fetchAll();
+        return $this->attachFlags($stmt->fetchAll());
     }
 
     public function find(int $id): ?array
@@ -188,6 +191,19 @@ class GroupTicketRepository
         ];
     }
 
+    public function replaceMember(PDO $pdo, int $ticketId, int $newMemberId): void
+    {
+        $stmt = $pdo->prepare(
+            'UPDATE group_tickets
+             SET member_id = :member_id, updated_at = NOW()
+             WHERE id = :id'
+        );
+        $stmt->execute([
+            'member_id' => $newMemberId,
+            'id' => $ticketId,
+        ]);
+    }
+
     public function deleteWithInstallments(PDO $pdo, int $ticketId): void
     {
         $pdo->prepare('DELETE FROM installments WHERE group_ticket_id = :id')->execute(['id' => $ticketId]);
@@ -228,6 +244,9 @@ class GroupTicketRepository
             $row['can_delete'] = (($row['status'] ?? '') === 'active')
                 && (($row['group_status'] ?? 'active') === 'active')
                 && !$hasDeps;
+            $row['can_replace'] = (($row['status'] ?? '') === 'active')
+                && empty($row['won_auction_id'])
+                && (($row['group_status'] ?? 'active') === 'active');
         }
 
         return $rows;

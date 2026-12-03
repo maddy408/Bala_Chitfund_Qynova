@@ -64,6 +64,8 @@ class ChitGroupController extends Controller
             'ticket_count' => 'required|integer',
             'duration_months' => 'required|integer',
             'monthly_installment' => 'required|numeric',
+            'winner_extra_monthly_amount' => 'numeric',
+            'winner_extra_effective_date' => 'date',
             'start_date' => 'required|date',
         ]);
 
@@ -88,6 +90,8 @@ class ChitGroupController extends Controller
             'ticket_count' => 'integer',
             'duration_months' => 'integer',
             'monthly_installment' => 'numeric',
+            'winner_extra_monthly_amount' => 'numeric',
+            'winner_extra_effective_date' => 'date',
             'start_date' => 'date',
             'status' => 'in:active,completed,cancelled',
             'auction_day_of_month' => 'integer',

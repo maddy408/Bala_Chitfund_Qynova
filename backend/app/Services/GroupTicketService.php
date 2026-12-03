@@ -212,6 +212,64 @@ class GroupTicketService
         return array_values(array_filter(array_map(fn ($id) => $this->tickets->find($id), $createdTickets)));
     }
 
+    public function replaceMember(int $groupId, int $ticketId, int $newMemberId, ?int $userId, string $reason = ''): array
+    {
+        $group = $this->groups->find($groupId);
+        if (!$group) {
+            throw new InvalidArgumentException('Chit group not found');
+        }
+        if ($group['status'] !== 'active') {
+            throw new InvalidArgumentException('Members can only be replaced in an active chit group');
+        }
+
+        $ticket = $this->tickets->find($ticketId);
+        if (!$ticket || (int) $ticket['group_id'] !== $groupId) {
+            throw new InvalidArgumentException('Ticket not found in this chit group');
+        }
+        if ($ticket['status'] !== 'active' || !empty($ticket['won_auction_id'])) {
+            throw new InvalidArgumentException('Cannot replace member on a ticket that has already won an auction or is completed; winner status cannot be transferred.');
+        }
+
+        $oldMemberId = (int) $ticket['member_id'];
+        if ($newMemberId === $oldMemberId) {
+            throw new InvalidArgumentException('Please select a different member to replace the current member.');
+        }
+
+        $newMember = $this->members->find($newMemberId);
+        if (!$newMember) {
+            throw new InvalidArgumentException('Replacement member not found');
+        }
+        if (!(int) $newMember['is_active']) {
+            throw new InvalidArgumentException('Cannot assign an inactive member to a ticket');
+        }
+
+        $oldMember = $this->members->find($oldMemberId);
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            // Only updates group_tickets.member_id; existing payments, ledgers, and auction records remain untouched.
+            $this->tickets->replaceMember($pdo, $ticketId, $newMemberId);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'replace_member', 'group_ticket', $ticketId, [
+            'group_id' => $groupId,
+            'group_code' => $group['group_code'],
+            'ticket_number' => (int) $ticket['ticket_number'],
+            'old_member_id' => $oldMemberId,
+            'old_member_name' => $oldMember['name'] ?? null,
+            'new_member_id' => $newMemberId,
+            'new_member_name' => $newMember['name'],
+            'reason' => trim($reason) !== '' ? trim($reason) : 'Member replaced on active ticket',
+        ]);
+
+        return $this->tickets->find($ticketId);
+    }
+
     public function delete(int $groupId, int $ticketId, ?int $userId, string $reason = ''): void
     {
         $group = $this->groups->find($groupId);

@@ -13,6 +13,14 @@ import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
 import { ChevronRightIcon, PencilIcon, TrashIcon, WhatsAppLogoIcon, XCircleIcon } from '../components/ActionIcons';
 
+function getAuctionMonthNumber(auction) {
+  if (!auction) return 0;
+  if (auction.status === 'cancelled') {
+    return Number(auction.installment_number || 0);
+  }
+  return Number(auction.auction_sequence_number || auction.installment_number || 0);
+}
+
 export default function Auctions() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -51,9 +59,13 @@ export default function Auctions() {
 
   const queryStr = buildQuery();
 
-  useEffect(() => {
+  const refreshGroups = useCallback(() => {
     api.get('/groups/options').then(setGroups).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    refreshGroups();
+  }, [refreshGroups]);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -78,15 +90,17 @@ export default function Auctions() {
   async function executeAuctionAction(reason) {
     if (!confirmAction) return;
     const { type, auction } = confirmAction;
+    const monthNum = getAuctionMonthNumber(auction);
     if (type === 'delete') {
       await api.delete(`/auctions/${auction.id}`, { reason });
-      setBannerSuccess(`Scheduled auction (${auction.group_name} Month #${auction.installment_number}) was deleted.`);
+      setBannerSuccess(`Scheduled auction (${auction.group_name} Month #${monthNum}) was deleted.`);
     } else if (type === 'cancel') {
       await api.post(`/auctions/${auction.id}/cancel`, { reason });
-      setBannerSuccess(`Auction (${auction.group_name} Month #${auction.installment_number}) was cancelled.`);
+      setBannerSuccess(`Auction (${auction.group_name} Month #${monthNum}) was cancelled.`);
     }
     setConfirmAction(null);
     load();
+    refreshGroups();
   }
 
   return (
@@ -168,7 +182,9 @@ export default function Auctions() {
                 </tr>
               </thead>
               <tbody>
-                {auctions.map((a) => (
+                {auctions.map((a) => {
+                  const monthNum = getAuctionMonthNumber(a);
+                  return (
                   <tr
                     key={a.id}
                     className="clickable-row"
@@ -182,7 +198,7 @@ export default function Auctions() {
                     }}
                   >
                     <td>{a.group_name} ({a.group_code})</td>
-                    <td>{a.installment_number}</td>
+                    <td>{monthNum}</td>
                     <td>{formatDate(a.auction_date)}</td>
                     <td>{a.auction_type}</td>
                     <td>
@@ -202,7 +218,7 @@ export default function Auctions() {
                             type="button"
                             className="icon-btn"
                             title="Send WhatsApp Message"
-                            aria-label={`Send winner WhatsApp message for auction #${a.installment_number}`}
+                            aria-label={`Send winner WhatsApp message for auction #${monthNum}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setWhatsAppAuction(a);
@@ -216,7 +232,7 @@ export default function Auctions() {
                             type="button"
                             className="icon-btn"
                             title="Edit Auction"
-                            aria-label={`Edit auction #${a.installment_number}`}
+                            aria-label={`Edit auction #${monthNum}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setEditAuction(a);
@@ -230,7 +246,7 @@ export default function Auctions() {
                             type="button"
                             className="icon-btn icon-btn-danger"
                             title="Delete"
-                            aria-label={`Delete auction #${a.installment_number}`}
+                            aria-label={`Delete auction #${monthNum}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setConfirmAction({ type: 'delete', auction: a });
@@ -244,7 +260,7 @@ export default function Auctions() {
                             type="button"
                             className="icon-btn icon-btn-danger"
                             title="Cancel Auction"
-                            aria-label={`Cancel auction #${a.installment_number}`}
+                            aria-label={`Cancel auction #${monthNum}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setConfirmAction({ type: 'cancel', auction: a });
@@ -259,7 +275,8 @@ export default function Auctions() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -287,6 +304,7 @@ export default function Auctions() {
             setEditAuction(null);
             if (wasEdit) setBannerSuccess('Auction updated.');
             load();
+            refreshGroups();
           }}
         />
       )}
@@ -306,10 +324,10 @@ export default function Auctions() {
           title={confirmAction.type === 'delete' ? 'Delete Scheduled Auction' : 'Cancel Auction'}
           message={
             confirmAction.type === 'delete'
-              ? `Permanently delete the scheduled auction for "${confirmAction.auction.group_name}" (Month #${confirmAction.auction.installment_number}, ${formatDate(confirmAction.auction.auction_date)})?`
+              ? `Permanently delete the scheduled auction for "${confirmAction.auction.group_name}" (Month #${getAuctionMonthNumber(confirmAction.auction)}, ${formatDate(confirmAction.auction.auction_date)})?`
               : confirmAction.auction.status === 'completed'
-                ? `Cancel completed auction for "${confirmAction.auction.group_name}" (Month #${confirmAction.auction.installment_number})? This reverses its winning ticket status and dividend allocations while preserving audit history.`
-                : `Cancel scheduled auction for "${confirmAction.auction.group_name}" (Month #${confirmAction.auction.installment_number})?`
+                ? `Cancel completed auction for "${confirmAction.auction.group_name}" (Month #${getAuctionMonthNumber(confirmAction.auction)})? This reverses its winning ticket status and dividend allocations while preserving audit history.`
+                : `Cancel scheduled auction for "${confirmAction.auction.group_name}" (Month #${getAuctionMonthNumber(confirmAction.auction)})?`
           }
           confirmLabel={confirmAction.type === 'delete' ? 'Delete Auction' : 'Cancel Auction'}
           requireReason={confirmAction.type === 'cancel' && confirmAction.auction.status === 'completed'}

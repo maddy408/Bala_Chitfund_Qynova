@@ -40,9 +40,13 @@ class MessageTemplateService
             'label' => 'Overdue Payment Reminder',
             'text' => "Dear {member_name},\n\nYour installment #{installment_number} of {amount} for {group_name} (Ticket #{ticket_number}), due on {due_date}, is now overdue. Please clear this at the earliest to avoid inconvenience.\n\nRegards,\n{company_name}",
         ],
+        'prize_partial_notification' => [
+            'label' => 'Partial Prize Disbursement Notification',
+            'text' => "Dear {member_name},\n\nA partial prize payment has been disbursed for {group_name} (Ticket #{ticket_number}).\n\nComputed Prize: {computed_prize}\nCurrent Payment: {amount}\nTotal Paid: {total_paid}\nRemaining Balance: {remaining_balance}\n\nRegards,\n{company_name}",
+        ],
         'prize_notification' => [
-            'label' => 'Prize Approval / Completion Notification',
-            'text' => "Dear {member_name},\n\nYour prize payment of {amount} for {group_name} (Ticket #{ticket_number}) has been processed.\n\nRegards,\n{company_name}",
+            'label' => 'Full Prize Payment Completion Notification',
+            'text' => "Dear {member_name},\n\nYour full prize payment for {group_name} (Ticket #{ticket_number}) has been completed.\n\nComputed Prize: {computed_prize}\nCurrent Payment: {amount}\nTotal Paid: {total_paid}\nRemaining Balance: {remaining_balance}\n\nRegards,\n{company_name}",
         ],
         'payment_confirmation' => [
             'label' => 'Payment Confirmation',
@@ -194,18 +198,66 @@ class MessageTemplateService
             $params['group_name'] = $auction['group_name'];
             $params['auction_date'] = $auction['auction_date'];
             $params['auction_time'] = $auction['auction_time'] ?? '';
-        } elseif ($key === 'prize_notification') {
+        } elseif (in_array($key, ['prize_notification', 'prize_partial_notification'], true)) {
             if (empty($context['auction_id'])) {
                 throw new InvalidArgumentException('auction_id is required for this template');
             }
-            $auction = $this->findAuctionWithContext((int) $context['auction_id']);
+            $auctionId = (int) $context['auction_id'];
+            $auction = $this->findAuctionWithContext($auctionId);
             if (!$auction || !$auction['winning_member_name']) {
                 throw new InvalidArgumentException('Auction not found or not finalized');
             }
+
+            $pdo = Database::connection();
+            if (!empty($context['payment_id'])) {
+                $pStmt = $pdo->prepare(
+                    "SELECT id, amount, payment_date, payment_mode, receipt_number
+                     FROM payments
+                     WHERE id = :pid AND auction_id = :aid AND payment_type = 'prize' AND status = 'completed'
+                     LIMIT 1"
+                );
+                $pStmt->execute(['pid' => (int) $context['payment_id'], 'aid' => $auctionId]);
+            } else {
+                $pStmt = $pdo->prepare(
+                    "SELECT id, amount, payment_date, payment_mode, receipt_number
+                     FROM payments
+                     WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed'
+                     ORDER BY id DESC
+                     LIMIT 1"
+                );
+                $pStmt->execute(['aid' => $auctionId]);
+            }
+            $payment = $pStmt->fetch();
+            if (!$payment) {
+                throw new InvalidArgumentException('No completed prize disbursement found for this auction');
+            }
+
+            $sumStmt = $pdo->prepare(
+                "SELECT COALESCE(SUM(amount), 0)
+                 FROM payments
+                 WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed' AND id <= :pid"
+            );
+            $sumStmt->execute(['aid' => $auctionId, 'pid' => (int) $payment['id']]);
+
+            $computedPrize = round((float) $auction['prize_amount'], 2);
+            $currentPayment = round((float) $payment['amount'], 2);
+            $totalPaid = round((float) $sumStmt->fetchColumn(), 2);
+            $remainingBalance = round(max(0, $computedPrize - $totalPaid), 2);
+
+            if ($key === 'prize_notification' && $remainingBalance > 0 && $this->settings->get(self::SETTING_PREFIX . 'prize_notification') === null) {
+                $key = 'prize_partial_notification';
+            }
+
             $params['member_name'] = $auction['winning_member_name'];
             $params['group_name'] = $auction['group_name'];
             $params['ticket_number'] = $auction['winning_ticket_number'];
-            $params['amount'] = '₹' . number_format((float) $auction['prize_amount'], 2);
+            $params['amount'] = '₹' . number_format($currentPayment, 2);
+            $params['current_payment'] = '₹' . number_format($currentPayment, 2);
+            $params['computed_prize'] = '₹' . number_format($computedPrize, 2);
+            $params['prize_amount'] = '₹' . number_format($computedPrize, 2);
+            $params['total_paid'] = '₹' . number_format($totalPaid, 2);
+            $params['remaining_balance'] = '₹' . number_format($remainingBalance, 2);
+            $params['receipt_number'] = $payment['receipt_number'] ?? ('#' . $payment['id']);
             $phone = $auction['winning_member_phone'];
         } elseif ($key === 'payment_confirmation') {
             if (empty($context['payment_id'])) {

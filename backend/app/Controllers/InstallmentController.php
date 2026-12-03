@@ -86,7 +86,12 @@ class InstallmentController extends Controller
             $p['sort_dir']
         );
 
-        $summary = $this->repository->monthlySummary($filters);
+        $summaryFilters = [
+            'view' => $view !== '' ? $view : 'month',
+            'month' => $month,
+            'group_id' => $groupId,
+        ];
+        $summary = $this->repository->monthlySummary($summaryFilters);
 
         Response::success(Paginator::format($result['data'], $result['total'], $p['page'], $p['limit'], [
             'summary' => $summary,

@@ -69,7 +69,8 @@ $router->get('/api/groups/{groupId}/tickets', [GroupTicketController::class, 'in
 $router->get('/api/groups/{groupId}/tickets/all', [GroupTicketController::class, 'all'], [$license, $auth]);
 $router->post('/api/groups/{groupId}/tickets', [GroupTicketController::class, 'store'], [$license, $auth]);
 $router->post('/api/groups/{groupId}/tickets/bulk', [GroupTicketController::class, 'storeBulk'], [$license, $auth]);
-$router->delete('/api/groups/{groupId}/tickets/{ticketId}', [GroupTicketController::class, 'destroy'], [$license, $auth, $ownerOnly]);
+$router->post('/api/groups/{groupId}/tickets/{ticketId}/replace', [GroupTicketController::class, 'replace'], [$license, $auth]);
+$router->delete('/api/groups/{groupId}/tickets/{ticketId}', [GroupTicketController::class, 'destroy'], [$license, $auth]);
 
 // ---- Installments ----
 $router->get('/api/groups/{groupId}/installments', [InstallmentController::class, 'index'], [$license, $auth]);

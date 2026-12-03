@@ -44,8 +44,10 @@ class ChitGroupRepository
         }
 
         $sql = "SELECT g.id, g.group_code, g.name, g.chit_value, g.ticket_count, g.duration_months,
-                       g.monthly_installment, g.start_date, g.auction_day_of_month, g.status, g.created_at,
-                       (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets
+                       g.monthly_installment, g.winner_extra_monthly_amount, g.winner_extra_effective_date,
+                       g.start_date, g.auction_day_of_month, g.status, g.created_at,
+                       (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets,
+                       (SELECT COUNT(DISTINCT gt.member_id) FROM group_tickets gt WHERE gt.group_id = g.id) AS total_members
                 FROM chit_groups g
                 $whereSql
                 ORDER BY $sortExpr $sortDir, g.id $sortDir
@@ -59,16 +61,31 @@ class ChitGroupRepository
 
     public function options(): array
     {
-        return Database::connection()->query(
-            'SELECT id, group_code, name, status FROM chit_groups ORDER BY name ASC'
+        $rows = Database::connection()->query(
+            "SELECT g.id, g.group_code, g.name, g.status, g.start_date, g.duration_months,
+                    (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets,
+                    (SELECT COUNT(*) FROM auctions a WHERE a.group_id = g.id AND a.status != 'cancelled') AS active_auctions_count,
+                    (SELECT COUNT(*) FROM auctions a WHERE a.group_id = g.id AND a.status = 'completed') AS completed_auctions_count
+             FROM chit_groups g
+             ORDER BY g.name ASC"
         )->fetchAll();
+
+        $auctionRepo = new AuctionRepository();
+        foreach ($rows as &$row) {
+            $row['active_auctions_count'] = (int) ($row['active_auctions_count'] ?? 0);
+            $row['completed_auctions_count'] = (int) ($row['completed_auctions_count'] ?? 0);
+            $row['next_auction_number'] = $auctionRepo->nextInstallmentNumber((int) $row['id']);
+        }
+
+        return $rows;
     }
 
     public function all(): array
     {
         return Database::connection()->query(
             "SELECT g.*,
-                    (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets
+                    (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets,
+                    (SELECT COUNT(DISTINCT gt.member_id) FROM group_tickets gt WHERE gt.group_id = g.id) AS total_members
              FROM chit_groups g
              ORDER BY g.created_at DESC"
         )->fetchAll();
@@ -78,7 +95,8 @@ class ChitGroupRepository
     {
         $stmt = Database::connection()->prepare(
             'SELECT g.*,
-                    (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets
+                    (SELECT COUNT(*) FROM group_tickets gt WHERE gt.group_id = g.id) AS allocated_tickets,
+                    (SELECT COUNT(DISTINCT gt.member_id) FROM group_tickets gt WHERE gt.group_id = g.id) AS total_members
              FROM chit_groups g
              WHERE g.id = :id'
         );
@@ -111,10 +129,12 @@ class ChitGroupRepository
         $stmt = Database::connection()->prepare(
             'INSERT INTO chit_groups (
                 group_code, name, chit_value, ticket_count, duration_months, monthly_installment,
+                winner_extra_monthly_amount, winner_extra_effective_date,
                 start_date, auction_day_of_month, commission_percent, status, notes, created_by,
                 created_at, updated_at
             ) VALUES (
                 :group_code, :name, :chit_value, :ticket_count, :duration_months, :monthly_installment,
+                :winner_extra_monthly_amount, :winner_extra_effective_date,
                 :start_date, :auction_day_of_month, :commission_percent, :status, :notes, :created_by,
                 NOW(), NOW()
             )'
@@ -126,6 +146,8 @@ class ChitGroupRepository
             'ticket_count' => $data['ticket_count'],
             'duration_months' => $data['duration_months'],
             'monthly_installment' => $data['monthly_installment'],
+            'winner_extra_monthly_amount' => ($data['winner_extra_monthly_amount'] ?? '') === '' ? 0.00 : (float) $data['winner_extra_monthly_amount'],
+            'winner_extra_effective_date' => ($data['winner_extra_effective_date'] ?? '') === '' ? null : $data['winner_extra_effective_date'],
             'start_date' => $data['start_date'],
             'auction_day_of_month' => ($data['auction_day_of_month'] ?? '') === '' ? null : (int) $data['auction_day_of_month'],
             'commission_percent' => ($data['commission_percent'] ?? '') === '' ? 0 : (float) $data['commission_percent'],
@@ -146,6 +168,8 @@ class ChitGroupRepository
             'ticket_count',
             'duration_months',
             'monthly_installment',
+            'winner_extra_monthly_amount',
+            'winner_extra_effective_date',
             'start_date',
             'auction_day_of_month',
             'commission_percent',
@@ -155,7 +179,7 @@ class ChitGroupRepository
         foreach ($allowed as $field) {
             if (array_key_exists($field, $data)) {
                 $fields[] = "$field = :$field";
-                $params[$field] = ($field === 'auction_day_of_month' && $data[$field] === '')
+                $params[$field] = (in_array($field, ['auction_day_of_month', 'winner_extra_effective_date'], true) && $data[$field] === '')
                     ? null
                     : $data[$field];
             }
@@ -211,6 +235,7 @@ class ChitGroupRepository
 
         $tickets = $fetchMap("SELECT group_id, COUNT(*) AS cnt FROM group_tickets WHERE group_id IN ($placeholders) GROUP BY group_id", $ids);
         $auctions = $fetchMap("SELECT group_id, COUNT(*) AS cnt FROM auctions WHERE group_id IN ($placeholders) GROUP BY group_id", $ids);
+        $activeAuctions = $fetchMap("SELECT group_id, COUNT(*) AS cnt FROM auctions WHERE group_id IN ($placeholders) AND status != 'cancelled' GROUP BY group_id", $ids);
         $completedAuctions = $fetchMap("SELECT group_id, COUNT(*) AS cnt FROM auctions WHERE group_id IN ($placeholders) AND status = 'completed' GROUP BY group_id", $ids);
         $ticketPayments = $fetchMap(
             "SELECT gt.group_id, COUNT(*) AS cnt
@@ -229,17 +254,64 @@ class ChitGroupRepository
             $ids
         );
 
+        $dueTotalsStmt = $pdo->prepare(
+            "SELECT gt.group_id,
+                    COALESCE(SUM(i.due_amount), 0) AS total_due,
+                    COALESCE(SUM(i.paid_amount), 0) AS total_paid
+             FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             WHERE gt.group_id IN ($placeholders)
+             GROUP BY gt.group_id"
+        );
+        $dueTotalsStmt->execute($ids);
+        $dueTotals = [];
+        foreach ($dueTotalsStmt->fetchAll() as $r) {
+            $dueTotals[(int) $r['group_id']] = [
+                'total_due' => round((float) $r['total_due'], 2),
+                'total_paid' => round((float) $r['total_paid'], 2),
+            ];
+        }
+
+        $nextMonthDueStmt = $pdo->prepare(
+            "SELECT gt.group_id, COALESCE(SUM(i.due_amount), 0) AS next_due
+             FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             WHERE gt.group_id IN ($placeholders)
+               AND i.installment_number = (
+                   SELECT COALESCE(
+                       MIN(CASE WHEN i2.status != 'paid' THEN i2.installment_number END),
+                       MAX(i2.installment_number)
+                   )
+                   FROM installments i2
+                   JOIN group_tickets gt2 ON gt2.id = i2.group_ticket_id
+                   WHERE gt2.group_id = gt.group_id
+               )
+             GROUP BY gt.group_id"
+        );
+        $nextMonthDueStmt->execute($ids);
+        $nextMonthDues = [];
+        foreach ($nextMonthDueStmt->fetchAll() as $r) {
+            $nextMonthDues[(int) $r['group_id']] = round((float) $r['next_due'], 2);
+        }
+
         foreach ($rows as &$row) {
             $id = (int) $row['id'];
             $tCount = $tickets[$id] ?? 0;
             $aCount = $auctions[$id] ?? 0;
             $caCount = $completedAuctions[$id] ?? 0;
             $pCount = ($ticketPayments[$id] ?? 0) + ($auctionPayments[$id] ?? 0);
+            $gTotalDue = $dueTotals[$id]['total_due'] ?? 0.0;
+            $gTotalPaid = $dueTotals[$id]['total_paid'] ?? 0.0;
 
             $row['allocated_tickets'] = $tCount;
             $row['auctions_count'] = $aCount;
+            $row['active_auctions_count'] = $activeAuctions[$id] ?? 0;
             $row['completed_auctions_count'] = $caCount;
             $row['active_payments_count'] = $pCount;
+            $row['total_due_amount'] = $gTotalDue;
+            $row['total_paid_amount'] = $gTotalPaid;
+            $row['total_outstanding_amount'] = max(0.0, round($gTotalDue - $gTotalPaid, 2));
+            $row['next_monthly_due_total'] = $nextMonthDues[$id] ?? 0.0;
             $row['can_delete'] = ($tCount === 0 && $aCount === 0);
             $row['can_cancel'] = (($row['status'] ?? '') === 'active' && $caCount === 0 && $pCount === 0);
         }

@@ -91,7 +91,7 @@ class AuctionController extends Controller
     {
         $data = $this->validate($request->body, [
             'group_id' => 'required|integer',
-            'installment_number' => 'required|integer',
+            'installment_number' => 'integer',
             'auction_date' => 'required|date',
             'auction_type' => 'in:physical,online',
             'min_starting_amount' => 'required|numeric',

@@ -84,6 +84,29 @@ class GroupTicketController extends Controller
         Response::success($tickets, count($tickets) . ' ticket(s) allocated', 201);
     }
 
+    public function replace(Request $request): void
+    {
+        $data = $this->validate($request->body, [
+            'member_id' => 'required|integer',
+        ]);
+        $reason = trim((string) $request->input('reason', ''));
+
+        try {
+            $ticket = $this->service->replaceMember(
+                (int) $request->params['groupId'],
+                (int) $request->params['ticketId'],
+                (int) $data['member_id'],
+                $request->user['user_id'] ?? null,
+                $reason
+            );
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($ticket, 'Member replaced on ticket');
+    }
+
     public function destroy(Request $request): void
     {
         $reason = trim((string) $request->input('reason', ''));
