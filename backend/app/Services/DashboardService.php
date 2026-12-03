@@ -27,14 +27,22 @@ class DashboardService
              WHERE g.status != 'cancelled'"
         )->fetch();
 
+        $netAmountExpr = "COALESCE(ROUND(SUM(
+            CASE
+                WHEN payment_type = 'collection' THEN amount
+                WHEN payment_type = 'refund' THEN -amount
+                ELSE 0
+            END
+        ), 2), 0)";
+
         $today = $pdo->query(
-            "SELECT COALESCE(SUM(amount), 0) AS total FROM payments
-             WHERE payment_type = 'collection' AND status = 'completed' AND payment_date = CURDATE()"
+            "SELECT {$netAmountExpr} AS total FROM payments
+             WHERE payment_type IN ('collection', 'refund') AND status = 'completed' AND payment_date = CURDATE()"
         )->fetch();
 
         $month = $pdo->query(
-            "SELECT COALESCE(SUM(amount), 0) AS total FROM payments
-             WHERE payment_type = 'collection' AND status = 'completed'
+            "SELECT {$netAmountExpr} AS total FROM payments
+             WHERE payment_type IN ('collection', 'refund') AND status = 'completed'
              AND payment_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')"
         )->fetch();
 
@@ -76,10 +84,10 @@ class DashboardService
                 'won' => (int) $tickets['won'],
             ],
             'collections' => [
-                'today' => (float) $today['total'],
-                'this_month' => (float) $month['total'],
+                'today' => round((float) $today['total'], 2),
+                'this_month' => round((float) $month['total'], 2),
             ],
-            'outstanding_dues' => (float) $outstanding['total'],
+            'outstanding_dues' => round((float) $outstanding['total'], 2),
             'upcoming_auctions' => $upcomingAuctions,
             'recent_transactions' => $recentTransactions,
         ];

@@ -53,13 +53,14 @@ class PaymentRepository
         $search = trim((string) ($filters['search'] ?? ''));
         if ($search !== '') {
             $like = "%$search%";
-            $where[] = '(p.receipt_number LIKE :s1 OR p.transaction_reference LIKE :s2 OR m.name LIKE :s3 OR m.member_code LIKE :s4 OR g.name LIKE :s5 OR g.group_code LIKE :s6)';
+            $where[] = '(p.receipt_number LIKE :s1 OR p.transaction_reference LIKE :s2 OR m.name LIKE :s3 OR m.member_code LIKE :s4 OR g.name LIKE :s5 OR g.group_code LIKE :s6 OR orig.receipt_number LIKE :s7)';
             $params['s1'] = $like;
             $params['s2'] = $like;
             $params['s3'] = $like;
             $params['s4'] = $like;
             $params['s5'] = $like;
             $params['s6'] = $like;
+            $params['s7'] = $like;
             $needsTicketJoin = true;
             $needsFullJoinForCount = true;
         }
@@ -68,7 +69,7 @@ class PaymentRepository
 
         $countJoins = '';
         if ($needsFullJoinForCount) {
-            $countJoins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id';
+            $countJoins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id';
         } elseif ($needsTicketJoin) {
             $countJoins = 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id';
         }
@@ -89,14 +90,18 @@ class PaymentRepository
             $cursorParams['cursor'] = $cursor;
             $cursorWhereSql = 'WHERE ' . implode(' AND ', $cursorWhere);
 
+            $refundedExpr = $this->refundedAmountSubquery('p');
             $sql = "SELECT p.id, p.payment_type, p.member_id, p.group_ticket_id, p.installment_id, p.auction_id,
-                           p.amount, p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
-                           p.status, p.created_at,
+                           p.refund_of_payment_id, orig.receipt_number AS refund_of_receipt_number,
+                           p.amount, {$refundedExpr} AS refunded_amount,
+                           p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
+                           p.status, p.verification_notes, p.created_at,
                            m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code
                     FROM payments p
                     JOIN members m ON m.id = p.member_id
                     LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                     LEFT JOIN chit_groups g ON g.id = gt.group_id
+                    LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
                     $cursorWhereSql
                     ORDER BY p.id $sortDir
                     LIMIT :limit";
@@ -107,24 +112,28 @@ class PaymentRepository
             }
             $stmt->bindValue('limit', $limit, PDO::PARAM_INT);
             $stmt->execute();
-            return ['data' => $stmt->fetchAll(), 'total' => $total];
+            return ['data' => $this->attachRefundStatus($stmt->fetchAll()), 'total' => $total];
         }
 
+        $refundedExpr = $this->refundedAmountSubquery('p');
         $sql = "SELECT p.id, p.payment_type, p.member_id, p.group_ticket_id, p.installment_id, p.auction_id,
-                       p.amount, p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
-                       p.status, p.created_at,
+                       p.refund_of_payment_id, orig.receipt_number AS refund_of_receipt_number,
+                       p.amount, {$refundedExpr} AS refunded_amount,
+                       p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
+                       p.status, p.verification_notes, p.created_at,
                        m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code
                 FROM payments p
                 JOIN members m ON m.id = p.member_id
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 LEFT JOIN chit_groups g ON g.id = gt.group_id
+                LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
                 $whereSql
                 ORDER BY $sortExpr $sortDir, p.id $sortDir
                 LIMIT :limit OFFSET :offset";
 
         $stmt = $pdo->prepare($sql);
         Paginator::bindAndExecute($stmt, $params, $limit, $offset);
-        return ['data' => $stmt->fetchAll(), 'total' => $total];
+        return ['data' => $this->attachRefundStatus($stmt->fetchAll()), 'total' => $total];
     }
 
     public function list(array $filters): array
@@ -135,17 +144,21 @@ class PaymentRepository
 
     public function find(int $id): ?array
     {
+        $refundedExpr = $this->refundedAmountSubquery('p');
         $stmt = Database::connection()->prepare(
-            'SELECT p.*, m.name AS member_name, m.member_code, m.phone AS member_phone, m.is_active AS member_is_active,
+            "SELECT p.*, {$refundedExpr} AS refunded_amount,
+                    m.name AS member_name, m.member_code, m.phone AS member_phone, m.is_active AS member_is_active,
                     gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status,
-                    i.installment_number, i.due_date AS installment_due_date, a.status AS auction_status
+                    i.installment_number, i.due_date AS installment_due_date, a.status AS auction_status,
+                    orig.receipt_number AS refund_of_receipt_number
              FROM payments p
              JOIN members m ON m.id = p.member_id
              LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
              LEFT JOIN chit_groups g ON g.id = gt.group_id
              LEFT JOIN installments i ON i.id = p.installment_id
              LEFT JOIN auctions a ON a.id = p.auction_id
-             WHERE p.id = :id'
+             LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
+             WHERE p.id = :id"
         );
         $stmt->execute(['id' => $id]);
         $row = $stmt->fetch();
@@ -173,7 +186,43 @@ class PaymentRepository
             }
         }
 
-        return $row;
+        return $this->attachRefundStatus([$row])[0];
+    }
+
+    private function refundedAmountSubquery(string $alias = 'p'): string
+    {
+        return "COALESCE((
+            SELECT SUM(r.amount)
+            FROM payments r
+            WHERE r.refund_of_payment_id = {$alias}.id
+              AND r.payment_type = 'refund'
+              AND r.status = 'completed'
+        ), 0)";
+    }
+
+    private function attachRefundStatus(array $rows): array
+    {
+        foreach ($rows as &$row) {
+            $amount = round((float) ($row['amount'] ?? 0), 2);
+            $refunded = round((float) ($row['refunded_amount'] ?? 0), 2);
+            $row['refunded_amount'] = $refunded;
+            $row['refundable_amount'] = ($row['payment_type'] === 'collection' && $row['status'] === 'completed')
+                ? max(0.0, round($amount - $refunded, 2))
+                : 0.0;
+
+            if ($row['payment_type'] === 'collection' && $row['status'] === 'completed' && $refunded > 0) {
+                $row['display_status'] = $row['refundable_amount'] <= 0 ? 'Refunded' : 'Partially Refunded';
+            } else {
+                $row['display_status'] = match ($row['status']) {
+                    'completed' => 'Completed',
+                    'pending_approval', 'pending' => 'Pending',
+                    'cancelled' => 'Cancelled',
+                    'approved' => 'Approved',
+                    default => (string) $row['status'],
+                };
+            }
+        }
+        return $rows;
     }
 
     public function findByClientUuid(string $uuid): ?array
@@ -188,13 +237,13 @@ class PaymentRepository
     {
         $stmt = $pdo->prepare(
             'INSERT INTO payments (
-                payment_type, member_id, group_ticket_id, installment_id, auction_id,
+                payment_type, member_id, group_ticket_id, installment_id, auction_id, refund_of_payment_id,
                 amount, payment_mode, transaction_reference, payment_date, status,
-                documents_json, client_uuid, created_by, created_at, updated_at
+                verification_notes, documents_json, client_uuid, created_by, created_at, updated_at
             ) VALUES (
-                :payment_type, :member_id, :group_ticket_id, :installment_id, :auction_id,
+                :payment_type, :member_id, :group_ticket_id, :installment_id, :auction_id, :refund_of_payment_id,
                 :amount, :payment_mode, :transaction_reference, :payment_date, :status,
-                :documents_json, :client_uuid, :created_by, NOW(), NOW()
+                :verification_notes, :documents_json, :client_uuid, :created_by, NOW(), NOW()
             )'
         );
         $stmt->execute([
@@ -203,24 +252,74 @@ class PaymentRepository
             'group_ticket_id' => $data['group_ticket_id'] ?? null,
             'installment_id' => $data['installment_id'] ?? null,
             'auction_id' => $data['auction_id'] ?? null,
+            'refund_of_payment_id' => $data['refund_of_payment_id'] ?? null,
             'amount' => $data['amount'],
             'payment_mode' => $data['payment_mode'],
             'transaction_reference' => $data['transaction_reference'] ?? null,
             'payment_date' => $data['payment_date'],
             'status' => $data['status'] ?? 'completed',
+            'verification_notes' => $data['verification_notes'] ?? null,
             'documents_json' => $data['documents_json'] ?? null,
             'client_uuid' => $data['client_uuid'] ?? null,
             'created_by' => $createdBy,
         ]);
         $id = (int) $pdo->lastInsertId();
 
-        $receiptPrefix = $data['payment_type'] === 'prize' ? 'PZ' : 'RC';
+        $receiptPrefix = match ($data['payment_type']) {
+            'prize' => 'PZ',
+            'refund' => 'RF',
+            default => 'RC',
+        };
         $pdo->prepare('UPDATE payments SET receipt_number = :rn WHERE id = :id')->execute([
             'rn' => $receiptPrefix . str_pad((string) $id, 6, '0', STR_PAD_LEFT),
             'id' => $id,
         ]);
 
         return $id;
+    }
+
+    public function updateDetails(PDO $pdo, int $id, array $data): bool
+    {
+        $stmt = $pdo->prepare(
+            "UPDATE payments
+             SET payment_mode = :payment_mode,
+                 payment_date = :payment_date,
+                 transaction_reference = :transaction_reference,
+                 updated_at = NOW()
+             WHERE id = :id AND status = 'completed'"
+        );
+        $stmt->execute([
+            'payment_mode' => $data['payment_mode'],
+            'payment_date' => $data['payment_date'],
+            'transaction_reference' => $data['transaction_reference'] ?? null,
+            'id' => $id,
+        ]);
+        return $stmt->rowCount() === 1;
+    }
+
+    public function forInstallmentHistory(int $installmentId): array
+    {
+        $stmt = Database::connection()->prepare(
+            "SELECT p.id, p.payment_type, p.member_id, p.group_ticket_id, p.installment_id,
+                    p.refund_of_payment_id, orig.receipt_number AS refund_of_receipt_number,
+                    p.amount, p.payment_mode, p.transaction_reference, p.payment_date,
+                    p.receipt_number, p.status, p.verification_notes, p.created_at,
+                    u.name AS created_by_name,
+                    COALESCE((
+                        SELECT SUM(r.amount)
+                        FROM payments r
+                        WHERE r.refund_of_payment_id = p.id
+                          AND r.payment_type = 'refund'
+                          AND r.status = 'completed'
+                    ), 0) AS refunded_amount
+             FROM payments p
+             LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
+             LEFT JOIN users u ON u.id = p.created_by
+             WHERE p.installment_id = :installment_id
+             ORDER BY p.created_at DESC, p.id DESC"
+        );
+        $stmt->execute(['installment_id' => $installmentId]);
+        return $stmt->fetchAll();
     }
 
     public function markCancelled(PDO $pdo, int $id, string $notes): bool

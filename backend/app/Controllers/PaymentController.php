@@ -29,7 +29,7 @@ class PaymentController extends Controller
         ], 'created_at', 'DESC');
 
         $paymentType = trim((string) $request->input('payment_type', ''));
-        if ($paymentType !== '' && !in_array($paymentType, ['collection', 'prize'], true)) {
+        if ($paymentType !== '' && !in_array($paymentType, ['collection', 'prize', 'refund'], true)) {
             $paymentType = '';
         }
         $paymentMode = trim((string) $request->input('payment_mode', ''));
@@ -122,6 +122,55 @@ class PaymentController extends Controller
         }
 
         Response::success($payment, 'Payment reversed');
+    }
+
+    public function update(Request $request): void
+    {
+        $data = $this->validate($request->body, [
+            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_date' => 'required|date',
+            'reason' => 'required',
+        ]);
+        $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+
+        try {
+            $payment = $this->service->updateDetails(
+                (int) $request->params['id'],
+                $data,
+                $request->user['user_id'] ?? null
+            );
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($payment, 'Payment details updated');
+    }
+
+    public function refundInstallment(Request $request): void
+    {
+        $data = $this->validate($request->body, [
+            'amount' => 'required|numeric',
+            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_date' => 'required|date',
+            'reason' => 'required',
+        ]);
+        $data['payment_id'] = $request->body['payment_id'] ?? null;
+        $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['client_uuid'] = $request->body['client_uuid'] ?? null;
+
+        try {
+            $refund = $this->service->refundInstallment(
+                (int) $request->params['id'],
+                $data,
+                $request->user['user_id'] ?? null
+            );
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($refund, 'Refund recorded', 201);
     }
 
     public function destroy(Request $request): void

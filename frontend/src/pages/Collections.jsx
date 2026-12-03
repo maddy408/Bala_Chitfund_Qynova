@@ -9,7 +9,16 @@ import {
   discardOutboxEntry,
   syncOutbox,
 } from '../offline/sync';
+import {
+  applyOutboxToInstallments,
+  applyOutboxToPayments,
+  getActiveOutboxEntries,
+  isRefundEntry,
+} from '../offline/overlay';
 import PaymentModal from '../components/PaymentModal';
+import InstallmentHistoryModal from '../components/InstallmentHistoryModal';
+import InstallmentRefundModal from '../components/InstallmentRefundModal';
+import PaymentEditModal from '../components/PaymentEditModal';
 import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
@@ -18,7 +27,7 @@ import CachedDataBanner from '../components/CachedDataBanner';
 import SearchableSelect from '../components/SearchableSelect';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { RupeeIcon } from '../components/ThemeIcons';
-import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
+import { EyeIcon, PencilIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 const STATUS_FILTERS = [
   { value: '', label: 'All' },
@@ -78,6 +87,23 @@ function formatModeLabel(mode) {
   return mode || '-';
 }
 
+function paymentStatusLabel(p) {
+  if (p.is_offline) return p.sync_status || 'Pending Sync';
+  if (p.display_status) return p.display_status;
+  if (p.status === 'pending_approval' || p.status === 'pending') return 'Pending';
+  if (p.status === 'cancelled') return 'Cancelled';
+  if (p.status === 'completed') return 'Completed';
+  return p.status || '-';
+}
+
+function paymentStatusBadgeClass(p) {
+  const label = paymentStatusLabel(p);
+  if (label === 'Failed Sync' || label === 'Cancelled') return 'badge-danger';
+  if (label === 'Pending') return 'badge-pending';
+  if (label === 'Pending Sync' || label === 'Refunded' || label === 'Partially Refunded') return 'badge-warning';
+  return 'badge-success';
+}
+
 export default function Collections() {
   const { user } = useAuth();
   const isOwner = user?.role === 'owner';
@@ -100,7 +126,7 @@ export default function Collections() {
     defaultSortBy: 'created_at',
     defaultSortDir: 'desc',
     defaultLimit: 10,
-    defaultFilters: { payment_type: 'collection', payment_mode: '', group_id: '', from_date: '', to_date: '' },
+    defaultFilters: { payment_type: '', payment_mode: '', group_id: '', from_date: '', to_date: '' },
   });
 
   const [due, setDue] = useState([]);
@@ -118,7 +144,11 @@ export default function Collections() {
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [selectedInstallment, setSelectedInstallment] = useState(null);
+  const [historyInstallment, setHistoryInstallment] = useState(null);
+  const [refundInstallment, setRefundInstallment] = useState(null);
+  const [editInstallment, setEditInstallment] = useState(null);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [lastRefund, setLastRefund] = useState(null);
   const [whatsAppCtx, setWhatsAppCtx] = useState(null);
   const [outbox, setOutbox] = useState({ entries: [], pendingCount: 0, failedCount: 0 });
   const [retryAmounts, setRetryAmounts] = useState({});
@@ -138,14 +168,16 @@ export default function Collections() {
     const monthParam = `&month=${encodeURIComponent(selectedMonth)}`;
     api
       .getWithMeta(`/installments/due?${dueQueryStr}&view=month${monthParam}`)
-      .then(({ data, fromCache, cachedAt }) => {
+      .then(async ({ data, fromCache, cachedAt }) => {
         if (data.pagination?.total_pages > 0 && dueParams.page > data.pagination.total_pages) {
           dueParams.setPage(data.pagination.total_pages);
           return;
         }
-        setDue(data.items || []);
-        if (data.summary) {
-          setDueSummary(data.summary);
+        const activeOutbox = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToInstallments(data.items || [], data.summary || null, activeOutbox);
+        setDue(overlaid.items);
+        if (overlaid.summary) {
+          setDueSummary(overlaid.summary);
         }
         setDuePagination(data.pagination || { page: dueParams.page, limit: dueParams.limit, total_records: 0, total_pages: 0 });
         setDueCache({ fromCache, cachedAt });
@@ -159,13 +191,22 @@ export default function Collections() {
     setError('');
     api
       .getWithMeta(`/payments?${payQueryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && payParams.page > data.pagination.total_pages) {
-          payParams.setPage(data.pagination.total_pages);
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const basePagination = data.pagination || { page: payParams.page, limit: payParams.limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToPayments(
+          data.items || [],
+          basePagination,
+          activeOutbox,
+          payParams.filters,
+          payParams.search
+        );
+        if (overlaid.pagination?.total_pages > 0 && payParams.page > overlaid.pagination.total_pages) {
+          payParams.setPage(overlaid.pagination.total_pages);
           return;
         }
-        setPayments(data.items || []);
-        setPayPagination(data.pagination || { page: payParams.page, limit: payParams.limit, total_records: 0, total_pages: 0 });
+        setPayments(overlaid.items);
+        setPayPagination(overlaid.pagination);
         setPayCache({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
@@ -427,6 +468,22 @@ export default function Collections() {
           <Link to={`/payments/${lastReceipt.id}/receipt`} target="_blank">View / Print Receipt</Link>
         </div>
       )}
+      {lastRefund && lastRefund.queued && (
+        <div className="banner-warning">
+          You&apos;re offline — refund of {formatCurrency(lastRefund.amount)} has been queued and will sync automatically once you&apos;re back online.{' '}
+          {lastRefund.offline_uuid && (
+            <Link to={`/offline-receipts/${lastRefund.offline_uuid}`} target="_blank">
+              View / Print Provisional Receipt
+            </Link>
+          )}
+        </div>
+      )}
+      {lastRefund && !lastRefund.queued && (
+        <div className="banner-success">
+          Refund of {formatCurrency(lastRefund.amount)} ({lastRefund.receipt_number}) recorded successfully.{' '}
+          <Link to={`/payments/${lastRefund.id}/receipt`} target="_blank">View / Print Refund Receipt</Link>
+        </div>
+      )}
 
       {outbox.entries.length > 0 && (
         <div className="card card-section" style={{ borderColor: outbox.failedCount > 0 ? 'var(--color-danger)' : 'var(--color-warning)' }}>
@@ -466,6 +523,7 @@ export default function Collections() {
                           </span>
                         </td>
                         <td>
+                          <strong>{isRefundEntry(entry) ? 'Refund' : 'Collection'}</strong> ·{' '}
                           {entry.meta?.member_name || `Installment #${entry.body.installment_id}`}
                           {entry.meta?.group_name ? ` · ${entry.meta.group_name} #${entry.meta.ticket_number}` : ''}
                         </td>
@@ -670,24 +728,55 @@ export default function Collections() {
                             </span>
                           </td>
                           <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
-                            {isPaid ? (
-                              <span style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>Settled</span>
-                            ) : (
-                              <div className="row-actions">
-                                <button type="button" className="btn btn-collect" title="Collect payment" onClick={() => setSelectedInstallment(i)}>
-                                  Collect
-                                </button>
-                                <button
-                                  type="button"
-                                  className="icon-btn"
-                                  title="Send WhatsApp Reminder"
-                                  aria-label={`Send WhatsApp reminder to ${i.member_name}`}
-                                  onClick={() => openReminderWhatsApp(i)}
-                                >
-                                  <WhatsAppLogoIcon />
-                                </button>
-                              </div>
-                            )}
+                            <div className="row-actions">
+                              {!isPaid && (
+                                <>
+                                  <button type="button" className="btn btn-collect" title="Collect payment" onClick={() => setSelectedInstallment(i)}>
+                                    Collect
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    title="Send WhatsApp Reminder"
+                                    aria-label={`Send WhatsApp reminder to ${i.member_name}`}
+                                    onClick={() => openReminderWhatsApp(i)}
+                                  >
+                                    <WhatsAppLogoIcon />
+                                  </button>
+                                </>
+                              )}
+                              {Number(i.paid_amount) > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    title="Edit Payment Details"
+                                    aria-label={`Edit payment details for ${i.member_name} installment #${i.installment_number}`}
+                                    onClick={() => setEditInstallment(i)}
+                                  >
+                                    <PencilIcon />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn icon-btn-danger"
+                                    title="Refund Installment"
+                                    aria-label={`Refund ${i.member_name} installment #${i.installment_number}`}
+                                    onClick={() => setRefundInstallment(i)}
+                                  >
+                                    <RotateCcwIcon />
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="View History"
+                                aria-label={`View history for ${i.member_name} installment #${i.installment_number}`}
+                                onClick={() => setHistoryInstallment(i)}
+                              >
+                                <EyeIcon />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -732,24 +821,55 @@ export default function Collections() {
                             </span>
                           )}
                         </div>
-                        {isPaid ? (
-                          <span style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>Settled</span>
-                        ) : (
-                          <div className="row-actions">
-                            <button type="button" className="btn btn-collect" title="Collect payment" onClick={() => setSelectedInstallment(i)}>
-                              Collect
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              title="Send WhatsApp Reminder"
-                              aria-label={`Send WhatsApp reminder to ${i.member_name}`}
-                              onClick={() => openReminderWhatsApp(i)}
-                            >
-                              <WhatsAppLogoIcon />
-                            </button>
-                          </div>
-                        )}
+                        <div className="row-actions">
+                          {!isPaid && (
+                            <>
+                              <button type="button" className="btn btn-collect" title="Collect payment" onClick={() => setSelectedInstallment(i)}>
+                                Collect
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Send WhatsApp Reminder"
+                                aria-label={`Send WhatsApp reminder to ${i.member_name}`}
+                                onClick={() => openReminderWhatsApp(i)}
+                              >
+                                <WhatsAppLogoIcon />
+                              </button>
+                            </>
+                          )}
+                          {Number(i.paid_amount) > 0 && (
+                            <>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Edit Payment Details"
+                                aria-label={`Edit payment details for ${i.member_name} installment #${i.installment_number}`}
+                                onClick={() => setEditInstallment(i)}
+                              >
+                                <PencilIcon />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn-danger"
+                                title="Refund Installment"
+                                aria-label={`Refund ${i.member_name} installment #${i.installment_number}`}
+                                onClick={() => setRefundInstallment(i)}
+                              >
+                                <RotateCcwIcon />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="View History"
+                            aria-label={`View history for ${i.member_name} installment #${i.installment_number}`}
+                            onClick={() => setHistoryInstallment(i)}
+                          >
+                            <EyeIcon />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -820,7 +940,9 @@ export default function Collections() {
                 value={payParams.filters.payment_type}
                 onChange={(e) => payParams.setFilter('payment_type', e.target.value)}
               >
+                <option value="">All Types</option>
                 <option value="collection">Collections</option>
+                <option value="refund">Refunds</option>
                 <option value="prize">Prize Payouts</option>
               </select>
             </div>
@@ -882,15 +1004,26 @@ export default function Collections() {
                   <tbody>
                     {payments.map((p) => (
                       <tr key={p.id}>
-                        <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{p.receipt_number}</td>
+                        <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          <div>{p.receipt_number}</div>
+                          <div style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--color-muted)' }}>
+                            {p.payment_type === 'refund'
+                              ? `Refund${p.refund_of_receipt_number ? ` · Against ${p.refund_of_receipt_number}` : ''}`
+                              : p.payment_type === 'prize'
+                                ? 'Prize Payout'
+                                : 'Collection'}
+                          </div>
+                        </td>
                         <td>{p.member_name}</td>
                         <td>{p.group_name ? `${p.group_name} #${p.ticket_number}` : '-'}</td>
-                        <td className="collections-amount-cell">{formatCurrency(p.amount)}</td>
+                        <td className="collections-amount-cell">
+                          {p.payment_type === 'refund' ? `-${formatCurrency(p.amount)}` : formatCurrency(p.amount)}
+                        </td>
                         <td>{formatModeLabel(p.payment_mode)}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>{formatDate(p.payment_date)}</td>
                         <td>
-                          <span className={`badge ${p.status === 'cancelled' ? 'badge-danger' : 'badge-success'}`}>
-                            {p.status}
+                          <span className={`badge ${paymentStatusBadgeClass(p)}`}>
+                            {paymentStatusLabel(p)}
                           </span>
                         </td>
                         <td style={{ textAlign: 'right' }}>
@@ -899,13 +1032,13 @@ export default function Collections() {
                               className="icon-btn"
                               title="Receipt"
                               aria-label="View Receipt"
-                              to={`/payments/${p.id}/receipt`}
+                              to={p.is_offline ? `/offline-receipts/${p.offline_uuid}` : `/payments/${p.id}/receipt`}
                               target="_blank"
                             >
                               <PrinterIcon />
                             </Link>
 
-                            {p.status === 'completed' && (
+                            {!p.is_offline && p.status === 'completed' && p.payment_type === 'collection' && (
                               <button
                                 type="button"
                                 className="icon-btn"
@@ -924,7 +1057,7 @@ export default function Collections() {
                               </button>
                             )}
 
-                            {isOwner && p.status === 'completed' && (
+                            {!p.is_offline && isOwner && p.status === 'completed' && p.payment_type !== 'refund' && (
                               <button
                                 type="button"
                                 className="icon-btn icon-btn-danger"
@@ -954,10 +1087,17 @@ export default function Collections() {
                     <div className="collection-mobile-top">
                       <div>
                         <div className="collections-member-name">{p.member_name}</div>
-                        <div className="collections-member-sub">{p.receipt_number}</div>
+                        <div className="collections-member-sub">
+                          {p.receipt_number} ·{' '}
+                          {p.payment_type === 'refund'
+                            ? `Refund${p.refund_of_receipt_number ? ` · Against ${p.refund_of_receipt_number}` : ''}`
+                            : p.payment_type === 'prize'
+                              ? 'Prize Payout'
+                              : 'Collection'}
+                        </div>
                       </div>
-                      <span className={`badge ${p.status === 'cancelled' ? 'badge-danger' : 'badge-success'}`}>
-                        {p.status}
+                      <span className={`badge ${paymentStatusBadgeClass(p)}`}>
+                        {paymentStatusLabel(p)}
                       </span>
                     </div>
                     <div className="collection-mobile-meta">
@@ -967,20 +1107,20 @@ export default function Collections() {
                     </div>
                     <div className="collection-mobile-bottom">
                       <div className="collection-mobile-amount">
-                        <span>Amount</span>
-                        <strong>{formatCurrency(p.amount)}</strong>
+                        <span>{p.payment_type === 'refund' ? 'Refund' : 'Amount'}</span>
+                        <strong>{p.payment_type === 'refund' ? `-${formatCurrency(p.amount)}` : formatCurrency(p.amount)}</strong>
                       </div>
                       <div className="row-actions">
                         <Link
                           className="icon-btn"
                           title="Receipt"
                           aria-label="View Receipt"
-                          to={`/payments/${p.id}/receipt`}
+                          to={p.is_offline ? `/offline-receipts/${p.offline_uuid}` : `/payments/${p.id}/receipt`}
                           target="_blank"
                         >
                           <PrinterIcon />
                         </Link>
-                        {p.status === 'completed' && (
+                        {!p.is_offline && p.status === 'completed' && p.payment_type === 'collection' && (
                           <button
                             type="button"
                             className="icon-btn"
@@ -998,7 +1138,7 @@ export default function Collections() {
                             <WhatsAppLogoIcon />
                           </button>
                         )}
-                        {isOwner && p.status === 'completed' && (
+                        {!p.is_offline && isOwner && p.status === 'completed' && p.payment_type !== 'refund' && (
                           <button
                             type="button"
                             className="icon-btn icon-btn-danger"
@@ -1040,6 +1180,47 @@ export default function Collections() {
           installment={selectedInstallment}
           onClose={() => setSelectedInstallment(null)}
           onSaved={handleSaved}
+        />
+      )}
+
+      {historyInstallment && (
+        <InstallmentHistoryModal
+          installment={historyInstallment}
+          onClose={() => setHistoryInstallment(null)}
+          onEdit={() => {
+            const target = historyInstallment;
+            setHistoryInstallment(null);
+            setEditInstallment(target);
+          }}
+          onRefund={() => {
+            const target = historyInstallment;
+            setHistoryInstallment(null);
+            setRefundInstallment(target);
+          }}
+        />
+      )}
+
+      {refundInstallment && (
+        <InstallmentRefundModal
+          installment={refundInstallment}
+          onClose={() => setRefundInstallment(null)}
+          onSaved={(refund) => {
+            setRefundInstallment(null);
+            setLastRefund(refund);
+            loadAll();
+          }}
+        />
+      )}
+
+      {editInstallment && (
+        <PaymentEditModal
+          installment={editInstallment}
+          onClose={() => setEditInstallment(null)}
+          onSaved={(updated) => {
+            setEditInstallment(null);
+            setBannerSuccess(`Updated payment details for ${updated.receipt_number}.`);
+            loadAll();
+          }}
         />
       )}
 

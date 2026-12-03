@@ -385,10 +385,10 @@ export default function AuctionDetail() {
                           <div className="table-actions">
                             <label>
                               <input
-                                type="radio"
+                                type="checkbox"
                                 name="winner"
                                 checked={selectedWinner === String(b.id)}
-                                onChange={() => setSelectedWinner(String(b.id))}
+                                onChange={(e) => setSelectedWinner(e.target.checked ? String(b.id) : '')}
                               /> Select
                             </label>
                             {isOwner && (

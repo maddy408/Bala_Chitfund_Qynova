@@ -7,12 +7,18 @@ import SectionCard from './SectionCard';
 import Pagination from '../Pagination';
 import CachedDataBanner from '../CachedDataBanner';
 import { usePaginatedParams } from '../../hooks/usePaginatedParams';
+import { applyOutboxToReport, getActiveOutboxEntries } from '../../offline/overlay';
 
 const REPORT_TYPES = [
   {
     key: 'collections',
     label: 'Group Collections',
     description: 'All installment payments received, filtered by date, group, or payment mode.',
+  },
+  {
+    key: 'refunds',
+    label: 'Installment Refunds',
+    description: 'All installment refunds issued, with original receipt, method, date, and reason.',
   },
   {
     key: 'dues',
@@ -77,17 +83,24 @@ export default function ReportsSection() {
     setError('');
     api
       .getWithMeta(`/reports/${encodeURIComponent(activeReport)}/records?${queryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
+      .then(async ({ data, fromCache, cachedAt }) => {
         if (data.pagination?.total_pages > 0 && reportParams.page > data.pagination.total_pages) {
           reportParams.setPage(data.pagination.total_pages);
           return;
         }
-        setRecordsData({
-          title: data.title || '',
-          columns: data.columns || [],
-          items: data.items || [],
-          pagination: data.pagination || { page: reportParams.page, limit: reportParams.limit, total_records: 0, total_pages: 0 },
-        });
+        const activeOutbox = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToReport(
+          activeReport,
+          {
+            title: data.title || '',
+            columns: data.columns || [],
+            items: data.items || [],
+            pagination: data.pagination || { page: reportParams.page, limit: reportParams.limit, total_records: 0, total_pages: 0 },
+          },
+          activeOutbox,
+          filters
+        );
+        setRecordsData(overlaid);
         setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message || 'Failed to load report records'))

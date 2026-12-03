@@ -172,12 +172,16 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
             installment_id: item.installment.id,
           };
           lastEntry = await queuePayment(body, {
+            member_id: installment.member_id ?? null,
             member_name: installment.member_name,
             member_code: installment.member_code || '',
             member_phone: installment.member_phone,
+            group_id: installment.group_id ?? null,
+            group_ticket_id: installment.group_ticket_id ?? null,
             group_name: installment.group_name,
             group_code: installment.group_code,
             ticket_number: installment.ticket_number,
+            installment_id: item.installment.id,
             installment_number: item.installment.installment_number,
             due_date: item.installment.due_date,
           });

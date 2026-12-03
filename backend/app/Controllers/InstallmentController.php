@@ -7,6 +7,8 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Helpers\Paginator;
 use App\Repositories\InstallmentRepository;
+use App\Services\PaymentService;
+use InvalidArgumentException;
 
 class InstallmentController extends Controller
 {
@@ -102,5 +104,15 @@ class InstallmentController extends Controller
     {
         $ticketId = (int) $request->params['ticketId'];
         Response::success($this->repository->forTicket($ticketId));
+    }
+
+    public function history(Request $request): void
+    {
+        try {
+            $history = (new PaymentService())->installmentHistory((int) $request->params['id']);
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 404);
+        }
+        Response::success($history);
     }
 }

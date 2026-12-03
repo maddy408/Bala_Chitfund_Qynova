@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useCompanySettings } from '../context/CompanySettingsContext';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
+import { applyOutboxToDashboard, getActiveOutboxEntries } from '../offline/overlay';
 import { ChevronRightIcon } from '../components/ActionIcons';
 import {
   BarChartIcon,
@@ -23,8 +24,9 @@ export default function Dashboard() {
   const loadSummary = useCallback(() => {
     api
       .get('/dashboard/summary')
-      .then((res) => {
-        setSummary(res);
+      .then(async (res) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        setSummary(applyOutboxToDashboard(res, activeOutbox));
         setError('');
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : 'Failed to load dashboard'));
@@ -177,7 +179,7 @@ export default function Dashboard() {
                     {summary.recent_transactions.map((t) => (
                       <tr key={t.id}>
                         <td>{t.member_name}</td>
-                        <td>{formatCurrency(t.amount)}</td>
+                        <td>{t.payment_type === 'refund' ? `-${formatCurrency(t.amount)}` : formatCurrency(t.amount)}</td>
                         <td>{t.payment_mode}</td>
                       </tr>
                     ))}

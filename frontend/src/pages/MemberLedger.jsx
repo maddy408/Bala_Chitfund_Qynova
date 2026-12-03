@@ -9,6 +9,7 @@ import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
+import { applyOutboxToMemberLedger, getActiveOutboxEntries } from '../offline/overlay';
 import { MembersIcon } from '../components/ThemeIcons';
 import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
@@ -67,13 +68,15 @@ export default function MemberLedger() {
     setError('');
     api
       .getWithMeta(`/members/${id}/ledger?${queryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        const payPage = data.payments;
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToMemberLedger(data, id, activeOutbox, filters, '');
+        const payPage = overlaid.payments;
         if (payPage?.pagination?.total_pages > 0 && page > payPage.pagination.total_pages) {
           setPage(payPage.pagination.total_pages);
           return;
         }
-        setTickets(data.tickets || []);
+        setTickets(overlaid.tickets || []);
         setPayments(payPage?.items || []);
         setPagination(payPage?.pagination || { page, limit, total_records: 0, total_pages: 0 });
         setCacheInfo({ fromCache, cachedAt });
@@ -84,7 +87,13 @@ export default function MemberLedger() {
 
   useEffect(() => {
     loadLedger();
-  }, [loadLedger]);
+    const onSynced = () => {
+      loadMember();
+      loadLedger();
+    };
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [loadLedger, loadMember]);
 
   async function executeConfirm(reason) {
     if (!confirmAction) return;
@@ -282,6 +291,7 @@ export default function MemberLedger() {
             <select value={filters.payment_type} onChange={(e) => setFilter('payment_type', e.target.value)}>
               <option value="">All Types</option>
               <option value="collection">Collection</option>
+              <option value="refund">Refund</option>
               <option value="prize">Prize</option>
             </select>
           </div>
@@ -320,11 +330,23 @@ export default function MemberLedger() {
                     <td>{formatDate(p.payment_date)}</td>
                     <td>{p.group_name ? `${p.group_name} #${p.ticket_number}` : '-'}</td>
                     <td>{p.payment_type}</td>
-                    <td>{formatCurrency(p.amount)}</td>
+                    <td>{p.payment_type === 'refund' ? `-${formatCurrency(p.amount)}` : formatCurrency(p.amount)}</td>
                     <td>{p.payment_mode}</td>
                     <td>
-                      <span className={`badge ${p.status === 'cancelled' ? 'badge-danger' : 'badge-success'}`}>
-                        {p.status}
+                      <span
+                        className={`badge ${
+                          p.is_offline
+                            ? 'badge-warning'
+                            : p.display_status === 'Refunded' || p.display_status === 'Partially Refunded'
+                              ? 'badge-warning'
+                              : p.status === 'cancelled'
+                                ? 'badge-danger'
+                                : p.status === 'pending_approval' || p.status === 'pending'
+                                  ? 'badge-pending'
+                                  : 'badge-success'
+                        }`}
+                      >
+                        {p.is_offline ? p.sync_status || 'Pending Sync' : p.display_status || (p.status === 'pending_approval' ? 'Pending' : p.status)}
                       </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
@@ -333,12 +355,12 @@ export default function MemberLedger() {
                           className="icon-btn"
                           title="Receipt"
                           aria-label="View Receipt"
-                          to={`/payments/${p.id}/receipt`}
+                          to={p.is_offline ? `/offline-receipts/${p.offline_uuid}` : `/payments/${p.id}/receipt`}
                           target="_blank"
                         >
                           <PrinterIcon />
                         </Link>
-                        {p.status === 'completed' && (
+                        {!p.is_offline && p.status === 'completed' && (
                           <button
                             type="button"
                             className="icon-btn"
@@ -349,7 +371,7 @@ export default function MemberLedger() {
                             <WhatsAppLogoIcon />
                           </button>
                         )}
-                        {isOwner && p.status === 'completed' && (
+                        {!p.is_offline && isOwner && p.status === 'completed' && p.payment_type !== 'refund' && (
                           <button
                             type="button"
                             className="icon-btn icon-btn-danger"

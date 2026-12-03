@@ -1,0 +1,300 @@
+import { useEffect, useMemo, useState } from 'react';
+import Modal from './Modal';
+import { api, ApiError } from '../services/api';
+import { formatCurrency, formatDate } from '../utils/format';
+import { queueRefund } from '../offline/sync';
+import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
+
+function makeClientUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `ref-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+export default function InstallmentRefundModal({ installment, onClose, onSaved }) {
+  const [clientUuid] = useState(makeClientUuid);
+  const [loading, setLoading] = useState(true);
+  const [refundablePayments, setRefundablePayments] = useState([]);
+  const [selectedPaymentId, setSelectedPaymentId] = useState('');
+  const [form, setForm] = useState({
+    amount: '',
+    payment_mode: 'cash',
+    payment_date: new Date().toISOString().slice(0, 10),
+    transaction_reference: '',
+    reason: '',
+  });
+  const [confirming, setConfirming] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api
+      .get(`/installments/${installment.id}/history`)
+      .then(async (res) => {
+        if (!active) return;
+        const outboxEntries = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToInstallmentHistory(res, installment.id, outboxEntries);
+        if (!active) return;
+        const list = (overlaid.transactions || []).filter(
+          (tx) => !tx.is_offline && tx.payment_type === 'collection' && tx.status === 'completed' && Number(tx.refundable_amount) > 0
+        );
+        setRefundablePayments(list);
+        if (list.length > 0) {
+          setSelectedPaymentId(String(list[0].id));
+          setForm((f) => ({
+            ...f,
+            amount: Number(list[0].refundable_amount).toFixed(2),
+            payment_mode: list[0].payment_mode || 'cash',
+          }));
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Failed to load payment details');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [installment.id]);
+
+  const selectedPayment = useMemo(
+    () => refundablePayments.find((p) => String(p.id) === String(selectedPaymentId)) || null,
+    [refundablePayments, selectedPaymentId]
+  );
+
+  const maxRefundable = selectedPayment ? Number(selectedPayment.refundable_amount) : 0;
+
+  function handleSelectPayment(pid) {
+    setSelectedPaymentId(pid);
+    const found = refundablePayments.find((p) => String(p.id) === String(pid));
+    if (found) {
+      setForm((f) => ({
+        ...f,
+        amount: Number(found.refundable_amount).toFixed(2),
+        payment_mode: found.payment_mode || f.payment_mode,
+      }));
+    }
+    setConfirming(false);
+    setError('');
+  }
+
+  function handleReview(e) {
+    e.preventDefault();
+    setError('');
+
+    if (!selectedPayment) {
+      setError('No refundable payment selected.');
+      return;
+    }
+    const amt = Number(form.amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setError('Refund amount must be greater than zero.');
+      return;
+    }
+    if (amt > maxRefundable + 0.001) {
+      setError(`Refund amount cannot exceed ${formatCurrency(maxRefundable)}.`);
+      return;
+    }
+    if (!form.payment_date) {
+      setError('Refund date is required.');
+      return;
+    }
+    if (!form.reason.trim()) {
+      setError('A refund reason is required.');
+      return;
+    }
+
+    setConfirming(true);
+  }
+
+  async function handleConfirmRefund() {
+    setError('');
+    setSubmitting(true);
+    const body = {
+      payment_id: Number(selectedPayment.id),
+      amount: Number(form.amount).toFixed(2),
+      payment_mode: form.payment_mode,
+      payment_date: form.payment_date,
+      transaction_reference: form.transaction_reference.trim() || null,
+      reason: form.reason.trim(),
+      client_uuid: clientUuid,
+    };
+    try {
+      const refund = await api.post(`/installments/${installment.id}/refund`, body);
+      onSaved(refund);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        const entry = await queueRefund(installment.id, body, {
+          member_id: installment.member_id ?? null,
+          member_name: installment.member_name,
+          member_code: installment.member_code || '',
+          member_phone: installment.member_phone,
+          group_id: installment.group_id ?? null,
+          group_ticket_id: installment.group_ticket_id ?? null,
+          group_name: installment.group_name,
+          group_code: installment.group_code,
+          ticket_number: installment.ticket_number,
+          installment_id: installment.id,
+          installment_number: installment.installment_number,
+          due_date: installment.due_date,
+          refund_of_receipt_number: selectedPayment.receipt_number || null,
+        });
+        onSaved({
+          ...body,
+          payment_type: 'refund',
+          queued: true,
+          offline_uuid: entry.uuid,
+          receipt_number: null,
+        });
+        return;
+      }
+      setError(err.message || 'Failed to process refund');
+      setConfirming(false);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal title={`Refund Installment #${installment.installment_number}`} onClose={onClose} width={540}>
+      <div className="card card-subtle form-summary-card" style={{ marginBottom: 14 }}>
+        <div>
+          <div><strong>{installment.member_name}</strong> ({installment.member_phone})</div>
+          <div>
+            {installment.group_name}{installment.group_code ? ` (${installment.group_code})` : ''} · Ticket #{installment.ticket_number}
+          </div>
+        </div>
+        <div className="form-summary-highlight">
+          Paid Amount
+          <strong>{formatCurrency(installment.paid_amount)}</strong>
+        </div>
+      </div>
+
+      {error && <div className="banner-error">{error}</div>}
+
+      {loading ? (
+        <div className="empty-state">Loading refundable payments...</div>
+      ) : refundablePayments.length === 0 ? (
+        <>
+          <div className="empty-state">No refundable payments remain for this installment.</div>
+          <div className="form-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
+          </div>
+        </>
+      ) : confirming ? (
+        <div className="modal-form compact-form">
+          <div className="banner-warning">
+            <strong>Confirm Refund:</strong> This will create a separate refund transaction linked to receipt{' '}
+            <strong>{selectedPayment.receipt_number}</strong> and update Installment #{installment.installment_number}&apos;s paid amount and status. Original payment records are preserved.
+          </div>
+          <div className="card card-subtle" style={{ padding: 12, fontSize: 13.5, display: 'grid', gap: 6 }}>
+            <div><strong>Original Receipt:</strong> {selectedPayment.receipt_number} ({formatCurrency(selectedPayment.amount)})</div>
+            <div><strong>Refund Amount:</strong> {formatCurrency(form.amount)}</div>
+            <div><strong>Refund Method:</strong> {form.payment_mode.toUpperCase().replace('_', ' ')}</div>
+            <div><strong>Refund Date:</strong> {formatDate(form.payment_date)}</div>
+            {form.transaction_reference.trim() && (
+              <div><strong>Reference:</strong> {form.transaction_reference.trim()}</div>
+            )}
+            <div><strong>Reason:</strong> {form.reason.trim()}</div>
+          </div>
+          <div className="form-actions" style={{ marginTop: 14 }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setConfirming(false)} disabled={submitting}>
+              Back
+            </button>
+            <button type="button" className="btn btn-danger" onClick={handleConfirmRefund} disabled={submitting}>
+              {submitting ? 'Processing...' : 'Confirm Refund'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form className="modal-form compact-form" onSubmit={handleReview}>
+          <div className="form-fields">
+            {refundablePayments.length > 1 && (
+              <div className="field">
+                <label>Original Payment Receipt</label>
+                <select value={selectedPaymentId} onChange={(e) => handleSelectPayment(e.target.value)}>
+                  {refundablePayments.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.receipt_number} · Paid {formatCurrency(p.amount)} · Refundable {formatCurrency(p.refundable_amount)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="form-grid form-grid-2">
+              <div className="field">
+                <label>Refund Amount (Max {formatCurrency(maxRefundable)})</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  max={maxRefundable}
+                  value={form.amount}
+                  onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label>Refund Method</label>
+                <select
+                  value={form.payment_mode}
+                  onChange={(e) => setForm((f) => ({ ...f, payment_mode: e.target.value }))}
+                >
+                  <option value="cash">Cash</option>
+                  <option value="upi">UPI</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                </select>
+              </div>
+
+              <div className="field">
+                <label>Refund Date</label>
+                <input
+                  type="date"
+                  value={form.payment_date}
+                  onChange={(e) => setForm((f) => ({ ...f, payment_date: e.target.value }))}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label>Reference (Optional)</label>
+                <input
+                  placeholder="UTR / Cheque / Ref #"
+                  value={form.transaction_reference}
+                  onChange={(e) => setForm((f) => ({ ...f, transaction_reference: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Reason for Refund</label>
+              <textarea
+                rows={2}
+                placeholder="Explain why this refund is being issued..."
+                value={form.reason}
+                onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="form-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-danger">
+              Review Refund
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}

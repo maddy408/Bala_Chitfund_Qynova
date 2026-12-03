@@ -247,8 +247,20 @@ class PaymentService
         if ($payment['status'] !== 'completed') {
             throw new InvalidArgumentException('Only completed payments can be reversed');
         }
+        if ($payment['payment_type'] === 'refund') {
+            throw new InvalidArgumentException('Refund transactions cannot be reversed');
+        }
         if (($payment['group_status'] ?? '') === 'completed') {
             throw new InvalidArgumentException('Cannot reverse a payment belonging to a completed chit group');
+        }
+
+        $pdo = Database::connection();
+        $refCheck = $pdo->prepare(
+            "SELECT COALESCE(SUM(amount), 0) FROM payments WHERE refund_of_payment_id = :id AND payment_type = 'refund' AND status = 'completed'"
+        );
+        $refCheck->execute(['id' => $id]);
+        if ((float) $refCheck->fetchColumn() > 0) {
+            throw new InvalidArgumentException('Cannot reverse a payment that already has refunds issued against it');
         }
 
         $existingNotes = trim((string) ($payment['verification_notes'] ?? ''));
@@ -289,5 +301,241 @@ class PaymentService
         ]);
 
         return $this->payments->find($id);
+    }
+
+    public function installmentHistory(int $installmentId): array
+    {
+        $installment = $this->installments->findWithContext($installmentId);
+        if (!$installment) {
+            throw new InvalidArgumentException('Installment not found');
+        }
+
+        $transactions = $this->payments->forInstallmentHistory($installmentId);
+        $totalCollected = 0.0;
+        $totalRefunded = 0.0;
+
+        foreach ($transactions as &$tx) {
+            $amt = round((float) $tx['amount'], 2);
+            $refundedAmt = round((float) ($tx['refunded_amount'] ?? 0), 2);
+            $tx['refundable_amount'] = ($tx['payment_type'] === 'collection' && $tx['status'] === 'completed')
+                ? max(0.0, round($amt - $refundedAmt, 2))
+                : 0.0;
+
+            if ($tx['status'] === 'completed') {
+                if ($tx['payment_type'] === 'collection') {
+                    $totalCollected += $amt;
+                } elseif ($tx['payment_type'] === 'refund') {
+                    $totalRefunded += $amt;
+                }
+            }
+        }
+        unset($tx);
+
+        $dueAmount = round((float) $installment['due_amount'], 2);
+        $paidAmount = round((float) $installment['paid_amount'], 2);
+
+        return [
+            'installment' => $installment,
+            'summary' => [
+                'due_amount' => $dueAmount,
+                'total_collected' => round($totalCollected, 2),
+                'total_refunded' => round($totalRefunded, 2),
+                'net_paid' => $paidAmount,
+                'balance' => max(0.0, round($dueAmount - $paidAmount, 2)),
+            ],
+            'transactions' => $transactions,
+        ];
+    }
+
+    public function refundInstallment(int $installmentId, array $data, ?int $userId): array
+    {
+        if (!empty($data['client_uuid'])) {
+            $existing = $this->payments->findByClientUuid($data['client_uuid']);
+            if ($existing) {
+                return $this->payments->find((int) $existing['id']);
+            }
+        }
+
+        $cleanReason = trim((string) ($data['reason'] ?? ''));
+        if ($cleanReason === '') {
+            throw new InvalidArgumentException('A reason is required to process a refund');
+        }
+
+        $amount = round((float) ($data['amount'] ?? 0), 2);
+        if ($amount <= 0) {
+            throw new InvalidArgumentException('Refund amount must be greater than zero');
+        }
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+
+        try {
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $instStmt = $pdo->prepare(
+                "SELECT i.*, gt.group_id, gt.member_id, g.status AS group_status
+                 FROM installments i
+                 JOIN group_tickets gt ON gt.id = i.group_ticket_id
+                 JOIN chit_groups g ON g.id = gt.group_id
+                 WHERE i.id = :id$lock"
+            );
+            $instStmt->execute(['id' => $installmentId]);
+            $inst = $instStmt->fetch();
+            if (!$inst) {
+                throw new InvalidArgumentException('Installment not found');
+            }
+            if (($inst['group_status'] ?? '') === 'cancelled') {
+                throw new InvalidArgumentException('Cannot refund an installment belonging to a cancelled chit group');
+            }
+            if (round((float) $inst['paid_amount'], 2) <= 0) {
+                throw new InvalidArgumentException('This installment has no paid amount to refund');
+            }
+
+            $requestedPaymentId = !empty($data['payment_id']) ? (int) $data['payment_id'] : null;
+            if ($requestedPaymentId !== null) {
+                $pStmt = $pdo->prepare(
+                    "SELECT * FROM payments
+                     WHERE id = :pid AND installment_id = :iid AND payment_type = 'collection' AND status = 'completed'$lock"
+                );
+                $pStmt->execute(['pid' => $requestedPaymentId, 'iid' => $installmentId]);
+                $origPayment = $pStmt->fetch();
+                if (!$origPayment) {
+                    throw new InvalidArgumentException('Original completed payment not found for this installment');
+                }
+            } else {
+                $pStmt = $pdo->prepare(
+                    "SELECT p.*
+                     FROM payments p
+                     WHERE p.installment_id = :iid AND p.payment_type = 'collection' AND p.status = 'completed'
+                       AND p.amount > COALESCE((
+                           SELECT SUM(r.amount) FROM payments r
+                           WHERE r.refund_of_payment_id = p.id AND r.payment_type = 'refund' AND r.status = 'completed'
+                       ), 0)
+                     ORDER BY p.id DESC$lock"
+                );
+                $pStmt->execute(['iid' => $installmentId]);
+                $candidates = $pStmt->fetchAll();
+                if (empty($candidates)) {
+                    throw new InvalidArgumentException('No refundable payment found for this installment');
+                }
+                if (count($candidates) > 1) {
+                    throw new InvalidArgumentException('Multiple payments exist for this installment. Please select which payment receipt to refund.');
+                }
+                $origPayment = $candidates[0];
+            }
+
+            $refStmt = $pdo->prepare(
+                "SELECT COALESCE(SUM(amount), 0)
+                 FROM payments
+                 WHERE refund_of_payment_id = :pid AND payment_type = 'refund' AND status = 'completed'"
+            );
+            $refStmt->execute(['pid' => (int) $origPayment['id']]);
+            $alreadyRefunded = round((float) $refStmt->fetchColumn(), 2);
+            $refundable = round((float) $origPayment['amount'] - $alreadyRefunded, 2);
+
+            if ($refundable <= 0) {
+                throw new InvalidArgumentException('This payment has already been fully refunded');
+            }
+            if ($amount > $refundable) {
+                throw new InvalidArgumentException("Refund amount ₹{$amount} exceeds remaining refundable amount of ₹{$refundable}");
+            }
+            if ($amount > round((float) $inst['paid_amount'], 2)) {
+                throw new InvalidArgumentException('Refund amount exceeds the installment paid amount');
+            }
+
+            $refundId = $this->payments->create($pdo, [
+                'payment_type' => 'refund',
+                'member_id' => (int) $origPayment['member_id'],
+                'group_ticket_id' => $origPayment['group_ticket_id'] ? (int) $origPayment['group_ticket_id'] : null,
+                'installment_id' => $installmentId,
+                'refund_of_payment_id' => (int) $origPayment['id'],
+                'amount' => $amount,
+                'payment_mode' => $data['payment_mode'],
+                'transaction_reference' => isset($data['transaction_reference']) && trim((string) $data['transaction_reference']) !== ''
+                    ? trim((string) $data['transaction_reference'])
+                    : null,
+                'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
+                'status' => 'completed',
+                'verification_notes' => $cleanReason,
+                'client_uuid' => $data['client_uuid'] ?? null,
+            ], $userId);
+
+            $this->installments->reversePayment($pdo, $installmentId, $amount);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        $refund = $this->payments->find($refundId);
+        Audit::log($userId, 'refund_payment', 'payment', $refundId, [
+            'receipt_number' => $refund['receipt_number'] ?? null,
+            'refund_of_payment_id' => (int) $origPayment['id'],
+            'refund_of_receipt_number' => $origPayment['receipt_number'] ?? null,
+            'installment_id' => $installmentId,
+            'amount' => $amount,
+            'payment_mode' => $data['payment_mode'],
+            'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
+            'reason' => $cleanReason,
+        ]);
+
+        return $refund;
+    }
+
+    public function updateDetails(int $paymentId, array $data, ?int $userId): array
+    {
+        $cleanReason = trim((string) ($data['reason'] ?? ''));
+        if ($cleanReason === '') {
+            throw new InvalidArgumentException('A reason is required when editing payment details');
+        }
+
+        $payment = $this->payments->find($paymentId);
+        if (!$payment) {
+            throw new InvalidArgumentException('Payment not found');
+        }
+        if ($payment['status'] !== 'completed') {
+            throw new InvalidArgumentException('Only completed payments can be edited');
+        }
+        if (($payment['group_status'] ?? '') === 'cancelled') {
+            throw new InvalidArgumentException('Cannot edit a payment belonging to a cancelled chit group');
+        }
+
+        $newMode = $data['payment_mode'];
+        $newDate = $data['payment_date'];
+        $newRef = isset($data['transaction_reference']) && trim((string) $data['transaction_reference']) !== ''
+            ? trim((string) $data['transaction_reference'])
+            : null;
+
+        $before = [
+            'payment_mode' => $payment['payment_mode'],
+            'payment_date' => $payment['payment_date'],
+            'transaction_reference' => $payment['transaction_reference'],
+        ];
+        $after = [
+            'payment_mode' => $newMode,
+            'payment_date' => $newDate,
+            'transaction_reference' => $newRef,
+        ];
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $updated = $this->payments->updateDetails($pdo, $paymentId, $after);
+            if (!$updated) {
+                throw new InvalidArgumentException('Only completed payments can be edited');
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'edit_payment', 'payment', $paymentId, [
+            'receipt_number' => $payment['receipt_number'],
+            'before' => $before,
+            'after' => $after,
+            'reason' => $cleanReason,
+        ]);
+
+        return $this->payments->find($paymentId);
     }
 }

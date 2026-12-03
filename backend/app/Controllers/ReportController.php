@@ -14,6 +14,7 @@ class ReportController extends Controller
 {
     private const REPORT_TITLES = [
         'collections' => 'Group Collections Report',
+        'refunds' => 'Installment Refunds Report',
         'dues' => 'Monthly Dues (Outstanding) Report',
         'auctions' => 'Auction History Report',
         'dividends' => 'Dividend Allocations Report',

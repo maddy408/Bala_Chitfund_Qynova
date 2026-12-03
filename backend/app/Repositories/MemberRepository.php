@@ -577,7 +577,15 @@ class MemberRepository
             return ['data' => [], 'total' => 0];
         }
 
-        $sql = "SELECT p.id, p.payment_type, p.amount, p.payment_mode, p.transaction_reference,
+        $sql = "SELECT p.id, p.payment_type, p.amount,
+                       COALESCE((
+                           SELECT SUM(r.amount)
+                           FROM payments r
+                           WHERE r.refund_of_payment_id = p.id
+                             AND r.payment_type = 'refund'
+                             AND r.status = 'completed'
+                       ), 0) AS refunded_amount,
+                       p.payment_mode, p.transaction_reference,
                        p.payment_date, p.receipt_number, p.status, p.created_at,
                        gt.ticket_number, g.name AS group_name, g.group_code
                 FROM payments p
@@ -590,7 +598,27 @@ class MemberRepository
         $stmt = $pdo->prepare($sql);
         Paginator::bindAndExecute($stmt, $params, $limit, $offset);
 
-        return ['data' => $stmt->fetchAll(), 'total' => $total];
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$row) {
+            $amount = round((float) ($row['amount'] ?? 0), 2);
+            $refunded = round((float) ($row['refunded_amount'] ?? 0), 2);
+            $row['refunded_amount'] = $refunded;
+            $row['refundable_amount'] = ($row['payment_type'] === 'collection' && $row['status'] === 'completed')
+                ? max(0.0, round($amount - $refunded, 2))
+                : 0.0;
+            if ($row['payment_type'] === 'collection' && $row['status'] === 'completed' && $refunded > 0) {
+                $row['display_status'] = $row['refundable_amount'] <= 0 ? 'Refunded' : 'Partially Refunded';
+            } else {
+                $row['display_status'] = match ($row['status']) {
+                    'completed' => 'Completed',
+                    'pending_approval', 'pending' => 'Pending',
+                    'cancelled' => 'Cancelled',
+                    'approved' => 'Approved',
+                    default => (string) $row['status'],
+                };
+            }
+        }
+        return ['data' => $rows, 'total' => $total];
     }
 
     public function ledger(int $memberId): array

@@ -1,0 +1,208 @@
+import { useEffect, useMemo, useState } from 'react';
+import Modal from './Modal';
+import { api } from '../services/api';
+import { formatCurrency } from '../utils/format';
+
+export default function PaymentEditModal({ installment, onClose, onSaved }) {
+  const [loading, setLoading] = useState(true);
+  const [payments, setPayments] = useState([]);
+  const [selectedId, setSelectedId] = useState('');
+  const [form, setForm] = useState({
+    payment_mode: 'cash',
+    payment_date: '',
+    transaction_reference: '',
+    reason: '',
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api
+      .get(`/installments/${installment.id}/history`)
+      .then((res) => {
+        if (!active) return;
+        const list = (res.transactions || []).filter(
+          (tx) => tx.payment_type === 'collection' && tx.status === 'completed'
+        );
+        setPayments(list);
+        if (list.length > 0) {
+          const first = list[0];
+          setSelectedId(String(first.id));
+          setForm({
+            payment_mode: first.payment_mode || 'cash',
+            payment_date: first.payment_date || '',
+            transaction_reference: first.transaction_reference || '',
+            reason: '',
+          });
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Failed to load payment details');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [installment.id]);
+
+  const selectedPayment = useMemo(
+    () => payments.find((p) => String(p.id) === String(selectedId)) || null,
+    [payments, selectedId]
+  );
+
+  function handleSelect(pid) {
+    setSelectedId(pid);
+    const found = payments.find((p) => String(p.id) === String(pid));
+    if (found) {
+      setForm({
+        payment_mode: found.payment_mode || 'cash',
+        payment_date: found.payment_date || '',
+        transaction_reference: found.transaction_reference || '',
+        reason: '',
+      });
+    }
+    setError('');
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError('');
+    if (!selectedPayment) {
+      setError('No editable payment selected.');
+      return;
+    }
+    if (!form.payment_date) {
+      setError('Payment date is required.');
+      return;
+    }
+    if (!form.reason.trim()) {
+      setError('A reason is required to record this edit in the audit log.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const updated = await api.put(`/payments/${selectedPayment.id}`, {
+        payment_mode: form.payment_mode,
+        payment_date: form.payment_date,
+        transaction_reference: form.transaction_reference.trim() || null,
+        reason: form.reason.trim(),
+      });
+      onSaved(updated);
+    } catch (err) {
+      setError(err.message || 'Failed to update payment details');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal title={`Edit Payment — Installment #${installment.installment_number}`} onClose={onClose} width={520}>
+      <div className="card card-subtle form-summary-card" style={{ marginBottom: 14 }}>
+        <div>
+          <div><strong>{installment.member_name}</strong> ({installment.member_phone})</div>
+          <div>
+            {installment.group_name}{installment.group_code ? ` (${installment.group_code})` : ''} · Ticket #{installment.ticket_number}
+          </div>
+        </div>
+        {selectedPayment && (
+          <div className="form-summary-highlight">
+            {selectedPayment.receipt_number}
+            <strong>{formatCurrency(selectedPayment.amount)}</strong>
+          </div>
+        )}
+      </div>
+
+      {error && <div className="banner-error">{error}</div>}
+
+      {loading ? (
+        <div className="empty-state">Loading payment details...</div>
+      ) : payments.length === 0 ? (
+        <>
+          <div className="empty-state">No completed collection payments found for this installment.</div>
+          <div className="form-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
+          </div>
+        </>
+      ) : (
+        <form className="modal-form compact-form" onSubmit={handleSubmit}>
+          <div className="form-fields">
+            <div style={{ fontSize: 12.5, color: 'var(--color-muted)' }}>
+              Only payment mode, date, and reference can be corrected here. Amounts and financial history cannot be altered; use Collect or Refund to adjust amounts.
+            </div>
+
+            {payments.length > 1 && (
+              <div className="field">
+                <label>Payment Receipt</label>
+                <select value={selectedId} onChange={(e) => handleSelect(e.target.value)}>
+                  {payments.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.receipt_number} · {formatCurrency(p.amount)} · {p.payment_date}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="form-grid form-grid-2">
+              <div className="field">
+                <label>Payment Mode</label>
+                <select
+                  value={form.payment_mode}
+                  onChange={(e) => setForm((f) => ({ ...f, payment_mode: e.target.value }))}
+                >
+                  <option value="cash">Cash</option>
+                  <option value="upi">UPI</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                </select>
+              </div>
+
+              <div className="field">
+                <label>Payment Date</label>
+                <input
+                  type="date"
+                  value={form.payment_date}
+                  onChange={(e) => setForm((f) => ({ ...f, payment_date: e.target.value }))}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Transaction Reference (Optional)</label>
+              <input
+                placeholder="UTR / Cheque / Ref #"
+                value={form.transaction_reference}
+                onChange={(e) => setForm((f) => ({ ...f, transaction_reference: e.target.value }))}
+              />
+            </div>
+
+            <div className="field">
+              <label>Reason for Edit</label>
+              <textarea
+                rows={2}
+                placeholder="e.g. Corrected payment mode from Cash to UPI"
+                value={form.reason}
+                onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="form-actions">
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={submitting}>
+              Cancel
+            </button>
+            <button type="submit" className="btn" disabled={submitting}>
+              {submitting ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}

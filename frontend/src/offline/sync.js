@@ -43,8 +43,33 @@ export async function queuePayment(body, meta = null) {
   const entryId = uuid();
   const entry = {
     uuid: entryId,
+    kind: 'collection',
     endpoint: '/payments',
-    body: { ...body, client_uuid: uuid() },
+    body: { ...body, client_uuid: body.client_uuid || uuid() },
+    meta,
+    status: 'pending',
+    error_message: null,
+    error_status: null,
+    failed_at: null,
+    created_at: new Date().toISOString(),
+  };
+  await outboxAdd(entry);
+  await notify();
+  return entry;
+}
+
+/**
+ * Queues an installment refund while offline. The client_uuid ensures
+ * idempotent replay when connectivity returns, and the server revalidates
+ * refundable balances on sync.
+ */
+export async function queueRefund(installmentId, body, meta = null) {
+  const entryId = uuid();
+  const entry = {
+    uuid: entryId,
+    kind: 'refund',
+    endpoint: `/installments/${installmentId}/refund`,
+    body: { ...body, client_uuid: body.client_uuid || uuid() },
     meta,
     status: 'pending',
     error_message: null,
@@ -77,8 +102,10 @@ export async function syncOutbox() {
       if (entry.status === 'failed') {
         continue;
       }
-      // Only collection creation is permitted via the offline outbox; block any tampered/destructive operations.
-      if (entry.endpoint !== '/payments') {
+      // Only collection and installment refund creation are permitted via the offline outbox.
+      const isAllowedEndpoint =
+        entry.endpoint === '/payments' || /^\/installments\/\d+\/refund$/.test(entry.endpoint || '');
+      if (!isAllowedEndpoint) {
         await outboxAdd({
           ...entry,
           status: 'failed',

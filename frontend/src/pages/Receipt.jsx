@@ -26,8 +26,11 @@ export default function Receipt() {
             setError('Offline receipt not found (it may have already synced).');
             return;
           }
+          const isRefund = entry.kind === 'refund' || /^\/installments\/\d+\/refund$/.test(entry.endpoint || '');
           setPayment({
             receipt_number: `PENDING-${entry.uuid.slice(0, 8).toUpperCase()}`,
+            payment_type: isRefund ? 'refund' : 'collection',
+            refund_of_receipt_number: entry.meta?.refund_of_receipt_number || null,
             payment_date: entry.body.payment_date,
             member_name: entry.meta?.member_name || 'Member',
             member_code: entry.meta?.member_code || '',
@@ -37,6 +40,7 @@ export default function Receipt() {
             installment_number: entry.meta?.installment_number || '',
             payment_mode: entry.body.payment_mode,
             transaction_reference: entry.body.transaction_reference || '',
+            verification_notes: entry.body.reason || '',
             amount: entry.body.amount,
             is_offline: true,
             sync_status: entry.status === 'failed' ? 'Failed Sync' : 'Pending Sync',
@@ -58,7 +62,15 @@ export default function Receipt() {
       <div className="card">
         <div style={{ textAlign: 'center', marginBottom: 16 }}>
           <h2 style={{ margin: 0 }}>{companyName}</h2>
-          <div>{payment.is_offline ? 'Provisional Offline Receipt' : 'Payment Receipt'}</div>
+          <div>
+            {payment.is_offline
+              ? payment.payment_type === 'refund'
+                ? 'Provisional Offline Refund Receipt'
+                : 'Provisional Offline Receipt'
+              : payment.payment_type === 'refund'
+                ? 'Refund Receipt'
+                : 'Payment Receipt'}
+          </div>
           {payment.status === 'cancelled' && (
             <div className="banner-error" style={{ marginTop: 10, marginBottom: 0 }}>
               <strong>CANCELLED / REVERSED</strong> — This payment has been reversed and is no longer valid.
@@ -97,8 +109,14 @@ export default function Receipt() {
               </tr>
             )}
             <tr><td>Payment Mode</td><td style={{ textAlign: 'right' }}>{payment.payment_mode}</td></tr>
+            {payment.payment_type === 'refund' && payment.refund_of_receipt_number && (
+              <tr><td>Refunded Against</td><td style={{ textAlign: 'right' }}>{payment.refund_of_receipt_number}</td></tr>
+            )}
             {payment.transaction_reference && (
               <tr><td>Reference</td><td style={{ textAlign: 'right' }}>{payment.transaction_reference}</td></tr>
+            )}
+            {payment.payment_type === 'refund' && payment.verification_notes && (
+              <tr><td>Reason</td><td style={{ textAlign: 'right' }}>{payment.verification_notes}</td></tr>
             )}
           </tbody>
         </table>
@@ -137,7 +155,13 @@ export default function Receipt() {
         )}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 18, fontWeight: 700 }}>
-          <span>{Array.isArray(payment.batch_items) && payment.batch_items.length > 1 ? 'Total Received' : 'Amount'}</span>
+          <span>
+            {payment.payment_type === 'refund'
+              ? 'Refund Amount'
+              : Array.isArray(payment.batch_items) && payment.batch_items.length > 1
+                ? 'Total Received'
+                : 'Amount'}
+          </span>
           <span>{formatCurrency(payment.batch_total ?? payment.amount)}</span>
         </div>
 

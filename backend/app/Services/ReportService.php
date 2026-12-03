@@ -12,6 +12,7 @@ class ReportService
     {
         return match ($type) {
             'collections' => $this->collections($filters),
+            'refunds' => $this->refunds($filters),
             'dues' => $this->dues($filters),
             'auctions' => $this->auctions($filters),
             'dividends' => $this->dividends($filters),
@@ -77,13 +78,40 @@ class ReportService
                 $whereSql = implode(' AND ', $where);
                 $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id';
                 $countJoins = $fullJoinCount ? $joins : ($needsJoinCount ? 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id' : '');
+                $netAmountExpr = $this->netCollectionAmountExpr('p');
                 return [
                     'columns' => ['Date', 'Receipt No', 'Member', 'Group', 'Ticket', 'Amount', 'Mode', 'Reference'],
                     'count_sql' => "SELECT COUNT(*) FROM payments p $countJoins WHERE $whereSql",
-                    'select_sql' => "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", m.name AS \"Member\", g.name AS \"Group\", gt.ticket_number AS \"Ticket\", p.amount AS \"Amount\", p.payment_mode AS \"Mode\", p.transaction_reference AS \"Reference\" FROM payments p $joins WHERE $whereSql",
+                    'select_sql' => "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", m.name AS \"Member\", g.name AS \"Group\", gt.ticket_number AS \"Ticket\", {$netAmountExpr} AS \"Amount\", p.payment_mode AS \"Mode\", p.transaction_reference AS \"Reference\" FROM payments p $joins WHERE $whereSql",
                     'params' => $params,
                     'default_order' => 'p.payment_date DESC, p.id DESC',
-                    'sort_map' => ['Date' => 'p.payment_date', 'Receipt No' => 'p.receipt_number', 'Member' => 'm.name', 'Group' => 'g.name', 'Amount' => 'p.amount', 'Mode' => 'p.payment_mode'],
+                    'sort_map' => ['Date' => 'p.payment_date', 'Receipt No' => 'p.receipt_number', 'Member' => 'm.name', 'Group' => 'g.name', 'Amount' => $netAmountExpr, 'Mode' => 'p.payment_mode'],
+                ];
+
+            case 'refunds':
+                $where = ["p.payment_type = 'refund'", "p.status = 'completed'"];
+                $params = [];
+                $needsJoinCount = false;
+                if (!empty($f['from_date'])) { $where[] = 'p.payment_date >= :from_date'; $params['from_date'] = $f['from_date']; }
+                if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
+                if (!empty($f['group_id'])) { $where[] = 'gt.group_id = :group_id'; $params['group_id'] = (int) $f['group_id']; $needsJoinCount = true; }
+                if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+                $fullJoinCount = false;
+                if ($search !== '') {
+                    $where[] = '(m.name LIKE :s1 OR g.name LIKE :s2 OR p.receipt_number LIKE :s3 OR orig.receipt_number LIKE :s4 OR p.verification_notes LIKE :s5)';
+                    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like; $params['s5'] = $like;
+                    $fullJoinCount = true;
+                }
+                $whereSql = implode(' AND ', $where);
+                $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id LEFT JOIN installments i ON i.id = p.installment_id LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id';
+                $countJoins = $fullJoinCount ? $joins : ($needsJoinCount ? 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id' : '');
+                return [
+                    'columns' => ['Date', 'Refund Receipt', 'Original Receipt', 'Member', 'Group', 'Ticket', 'Installment #', 'Refund Amount', 'Mode', 'Reason'],
+                    'count_sql' => "SELECT COUNT(*) FROM payments p $countJoins WHERE $whereSql",
+                    'select_sql' => "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Refund Receipt\", orig.receipt_number AS \"Original Receipt\", m.name AS \"Member\", g.name AS \"Group\", gt.ticket_number AS \"Ticket\", i.installment_number AS \"Installment #\", p.amount AS \"Refund Amount\", p.payment_mode AS \"Mode\", p.verification_notes AS \"Reason\" FROM payments p $joins WHERE $whereSql",
+                    'params' => $params,
+                    'default_order' => 'p.payment_date DESC, p.id DESC',
+                    'sort_map' => ['Date' => 'p.payment_date', 'Refund Receipt' => 'p.receipt_number', 'Original Receipt' => 'orig.receipt_number', 'Member' => 'm.name', 'Group' => 'g.name', 'Refund Amount' => 'p.amount', 'Mode' => 'p.payment_mode'],
                 ];
 
             case 'dues':
@@ -189,7 +217,7 @@ class ReportService
                 ];
 
             case 'payment_mode_summary':
-                $where = ["p.payment_type = 'collection'", "p.status = 'completed'"];
+                $where = ["p.payment_type IN ('collection', 'refund')", "p.status = 'completed'"];
                 $params = [];
                 if (!empty($f['from_date'])) { $where[] = 'p.payment_date >= :from_date'; $params['from_date'] = $f['from_date']; }
                 if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
@@ -197,10 +225,11 @@ class ReportService
                 if ($search !== '') { $where[] = 'p.payment_mode LIKE :s1'; $params['s1'] = $like; }
                 $whereSql = implode(' AND ', $where);
                 $joins = 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id';
+                $netModeExpr = $this->netModeAmountExpr('p');
                 return [
                     'columns' => ['Payment Mode', 'Transaction Count', 'Total Amount'],
                     'count_sql' => "SELECT COUNT(DISTINCT p.payment_mode) FROM payments p $joins WHERE $whereSql",
-                    'select_sql' => "SELECT p.payment_mode AS \"Payment Mode\", COUNT(*) AS \"Transaction Count\", SUM(p.amount) AS \"Total Amount\" FROM payments p $joins WHERE $whereSql GROUP BY p.payment_mode",
+                    'select_sql' => "SELECT p.payment_mode AS \"Payment Mode\", COUNT(*) AS \"Transaction Count\", {$netModeExpr} AS \"Total Amount\" FROM payments p $joins WHERE $whereSql GROUP BY p.payment_mode",
                     'params' => $params,
                     'default_order' => 'p.payment_mode ASC',
                     'sort_map' => ['Payment Mode' => 'p.payment_mode'],
@@ -244,15 +273,44 @@ class ReportService
         if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }
         if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
 
-        $sql = 'SELECT p.payment_date AS "Date", p.receipt_number AS "Receipt No", m.name AS "Member",
-                       g.name AS "Group", gt.ticket_number AS "Ticket", p.amount AS "Amount",
-                       p.payment_mode AS "Mode", p.transaction_reference AS "Reference"
+        $netAmountExpr = $this->netCollectionAmountExpr('p');
+        $sql = "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", m.name AS \"Member\",
+                       g.name AS \"Group\", gt.ticket_number AS \"Ticket\", {$netAmountExpr} AS \"Amount\",
+                       p.payment_mode AS \"Mode\", p.transaction_reference AS \"Reference\"
                 FROM payments p
                 JOIN members m ON m.id = p.member_id
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 LEFT JOIN chit_groups g ON g.id = gt.group_id
-                WHERE ' . implode(' AND ', $where) . '
+                WHERE " . implode(' AND ', $where) . '
                 ORDER BY p.payment_date DESC';
+
+        $stmt = Database::connection()->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll();
+    }
+
+    private function refunds(array $f): array
+    {
+        $where = ["p.payment_type = 'refund'", "p.status = 'completed'"];
+        $params = [];
+        if (!empty($f['from_date'])) { $where[] = 'p.payment_date >= :from_date'; $params['from_date'] = $f['from_date']; }
+        if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
+        if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }
+        if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+
+        $sql = 'SELECT p.payment_date AS "Date", p.receipt_number AS "Refund Receipt",
+                       orig.receipt_number AS "Original Receipt", m.name AS "Member",
+                       g.name AS "Group", gt.ticket_number AS "Ticket",
+                       i.installment_number AS "Installment #", p.amount AS "Refund Amount",
+                       p.payment_mode AS "Mode", p.verification_notes AS "Reason"
+                FROM payments p
+                JOIN members m ON m.id = p.member_id
+                LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
+                LEFT JOIN chit_groups g ON g.id = gt.group_id
+                LEFT JOIN installments i ON i.id = p.installment_id
+                LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
+                WHERE ' . implode(' AND ', $where) . '
+                ORDER BY p.payment_date DESC, p.id DESC';
 
         $stmt = Database::connection()->prepare($sql);
         $stmt->execute($params);
@@ -359,16 +417,17 @@ class ReportService
 
     private function paymentModeSummary(array $f): array
     {
-        $where = ["p.payment_type = 'collection'", "p.status = 'completed'"];
+        $where = ["p.payment_type IN ('collection', 'refund')", "p.status = 'completed'"];
         $params = [];
         if (!empty($f['from_date'])) { $where[] = 'p.payment_date >= :from_date'; $params['from_date'] = $f['from_date']; }
         if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
         if (!empty($f['group_id'])) { $where[] = 'gt.group_id = :group_id'; $params['group_id'] = (int) $f['group_id']; }
 
-        $sql = 'SELECT p.payment_mode AS "Payment Mode", COUNT(*) AS "Transaction Count", SUM(p.amount) AS "Total Amount"
+        $netModeExpr = $this->netModeAmountExpr('p');
+        $sql = "SELECT p.payment_mode AS \"Payment Mode\", COUNT(*) AS \"Transaction Count\", {$netModeExpr} AS \"Total Amount\"
                 FROM payments p
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
-                WHERE ' . implode(' AND ', $where) . '
+                WHERE " . implode(' AND ', $where) . '
                 GROUP BY p.payment_mode';
 
         $stmt = Database::connection()->prepare($sql);
@@ -394,5 +453,23 @@ class ReportService
         $stmt = Database::connection()->prepare($sql);
         $stmt->execute(['member_id' => $f['member_id']]);
         return $stmt->fetchAll();
+    }
+
+    private function netCollectionAmountExpr(string $alias = 'p'): string
+    {
+        $refundedSubquery = "COALESCE((
+            SELECT SUM(r.amount)
+            FROM payments r
+            WHERE r.refund_of_payment_id = {$alias}.id
+              AND r.payment_type = 'refund'
+              AND r.status = 'completed'
+        ), 0)";
+
+        return "CASE WHEN ({$alias}.amount - {$refundedSubquery}) > 0 THEN ROUND({$alias}.amount - {$refundedSubquery}, 2) ELSE 0 END";
+    }
+
+    private function netModeAmountExpr(string $alias = 'p'): string
+    {
+        return "ROUND(SUM(CASE WHEN {$alias}.payment_type = 'collection' THEN {$alias}.amount WHEN {$alias}.payment_type = 'refund' THEN -{$alias}.amount ELSE 0 END), 2)";
     }
 }

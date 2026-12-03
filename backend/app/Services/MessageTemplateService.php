@@ -270,19 +270,50 @@ class MessageTemplateService
             if ($payment['status'] !== 'completed') {
                 throw new InvalidArgumentException('Cannot send confirmation for a cancelled or reversed payment');
             }
+
+            $batchItems = $this->findCompletedBatchItems($payment);
+            $isMulti = count($batchItems) > 1;
+
+            if ($isMulti) {
+                $totalAmount = round(array_sum(array_map(fn ($it) => (float) $it['amount'], $batchItems)), 2);
+                $formattedTotal = '₹' . number_format($totalAmount, 2);
+                $instNumbers = array_map(fn ($it) => (string) ($it['installment_number'] ?? '-'), $batchItems);
+                $lines = [];
+                foreach ($batchItems as $item) {
+                    $instNum = $item['installment_number'] ?? '-';
+                    $instAmt = '₹' . number_format((float) $item['amount'], 2);
+                    $lines[] = "- Installment #{$instNum} – {$instAmt}";
+                }
+                $lines[] = "- Total received – {$formattedTotal}";
+
+                $params['installment_number'] = implode(', #', $instNumbers);
+                $params['amount'] = $formattedTotal;
+                $params['installment_breakdown'] = implode("\n", $lines);
+            } else {
+                $params['installment_number'] = $payment['installment_number'] ?? '-';
+                $params['amount'] = '₹' . number_format((float) $payment['amount'], 2);
+                $params['installment_breakdown'] = '';
+            }
+
             $params['member_name'] = $payment['member_name'];
             $params['group_name'] = $payment['group_name'] ?? '-';
             $params['ticket_number'] = $payment['ticket_number'] ?? '-';
-            $params['installment_number'] = $payment['installment_number'] ?? '-';
             $params['receipt_number'] = $payment['receipt_number'] ?? ('#' . $payment['id']);
-            $params['amount'] = '₹' . number_format((float) $payment['amount'], 2);
             $phone = $payment['member_phone'];
         }
 
-        $template = $this->settings->get(self::SETTING_PREFIX . $key) ?? self::DEFAULTS[$key]['text'];
+        $customTemplate = $this->settings->get(self::SETTING_PREFIX . $key);
+        if ($key === 'payment_confirmation' && !empty($isMulti) && $customTemplate === null) {
+            $template = "Dear {member_name},\n\nWe have received your payment of {amount} (Receipt #{receipt_number}) for {group_name} (Ticket #{ticket_number}).\n\n{installment_breakdown}\n\nThank you!\n\nRegards,\n{company_name}";
+        } else {
+            $template = $customTemplate ?? self::DEFAULTS[$key]['text'];
+        }
         $title = $this->settings->get(self::SETTING_TITLE_PREFIX . $key);
         $resolvedTitle = ($title !== null && trim($title) !== '') ? $title : self::DEFAULTS[$key]['label'];
         $text = $this->render($template, $params);
+        if ($key === 'payment_confirmation' && !empty($isMulti) && $customTemplate !== null && !str_contains($template, '{installment_breakdown}')) {
+            $text .= "\n\n" . $params['installment_breakdown'];
+        }
         $waLink = ($phone !== null && Validator::validatePhone($phone, true) === null)
             ? $this->buildWaLink($phone, $text)
             : null;
@@ -467,5 +498,31 @@ class MessageTemplateService
         $stmt->execute(['id' => $paymentId]);
         $row = $stmt->fetch();
         return $row ?: null;
+    }
+
+    /**
+     * Returns all completed payment allocations sharing the same batch_id as $payment,
+     * ordered by installment_number ASC, id ASC.
+     */
+    private function findCompletedBatchItems(array $payment): array
+    {
+        if (empty($payment['documents_json'])) {
+            return [];
+        }
+        $meta = json_decode((string) $payment['documents_json'], true);
+        if (!is_array($meta) || empty($meta['batch_id'])) {
+            return [];
+        }
+
+        $stmt = Database::connection()->prepare(
+            "SELECT p.id, p.receipt_number, p.installment_id, p.amount, p.status,
+                    i.installment_number, i.due_date
+             FROM payments p
+             LEFT JOIN installments i ON i.id = p.installment_id
+             WHERE p.documents_json = :dj AND p.status = 'completed'
+             ORDER BY i.installment_number ASC, p.id ASC"
+        );
+        $stmt->execute(['dj' => $payment['documents_json']]);
+        return $stmt->fetchAll();
     }
 }
