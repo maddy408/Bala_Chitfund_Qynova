@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useCompanySettings } from '../context/CompanySettingsContext';
+import { LanguageToggle, useLanguage } from '../context/LanguageContext';
 
 export default function Login() {
   const { login } = useAuth();
   const { companyName } = useCompanySettings();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [form, setForm] = useState({ username: '', password: '' });
   const [error, setError] = useState('');
@@ -28,13 +30,16 @@ export default function Login() {
   return (
     <div className="login-wrap">
       <form className="login-card login-form" onSubmit={handleSubmit}>
-        <h1>{companyName}</h1>
-        <p className="subtitle">Sign in with your staff account</p>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <h1 style={{ margin: 0 }}>{companyName}</h1>
+          <LanguageToggle />
+        </div>
+        <p className="subtitle">{t('auth.loginSubtitle')}</p>
 
         {error && <div className="banner-error">{error}</div>}
 
         <div className="field">
-          <label htmlFor="username">Username</label>
+          <label htmlFor="username">{t('auth.username')}</label>
           <input
             id="username"
             autoFocus
@@ -44,7 +49,7 @@ export default function Login() {
         </div>
 
         <div className="field">
-          <label htmlFor="password">Password</label>
+          <label htmlFor="password">{t('auth.password')}</label>
           <input
             id="password"
             type="password"
@@ -54,7 +59,7 @@ export default function Login() {
         </div>
 
         <button className="btn btn-block" type="submit" disabled={submitting}>
-          {submitting ? 'Signing in...' : 'Sign In'}
+          {submitting ? t('auth.signingIn') : t('auth.signIn')}
         </button>
       </form>
     </div>

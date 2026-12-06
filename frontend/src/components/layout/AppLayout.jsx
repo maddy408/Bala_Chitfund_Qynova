@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useCompanySettings } from '../../context/CompanySettingsContext';
+import { LanguageToggle, useLanguage } from '../../context/LanguageContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { subscribeOutboxState, syncOutbox } from '../../offline/sync';
 import {
@@ -18,18 +19,19 @@ import {
 } from '../ThemeIcons';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', end: true, Icon: HomeIcon },
-  { to: '/members', label: 'Members', Icon: MembersIcon },
-  { to: '/groups', label: 'Chit Groups', Icon: GroupsIcon },
-  { to: '/collections', label: 'Collections', Icon: RupeeIcon },
-  { to: '/auctions', label: 'Auctions', Icon: GavelIcon },
-  { to: '/prize-payments', label: 'Prize Payments', Icon: GiftIcon },
-  { to: '/reports', label: 'Reports & Settings', Icon: SettingsIcon },
+  { to: '/', labelKey: 'nav.dashboard', end: true, Icon: HomeIcon },
+  { to: '/members', labelKey: 'nav.members', Icon: MembersIcon },
+  { to: '/groups', labelKey: 'nav.groups', Icon: GroupsIcon },
+  { to: '/collections', labelKey: 'nav.collections', Icon: RupeeIcon },
+  { to: '/auctions', labelKey: 'nav.auctions', Icon: GavelIcon },
+  { to: '/prize-payments', labelKey: 'nav.prizePayments', Icon: GiftIcon },
+  { to: '/reports', labelKey: 'nav.reportsSettings', Icon: SettingsIcon },
 ];
 
 export default function AppLayout() {
   const { user, logout } = useAuth();
   const { companyName } = useCompanySettings();
+  const { t } = useLanguage();
   const isOnline = useOnlineStatus();
   const location = useLocation();
   const [outboxState, setOutboxState] = useState({ pendingCount: 0, failedCount: 0 });
@@ -81,12 +83,12 @@ export default function AppLayout() {
           <span>{companyName}</span>
         </div>
         <nav>
-          {NAV_ITEMS.map(({ to, label, end, Icon }) => (
+          {NAV_ITEMS.map(({ to, labelKey, end, Icon }) => (
             <NavLink key={to} to={to} end={end}>
               <span className="sidebar-nav-icon">
                 <Icon size={18} />
               </span>
-              <span>{label}</span>
+              <span>{t(labelKey)}</span>
             </NavLink>
           ))}
         </nav>
@@ -99,35 +101,39 @@ export default function AppLayout() {
               type="button"
               className="btn btn-secondary mobile-menu-btn"
               onClick={() => setMenuOpen((v) => !v)}
-              aria-label="Toggle navigation menu"
+              aria-label={t('nav.toggleMenu')}
             >
-              ☰ Menu
+              ☰ {t('common.menu')}
             </button>
             <span className="topbar-company">{companyName}</span>
             <span className={`status-pill ${isOnline ? '' : 'offline'}`}>
               <span className="status-dot" />
-              {isOnline ? 'Online' : 'Offline'}
+              {isOnline ? t('common.online') : t('common.offline')}
             </span>
             {outboxState.pendingCount > 0 && (
               <Link to="/collections" className="status-pill pending">
                 <span className="status-dot" />
-                {outboxState.pendingCount} Pending Sync
+                {outboxState.pendingCount} {t('common.pendingSync')}
               </Link>
             )}
             {outboxState.failedCount > 0 && (
               <Link to="/collections" className="status-pill offline">
                 <span className="status-dot" />
-                {outboxState.failedCount} Failed / Needs Attention
+                {outboxState.failedCount} {t('common.failedSync')} / {t('common.needsAttention')}
               </Link>
             )}
           </div>
           <div className="topbar-right">
+            <LanguageToggle />
             <span className="topbar-user">
-              {user?.name} <span className="badge">{user?.role}</span>
+              {user?.name}{' '}
+              <span className="badge">
+                {user?.role === 'owner' ? t('common.owner') : user?.role === 'staff' ? t('common.staff') : user?.role}
+              </span>
             </span>
             <button className="btn" onClick={logout}>
               <LogoutIcon size={15} />
-              Logout
+              {t('common.logout')}
             </button>
           </div>
         </header>

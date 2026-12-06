@@ -11,7 +11,10 @@ class DashboardService
         $pdo = Database::connection();
 
         $groups = $pdo->query(
-            "SELECT COUNT(*) AS total, SUM(status = 'active') AS active FROM chit_groups"
+            "SELECT COUNT(*) AS total,
+                    SUM(status = 'active') AS active,
+                    COALESCE(SUM(CASE WHEN status != 'cancelled' THEN chit_value ELSE 0 END), 0) AS total_chit_amount
+             FROM chit_groups"
         )->fetch();
 
         $members = $pdo->query(
@@ -46,6 +49,16 @@ class DashboardService
              AND payment_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')"
         )->fetch();
 
+        $totalCollected = $pdo->query(
+            "SELECT {$netAmountExpr} AS total FROM payments
+             WHERE payment_type IN ('collection', 'refund') AND status = 'completed'"
+        )->fetch();
+
+        $distributed = $pdo->query(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM payments
+             WHERE payment_type = 'prize' AND status = 'completed'"
+        )->fetch();
+
         $outstanding = $pdo->query(
             "SELECT COALESCE(SUM(i.due_amount - i.paid_amount), 0) AS total
              FROM installments i
@@ -75,7 +88,13 @@ class DashboardService
              LIMIT 10"
         )->fetchAll();
 
+        $pendingAmount = round((float) $outstanding['total'], 2);
+
         return [
+            'total_chit_amount' => round((float) $groups['total_chit_amount'], 2),
+            'distributed_amount' => round((float) $distributed['total'], 2),
+            'collected_amount' => round((float) $totalCollected['total'], 2),
+            'pending_amount' => $pendingAmount,
             'groups' => ['total' => (int) $groups['total'], 'active' => (int) $groups['active']],
             'members' => ['total' => (int) $members['total']],
             'tickets' => [
@@ -87,7 +106,7 @@ class DashboardService
                 'today' => round((float) $today['total'], 2),
                 'this_month' => round((float) $month['total'], 2),
             ],
-            'outstanding_dues' => round((float) $outstanding['total'], 2),
+            'outstanding_dues' => $pendingAmount,
             'upcoming_auctions' => $upcomingAuctions,
             'recent_transactions' => $recentTransactions,
         ];

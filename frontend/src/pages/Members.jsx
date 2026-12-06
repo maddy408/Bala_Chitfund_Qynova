@@ -2,6 +2,8 @@ import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { applyOutboxToMembers, getActiveOutboxEntries } from '../offline/overlay';
 import MemberFormModal from '../components/MemberFormModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
@@ -11,19 +13,20 @@ import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { MembersIcon } from '../components/ThemeIcons';
 import { ChevronRightIcon, PencilIcon, TrashIcon, UserXIcon, UserCheckIcon } from '../components/ActionIcons';
 
-function getDeleteBlockedReason(member) {
+function getDeleteBlockedReason(member, t) {
   if (member?.delete_blocked_reason) {
     return member.delete_blocked_reason;
   }
   if (member?.has_active_participation) {
-    return 'Cannot permanently delete: member has active chit group participation or unpaid dues. Deactivate is available once active group participation and unpaid dues are settled.';
+    return t('members.deleteBlockedActive');
   }
-  return 'Cannot permanently delete: member has chit, payment, auction, or dependent history. Deactivate the member instead.';
+  return t('members.deleteBlockedHistory');
 }
 
 export default function Members() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const isOwner = user?.role === 'owner';
 
   const {
@@ -63,29 +66,47 @@ export default function Members() {
     setError('');
     api
       .getWithMeta(`/members?${queryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
-          setPage(data.pagination.total_pages);
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const basePagination = data.pagination || { page, limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToMembers(
+          data.items || [],
+          basePagination,
+          activeOutbox,
+          searchInput,
+          filters.status
+        );
+        if (overlaid.pagination?.total_pages > 0 && page > overlaid.pagination.total_pages) {
+          setPage(overlaid.pagination.total_pages);
           return;
         }
-        if (data.pagination?.total_pages === 0 && page > 1) {
+        if (overlaid.pagination?.total_pages === 0 && page > 1) {
           setPage(1);
           return;
         }
-        setItems(data.items || []);
-        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setItems(overlaid.items);
+        setPagination(overlaid.pagination);
         setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [queryStr, page, limit, setPage]);
+  }, [queryStr, page, limit, setPage, searchInput, filters.status]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  function handleSaved() {
+  useEffect(() => {
+    const onSynced = () => load();
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [load]);
+
+  function handleSaved(saved) {
     setModalMember(undefined);
+    if (saved?.is_offline) {
+      setBannerSuccess(t('members.offlineSaved', { name: saved.name }));
+    }
     load();
   }
 
@@ -94,15 +115,15 @@ export default function Members() {
     const { type, member } = confirmAction;
     if (type === 'delete') {
       await api.delete(`/members/${member.id}`, { reason });
-      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was permanently deleted.`);
+      setBannerSuccess(t('members.deletedSuccess', { name: member.name, code: member.member_code }));
       setDeleteBlockedNotice(null);
     } else if (type === 'deactivate') {
       await api.post(`/members/${member.id}/deactivate`, { reason });
-      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was deactivated.`);
+      setBannerSuccess(t('members.deactivatedSuccess', { name: member.name, code: member.member_code }));
       setDeleteBlockedNotice(null);
     } else if (type === 'activate') {
       await api.post(`/members/${member.id}/activate`, { reason });
-      setBannerSuccess(`Member "${member.name}" (${member.member_code}) was activated.`);
+      setBannerSuccess(t('members.activatedSuccess', { name: member.name, code: member.member_code }));
     }
     setConfirmAction(null);
     load();
@@ -115,29 +136,29 @@ export default function Members() {
           <span className="page-header-icon">
             <MembersIcon size={18} />
           </span>
-          <h2>Members</h2>
+          <h2>{t('members.title')}</h2>
         </div>
         <button className="btn" onClick={() => setModalMember(null)}>
-          + Add Member
+          {t('members.addMember')}
         </button>
       </div>
 
       <div className="card compact-form" style={{ marginBottom: 16, padding: '12px 16px' }}>
         <div className="list-toolbar" style={{ marginBottom: 0 }}>
           <div className="field list-toolbar-search">
-            <label>Search</label>
+            <label>{t('common.search')}</label>
             <input
-              placeholder="Search by name, phone, email or member code..."
+              placeholder={t('members.searchPlaceholder')}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
           <div className="field list-toolbar-filter">
-            <label>Status</label>
+            <label>{t('common.status')}</label>
             <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-              <option value="all">All</option>
+              <option value="active">{t('common.active')}</option>
+              <option value="inactive">{t('common.inactive')}</option>
+              <option value="all">{t('common.all')}</option>
             </select>
           </div>
         </div>
@@ -181,62 +202,71 @@ export default function Members() {
 
       <div className="card">
         {loading ? (
-          <div className="empty-state">Loading...</div>
+          <div className="empty-state">{t('common.loading')}</div>
         ) : items.length === 0 ? (
-          <div className="empty-state">No members found.</div>
+          <div className="empty-state">{t('members.noMembers')}</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <SortableTh label="Code" column="member_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Name" column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Phone" column="phone" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th>Email</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <SortableTh label={t('members.memberCode')} column="member_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('members.customerName')} column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('members.mobileNumber')} column="phone" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>{t('members.address')}</th>
+                  <th>{t('common.status')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((m) => {
                   const isActive = Boolean(Number(m.is_active));
-                  const deleteBlockedReason = m.can_delete ? '' : getDeleteBlockedReason(m);
+                  const deleteBlockedReason = m.can_delete ? '' : getDeleteBlockedReason(m, t);
                   return (
                     <tr
                       key={m.id}
-                      className="clickable-row"
-                      tabIndex={0}
-                      onClick={() => navigate(`/members/${m.id}/ledger`)}
+                      className={m.is_offline ? '' : 'clickable-row'}
+                      tabIndex={m.is_offline ? undefined : 0}
+                      onClick={() => {
+                        if (!m.is_offline) navigate(`/members/${m.id}/ledger`);
+                      }}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
+                        if (!m.is_offline && (e.key === 'Enter' || e.key === ' ')) {
                           e.preventDefault();
                           navigate(`/members/${m.id}/ledger`);
                         }
                       }}
                     >
-                      <td>{m.member_code}</td>
+                      <td>
+                        {m.is_offline ? (
+                          <span className="badge badge-warning">{t('common.pendingSync')}</span>
+                        ) : (
+                          m.member_code
+                        )}
+                      </td>
                       <td>{m.name}</td>
                       <td>{m.phone}</td>
-                      <td>{m.email || '-'}</td>
+                      <td>{m.address || '-'}</td>
                       <td>
                         <span className={`badge ${isActive ? 'badge-success' : 'badge-neutral'}`}>
-                          {isActive ? 'Active' : 'Inactive'}
+                          {isActive ? t('common.active') : t('common.inactive')}
                         </span>
                       </td>
                       <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                        <div className="row-actions">
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Edit"
-                            aria-label={`Edit ${m.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setModalMember(m);
-                            }}
-                          >
-                            <PencilIcon />
-                          </button>
+                        {!m.is_offline && (
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title={t('common.edit')}
+                              aria-label={`${t('common.edit')} ${m.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setModalMember(m);
+                              }}
+                            >
+                              <PencilIcon />
+                            </button>
                           {isOwner && (
                             m.can_delete ? (
                               <button
@@ -304,7 +334,8 @@ export default function Members() {
                           <span className="row-chevron" aria-hidden="true">
                             <ChevronRightIcon />
                           </span>
-                        </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -330,6 +361,13 @@ export default function Members() {
           member={modalMember}
           onClose={() => setModalMember(undefined)}
           onSaved={handleSaved}
+          onSelectExisting={(existing) => {
+            if (existing?.is_offline) {
+              setModalMember(undefined);
+              return;
+            }
+            setModalMember(existing);
+          }}
         />
       )}
 
@@ -337,24 +375,24 @@ export default function Members() {
         <ConfirmDialog
           title={
             confirmAction.type === 'delete'
-              ? 'Delete Member'
+              ? t('members.deleteTitle')
               : confirmAction.type === 'deactivate'
-                ? 'Deactivate Member'
-                : 'Activate Member'
+                ? t('members.deactivateTitle')
+                : t('members.activateTitle')
           }
           message={
             confirmAction.type === 'delete'
-              ? `Permanently delete member "${confirmAction.member.name}" (${confirmAction.member.member_code})?`
+              ? t('members.confirmDeleteMsg', { name: confirmAction.member.name })
               : confirmAction.type === 'deactivate'
-                ? `Deactivate member "${confirmAction.member.name}" (${confirmAction.member.member_code})? They will be hidden from active lists and cannot be allocated new tickets, while preserving their financial history.`
-                : `Reactivate member "${confirmAction.member.name}" (${confirmAction.member.member_code})?`
+                ? t('members.confirmDeactivateMsg', { name: confirmAction.member.name })
+                : t('members.confirmActivateMsg', { name: confirmAction.member.name })
           }
           confirmLabel={
             confirmAction.type === 'delete'
-              ? 'Delete Member'
+              ? t('members.deleteTitle')
               : confirmAction.type === 'deactivate'
-                ? 'Deactivate'
-                : 'Activate'
+                ? t('members.deactivateTitle')
+                : t('members.activateTitle')
           }
           confirmVariant={confirmAction.type === 'activate' ? 'primary' : 'danger'}
           onConfirm={executeMemberAction}

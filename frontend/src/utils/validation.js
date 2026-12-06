@@ -1,3 +1,5 @@
+import { getCurrentLang, translate } from '../context/LanguageContext';
+
 export const PHONE_LENGTH = 10;
 
 /**
@@ -11,22 +13,24 @@ export function sanitizePhoneInput(value) {
  * Validates a 10-digit phone number (digits 0-9 only).
  * Returns a user-friendly error message or null when valid.
  */
-export function validatePhone(value, { required = false, label = 'Phone number' } = {}) {
+export function validatePhone(value, { required = false, label } = {}) {
+  const lang = getCurrentLang();
+  const fieldLabel = label || translate(lang, 'validation.phoneLabel');
   if (value === null || value === undefined) {
-    return required ? `${label} is required.` : null;
+    return required ? translate(lang, 'validation.required', { label: fieldLabel }) : null;
   }
 
   const trimmed = String(value).trim();
   if (trimmed === '') {
-    return required ? `${label} is required.` : null;
+    return required ? translate(lang, 'validation.required', { label: fieldLabel }) : null;
   }
 
   if (/[^0-9]/.test(trimmed)) {
-    return `${label} must contain only digits (0-9).`;
+    return translate(lang, 'validation.digitsOnly', { label: fieldLabel });
   }
 
   if (trimmed.length !== PHONE_LENGTH) {
-    return `${label} must be exactly 10 digits.`;
+    return translate(lang, 'validation.exactDigits', { label: fieldLabel });
   }
 
   return null;
@@ -43,36 +47,38 @@ export function normalizeEmailInput(value) {
  * Validates an email address after trimming leading/trailing spaces.
  * Returns a user-friendly error message or null when valid.
  */
-export function validateEmail(value, { required = false, label = 'Email' } = {}) {
+export function validateEmail(value, { required = false, label } = {}) {
+  const lang = getCurrentLang();
+  const fieldLabel = label || translate(lang, 'validation.emailLabel');
   if (value === null || value === undefined) {
-    return required ? `${label} is required.` : null;
+    return required ? translate(lang, 'validation.required', { label: fieldLabel }) : null;
   }
 
   const trimmed = String(value).trim();
   if (trimmed === '') {
-    return required ? `${label} is required.` : null;
+    return required ? translate(lang, 'validation.required', { label: fieldLabel }) : null;
   }
 
   if (/\s/.test(trimmed)) {
-    return 'Please enter a valid email address.';
+    return translate(lang, 'validation.invalidEmail');
   }
 
   const parts = trimmed.split('@');
   if (parts.length !== 2) {
-    return 'Please enter a valid email address.';
+    return translate(lang, 'validation.invalidEmail');
   }
 
   const [local, domain] = parts;
   if (!local || !domain || local.startsWith('.') || local.endsWith('.') || local.includes('..')) {
-    return 'Please enter a valid email address.';
+    return translate(lang, 'validation.invalidEmail');
   }
 
   if (!/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) {
-    return 'Please enter a valid email address.';
+    return translate(lang, 'validation.invalidEmail');
   }
 
   if (!/^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/.test(domain)) {
-    return 'Please enter a valid email address.';
+    return translate(lang, 'validation.invalidEmail');
   }
 
   return null;

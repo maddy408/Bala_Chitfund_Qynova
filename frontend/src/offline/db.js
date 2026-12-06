@@ -61,6 +61,16 @@ export async function cacheGet(key) {
   return entry?.data ?? null;
 }
 
+export async function cacheGetAllByPrefix(prefix) {
+  try {
+    const store = await tx('cache', 'readonly');
+    const rows = await wrapRequest(store.getAll());
+    return (rows || []).filter((r) => typeof r.key === 'string' && r.key.startsWith(prefix));
+  } catch {
+    return [];
+  }
+}
+
 export async function cacheClear() {
   try {
     const store = await tx('cache', 'readwrite');

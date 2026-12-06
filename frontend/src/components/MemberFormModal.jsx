@@ -1,47 +1,107 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Modal from './Modal';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
+import { useLanguage } from '../context/LanguageContext';
+import { findLocalMemberByPhone } from '../offline/overlay';
+import { queueMember } from '../offline/sync';
 import {
   getFieldErrorMessage,
-  handleEmailPaste,
   handlePhonePaste,
-  normalizeEmailInput,
+  PHONE_LENGTH,
   sanitizePhoneInput,
-  validateEmail,
   validatePhone,
 } from '../utils/validation';
 
 const EMPTY = {
-  name: '', phone: '', alt_phone: '', email: '', address: '',
-  id_proof_type: '', id_proof_number: '',
-  nominee_name: '', nominee_relation: '', nominee_phone: '',
-  guarantor_name: '', guarantor_phone: '', guarantor_address: '',
-  notes: '',
-};
-
-const PHONE_FIELDS = {
-  phone: { required: true, label: 'Phone number' },
-  alt_phone: { required: false, label: 'Alternate phone number' },
-  nominee_phone: { required: false, label: 'Nominee phone number' },
-  guarantor_phone: { required: false, label: 'Guarantor phone number' },
+  name: '',
+  phone: '',
+  address: '',
 };
 
 export default function MemberFormModal({ member, onClose, onSaved, onSelectExisting }) {
-  const [form, setForm] = useState(member ? { ...EMPTY, ...member } : EMPTY);
+  const { t } = useLanguage();
+  const isEditing = Boolean(member && member.id);
+
+  const [form, setForm] = useState(
+    member
+      ? {
+          name: member.name || '',
+          phone: sanitizePhoneInput(member.phone || ''),
+          address: member.address || '',
+        }
+      : EMPTY
+  );
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [checkingDuplicate, setCheckingDuplicate] = useState(false);
   const [bannerError, setBannerError] = useState('');
   const [duplicateMember, setDuplicateMember] = useState(null);
 
+  const lookupExistingByPhone = async (phoneValue) => {
+    const cleanPhone = sanitizePhoneInput(phoneValue);
+    if (cleanPhone.length !== PHONE_LENGTH) {
+      return null;
+    }
+    if (isEditing && sanitizePhoneInput(member.phone) === cleanPhone) {
+      return null;
+    }
+
+    const localMatch = await findLocalMemberByPhone(cleanPhone);
+    if (localMatch && (!isEditing || Number(localMatch.id) !== Number(member.id))) {
+      return localMatch;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        const res = await api.get(`/members?search=${encodeURIComponent(cleanPhone)}&status=all&limit=5`);
+        const items = Array.isArray(res?.items) ? res.items : [];
+        const exact = items.find(
+          (m) =>
+            sanitizePhoneInput(m.phone) === cleanPhone &&
+            (!isEditing || Number(m.id) !== Number(member.id))
+        );
+        if (exact) return exact;
+      } catch {
+        // Network unavailable or server unreachable — local check already ran.
+      }
+    }
+
+    return null;
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const cleanPhone = sanitizePhoneInput(form.phone);
+    if (isEditing || cleanPhone.length !== PHONE_LENGTH) {
+      setDuplicateMember(null);
+      setCheckingDuplicate(false);
+      return undefined;
+    }
+
+    setCheckingDuplicate(true);
+    lookupExistingByPhone(cleanPhone)
+      .then((found) => {
+        if (!cancelled) {
+          setDuplicateMember(found);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCheckingDuplicate(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [form.phone, isEditing]);
+
   function validateField(field, value) {
     if (field === 'name') {
-      return String(value ?? '').trim() === '' ? 'Full name is required.' : null;
+      return String(value ?? '').trim() === '' ? t('validation.customerNameRequired') : null;
     }
-    if (PHONE_FIELDS[field]) {
-      return validatePhone(value, PHONE_FIELDS[field]);
-    }
-    if (field === 'email') {
-      return validateEmail(value, { required: false, label: 'Email' });
+    if (field === 'phone') {
+      return validatePhone(value, { required: true, label: t('members.mobileNumber') });
     }
     return null;
   }
@@ -59,22 +119,19 @@ export default function MemberFormModal({ member, onClose, onSaved, onSelectExis
   }
 
   function set(field, value) {
-    const nextValue = PHONE_FIELDS[field] ? sanitizePhoneInput(value) : value;
+    const nextValue = field === 'phone' ? sanitizePhoneInput(value) : value;
     setForm((f) => ({ ...f, [field]: nextValue }));
-    if (field === 'name' || PHONE_FIELDS[field] || field === 'email') {
+    if (field === 'name' || field === 'phone') {
       setFieldError(field, validateField(field, nextValue));
     }
-  }
-
-  function handleEmailBlur() {
-    const trimmed = normalizeEmailInput(form.email);
-    setForm((f) => ({ ...f, email: trimmed }));
-    setFieldError('email', validateField('email', trimmed));
+    if (field === 'phone') {
+      setBannerError('');
+    }
   }
 
   function validateAll(payload) {
     const nextErrors = {};
-    for (const field of ['name', 'phone', 'alt_phone', 'email', 'nominee_phone', 'guarantor_phone']) {
+    for (const field of ['name', 'phone']) {
       const message = validateField(field, payload[field]);
       if (message) nextErrors[field] = message;
     }
@@ -86,10 +143,10 @@ export default function MemberFormModal({ member, onClose, onSaved, onSelectExis
     setBannerError('');
 
     const payload = {
-      ...form,
-      email: normalizeEmailInput(form.email),
+      name: String(form.name || '').trim(),
+      phone: sanitizePhoneInput(form.phone),
+      address: String(form.address || '').trim(),
     };
-    setForm(payload);
 
     const validationErrors = validateAll(payload);
     if (Object.keys(validationErrors).length > 0) {
@@ -98,132 +155,159 @@ export default function MemberFormModal({ member, onClose, onSaved, onSelectExis
     }
 
     setErrors({});
-    setDuplicateMember(null);
     setSubmitting(true);
     try {
-      const saved = member
-        ? await api.put(`/members/${member.id}`, payload)
-        : await api.post('/members', payload);
-      onSaved(saved);
+      const existing = await lookupExistingByPhone(payload.phone);
+      if (existing) {
+        setDuplicateMember(existing);
+        setBannerError(t('members.duplicateFoundTitle'));
+        setSubmitting(false);
+        return;
+      }
+
+      if (isEditing) {
+        const saved = await api.put(`/members/${member.id}`, payload);
+        onSaved(saved);
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const entry = await queueMember(payload, {
+          name: payload.name,
+          phone: payload.phone,
+          address: payload.address,
+        });
+        onSaved({
+          id: `offline-${entry.uuid}`,
+          is_offline: true,
+          member_code: t('common.pendingSync'),
+          ...payload,
+        });
+        return;
+      }
+
+      try {
+        const saved = await api.post('/members', payload);
+        onSaved(saved);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 0) {
+          const entry = await queueMember(payload, {
+            name: payload.name,
+            phone: payload.phone,
+            address: payload.address,
+          });
+          onSaved({
+            id: `offline-${entry.uuid}`,
+            is_offline: true,
+            member_code: t('common.pendingSync'),
+            ...payload,
+          });
+          return;
+        }
+        throw err;
+      }
     } catch (err) {
       if (err.errors?.existing_member) {
         setDuplicateMember(err.errors.existing_member);
       }
       if (err.errors) setErrors(err.errors);
-      setBannerError(err.message || 'Failed to save member');
+      setBannerError(err.message || t('common.noData'));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Modal title={member ? 'Edit Member' : 'Add Member'} onClose={onClose} width={780}>
+    <Modal title={isEditing ? t('members.editCustomer') : t('members.addCustomer')} onClose={onClose} width={540}>
       <form className="modal-form compact-form" onSubmit={handleSubmit} noValidate>
         <div className="form-fields">
-          {bannerError && (
-            <div className="banner-error" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <span>{bannerError}</span>
-              {duplicateMember && onSelectExisting && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onSelectExisting(duplicateMember)}
-                >
-                  Select Existing Member ({duplicateMember.name})
-                </button>
-              )}
+          {bannerError && <div className="banner-error">{bannerError}</div>}
+
+          {duplicateMember && (
+            <div
+              className="banner-warning"
+              role="status"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div>
+                <strong>{t('members.duplicateFoundTitle')}</strong>
+                <div style={{ fontSize: 13, marginTop: 2 }}>{t('members.duplicateFoundHint')}</div>
+              </div>
+              <div
+                style={{
+                  background: 'rgba(255,255,255,0.75)',
+                  borderRadius: 8,
+                  padding: '8px 10px',
+                  fontSize: 13,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <strong>{duplicateMember.name}</strong>{' '}
+                  {duplicateMember.member_code ? (
+                    <span className="badge">{duplicateMember.member_code}</span>
+                  ) : null}
+                  <div style={{ marginTop: 2, color: 'var(--color-muted)' }}>
+                    {duplicateMember.phone}
+                    {duplicateMember.address ? ` · ${duplicateMember.address}` : ''}
+                  </div>
+                </div>
+                {onSelectExisting && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onSelectExisting(duplicateMember)}
+                  >
+                    {t('members.selectExisting')}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
-          <h4 className="form-section-title">Basic Details</h4>
-          <div className="form-grid form-grid-4">
-            <Field label="Full Name *" value={form.name} onChange={(v) => set('name', v)} error={errors.name} />
+          <div className="form-grid form-grid-2">
             <Field
-              label="Phone *"
+              label={t('members.customerNameStar')}
+              value={form.name}
+              onChange={(v) => set('name', v)}
+              error={errors.name}
+            />
+            <Field
+              label={t('members.mobileNumberStar')}
               value={form.phone}
               onChange={(v) => set('phone', v)}
               onPaste={(e) => handlePhonePaste(e, form.phone, (v) => set('phone', v))}
               error={errors.phone}
               inputMode="numeric"
               maxLength={10}
-              placeholder="10-digit mobile"
+              placeholder={t('members.mobilePlaceholder')}
+              hint={checkingDuplicate ? t('members.checkingMobile') : ''}
             />
             <Field
-              label="Alt Phone"
-              value={form.alt_phone}
-              onChange={(v) => set('alt_phone', v)}
-              onPaste={(e) => handlePhonePaste(e, form.alt_phone, (v) => set('alt_phone', v))}
-              error={errors.alt_phone}
-              inputMode="numeric"
-              maxLength={10}
-              placeholder="10-digit mobile"
-            />
-            <Field
-              label="Email"
-              type="email"
-              value={form.email}
-              onChange={(v) => set('email', v)}
-              onPaste={(e) => handleEmailPaste(e, form.email, (v) => set('email', v))}
-              onBlur={handleEmailBlur}
-              error={errors.email}
-              placeholder="name@example.com"
-            />
-            <Field
-              label="Address"
+              label={t('members.address')}
               value={form.address}
               onChange={(v) => set('address', v)}
+              placeholder={t('members.addressPlaceholder')}
               textarea
               className="form-span-full"
             />
           </div>
-
-          <h4 className="form-section-title">Identity Proof</h4>
-          <div className="form-grid form-grid-2">
-            <Field label="ID Proof Type" value={form.id_proof_type} onChange={(v) => set('id_proof_type', v)} placeholder="Aadhaar / PAN / Voter ID" />
-            <Field label="ID Proof Number" value={form.id_proof_number} onChange={(v) => set('id_proof_number', v)} />
-          </div>
-
-          <h4 className="form-section-title">Nominee</h4>
-          <div className="form-grid form-grid-3">
-            <Field label="Nominee Name" value={form.nominee_name} onChange={(v) => set('nominee_name', v)} />
-            <Field label="Relation" value={form.nominee_relation} onChange={(v) => set('nominee_relation', v)} />
-            <Field
-              label="Nominee Phone"
-              value={form.nominee_phone}
-              onChange={(v) => set('nominee_phone', v)}
-              onPaste={(e) => handlePhonePaste(e, form.nominee_phone, (v) => set('nominee_phone', v))}
-              error={errors.nominee_phone}
-              inputMode="numeric"
-              maxLength={10}
-              placeholder="10-digit mobile"
-            />
-          </div>
-
-          <h4 className="form-section-title">Guarantor</h4>
-          <div className="form-grid form-grid-3">
-            <Field label="Guarantor Name" value={form.guarantor_name} onChange={(v) => set('guarantor_name', v)} />
-            <Field
-              label="Guarantor Phone"
-              value={form.guarantor_phone}
-              onChange={(v) => set('guarantor_phone', v)}
-              onPaste={(e) => handlePhonePaste(e, form.guarantor_phone, (v) => set('guarantor_phone', v))}
-              error={errors.guarantor_phone}
-              inputMode="numeric"
-              maxLength={10}
-              placeholder="10-digit mobile"
-            />
-            <Field label="Guarantor Address" value={form.guarantor_address} onChange={(v) => set('guarantor_address', v)} textarea />
-          </div>
-
-          <Field label="Notes" value={form.notes} onChange={(v) => set('notes', v)} textarea />
         </div>
 
         <div className="form-actions">
           <button className="btn btn-secondary" type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t('common.cancel')}
           </button>
-          <button className="btn" type="submit" disabled={submitting}>
-            {submitting ? 'Saving...' : 'Save Member'}
+          <button className="btn" type="submit" disabled={submitting || Boolean(duplicateMember)}>
+            {submitting ? t('common.saving') : t('members.saveCustomer')}
           </button>
         </div>
       </form>
@@ -238,6 +322,7 @@ function Field({
   onPaste,
   onBlur,
   error,
+  hint,
   textarea,
   placeholder,
   className = '',
@@ -250,21 +335,26 @@ function Field({
     <div className={`field${className ? ` ${className}` : ''}${errorMsg ? ' has-error' : ''}`}>
       <label>{label}</label>
       {textarea ? (
-        <textarea rows={1} value={value || ''} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+        <textarea
+          rows={3}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+        />
       ) : (
         <input
           type={type}
-          value={value || ''}
+          value={value}
           onChange={(e) => onChange(e.target.value)}
           onPaste={onPaste}
           onBlur={onBlur}
           placeholder={placeholder}
           inputMode={inputMode}
           maxLength={maxLength}
-          aria-invalid={Boolean(errorMsg)}
         />
       )}
-      {errorMsg && <div className="error">{errorMsg}</div>}
+      {hint && !errorMsg && <span className="field-hint">{hint}</span>}
+      {errorMsg && <span className="field-error">{errorMsg}</span>}
     </div>
   );
 }

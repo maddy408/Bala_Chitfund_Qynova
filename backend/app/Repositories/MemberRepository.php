@@ -56,7 +56,7 @@ class MemberRepository
             $cursorParams['cursor'] = $cursor;
             $cursorSqlWhere = 'WHERE ' . implode(' AND ', $cursorWhere);
 
-            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.email, m.is_active, m.created_at
+            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.address, m.email, m.is_active, m.created_at
                     FROM members m
                     $cursorSqlWhere
                     ORDER BY m.id $sortDir
@@ -72,7 +72,7 @@ class MemberRepository
 
         if ($offset >= 500) {
             // Deferred join: scan only the index for IDs, then fetch row columns for the final page.
-            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.email, m.is_active, m.created_at
+            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.address, m.email, m.is_active, m.created_at
                     FROM members m
                     JOIN (
                         SELECT m.id
@@ -83,7 +83,7 @@ class MemberRepository
                     ) page_ids ON page_ids.id = m.id
                     ORDER BY $sortExpr $sortDir, m.id $sortDir";
         } else {
-            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.email, m.is_active, m.created_at
+            $sql = "SELECT m.id, m.member_code, m.name, m.phone, m.address, m.email, m.is_active, m.created_at
                     FROM members m
                     $whereSql
                     ORDER BY $sortExpr $sortDir, m.id $sortDir

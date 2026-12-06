@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import {
   subscribeOutboxState,
@@ -30,16 +31,17 @@ import { RupeeIcon } from '../components/ThemeIcons';
 import { EyeIcon, PencilIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 const STATUS_FILTERS = [
-  { value: '', label: 'All' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'partial', label: 'Partial' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'paid', label: 'Paid' },
+  { value: '', labelKey: 'common.all' },
+  { value: 'unpaid', labelKey: 'collections.pendingDues' },
+  { value: 'pending', labelKey: 'collections.pending' },
+  { value: 'partial', labelKey: 'collections.partial' },
+  { value: 'overdue', labelKey: 'collections.overdue' },
+  { value: 'paid', labelKey: 'collections.paid' },
 ];
 
 const VIEW_OPTIONS = [
-  { value: 'installments', label: 'Installments' },
-  { value: 'history', label: 'Payment History' },
+  { value: 'installments', labelKey: 'collections.installmentsTab' },
+  { value: 'history', labelKey: 'collections.historyTab' },
 ];
 
 function currentMonthStr() {
@@ -106,6 +108,7 @@ function paymentStatusBadgeClass(p) {
 
 export default function Collections() {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const isOwner = user?.role === 'owner';
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -410,7 +413,7 @@ export default function Collections() {
           <span className="page-header-icon">
             <RupeeIcon size={18} />
           </span>
-          <h2>Collections</h2>
+          <h2>{t('collections.title')}</h2>
         </div>
 
         <div className="month-nav-controls" role="group" aria-label="Month navigation">
@@ -418,24 +421,24 @@ export default function Collections() {
             type="button"
             className="btn btn-secondary month-nav-btn"
             onClick={() => { setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
-            title="Previous month"
+            title={t('common.prev')}
           >
-            &lsaquo; Prev
+            &lsaquo; {t('common.prev')}
           </button>
           <input
             type="month"
             className="month-nav-input"
             value={selectedMonth}
             onChange={(e) => { if (e.target.value) { setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
-            aria-label="Select Month and Year"
+            aria-label={t('collections.month')}
           />
           <button
             type="button"
             className="btn btn-secondary month-nav-btn"
             onClick={() => { setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
-            title="Next month"
+            title={t('common.next')}
           >
-            Next &rsaquo;
+            {t('common.next')} &rsaquo;
           </button>
           <button
             type="button"
@@ -581,15 +584,15 @@ export default function Collections() {
 
       <div className="collections-summary-grid">
         <div className="collections-stat-card collections-stat-card--due">
-          <div className="collections-stat-label">Total Due &middot; {scopeLabel}</div>
+          <div className="collections-stat-label">{t('collections.totalDue')} &middot; {scopeLabel}</div>
           <div className="collections-stat-value">{formatCurrency(dueSummary.total_due)}</div>
         </div>
         <div className="collections-stat-card collections-stat-card--collected">
-          <div className="collections-stat-label">Collected &middot; {scopeLabel}</div>
+          <div className="collections-stat-label">{t('collections.collected')} &middot; {scopeLabel}</div>
           <div className="collections-stat-value">{formatCurrency(dueSummary.collected)}</div>
         </div>
         <div className="collections-stat-card collections-stat-card--balance">
-          <div className="collections-stat-label">Outstanding Balance &middot; {scopeLabel}</div>
+          <div className="collections-stat-label">{t('collections.balance')} &middot; {scopeLabel}</div>
           <div className="collections-stat-value">{formatCurrency(dueSummary.balance)}</div>
         </div>
       </div>
@@ -598,10 +601,10 @@ export default function Collections() {
         <div className="card collections-main-card">
           <div className="collections-card-top">
             <div className="collections-card-title">
-              <h3>Installments &middot; {scopeLabel}</h3>
+              <h3>{t('collections.installmentsTab')} &middot; {scopeLabel}</h3>
               {dueSummary.total_count > 0 && (
                 <span className="collections-count-pill">
-                  {dueSummary.paid_count} / {dueSummary.total_count} paid
+                  {t('collections.paidCount', { paid: dueSummary.paid_count, total: dueSummary.total_count })}
                 </span>
               )}
             </div>
@@ -609,45 +612,45 @@ export default function Collections() {
 
           <div className="list-toolbar compact-form collections-toolbar collections-due-toolbar">
             <div className="field list-toolbar-search">
-              <label>Search</label>
+              <label>{t('common.search')}</label>
               <input
-                placeholder="Member name, phone, ticket or group..."
+                placeholder={t('collections.searchPlaceholder')}
                 value={dueParams.searchInput}
                 onChange={(e) => dueParams.setSearchInput(e.target.value)}
               />
             </div>
             <div className={`field list-toolbar-filter${dueParams.filters.status ? ' filter-active' : ''}`}>
-              <label>Status</label>
+              <label>{t('common.status')}</label>
               <select value={dueParams.filters.status} onChange={(e) => dueParams.setFilter('status', e.target.value)}>
                 {STATUS_FILTERS.map((s) => (
-                  <option key={s.value} value={s.value}>{s.label}</option>
+                  <option key={s.value} value={s.value}>{t(s.labelKey)}</option>
                 ))}
               </select>
             </div>
             <div className={`field list-toolbar-filter list-toolbar-group${selectedGroupId ? ' filter-active' : ''}`}>
-              <label>Chit Group</label>
+              <label>{t('dashboard.group')}</label>
               <SearchableSelect
                 value={selectedGroupId}
                 onChange={handleGroupChange}
                 options={groupOptions}
-                placeholder="All Groups"
-                searchPlaceholder="Search chit group or code..."
-                emptyText="No matching chit groups"
-                ariaLabel="Filter by Chit Group"
+                placeholder={t('collections.allGroups')}
+                searchPlaceholder={t('groups.searchPlaceholder')}
+                emptyText={t('groups.noGroups')}
+                ariaLabel={t('dashboard.group')}
               />
             </div>
             <div className="field list-toolbar-filter list-toolbar-view">
-              <label>View</label>
+              <label>{t('common.view')}</label>
               <select value={activeView} onChange={(e) => handleViewChange(e.target.value)}>
                 {VIEW_OPTIONS.map((v) => (
-                  <option key={v.value} value={v.value}>{v.label}</option>
+                  <option key={v.value} value={v.value}>{t(v.labelKey)}</option>
                 ))}
               </select>
             </div>
           </div>
 
           {dueLoading ? (
-            <div className="empty-state empty-state-compact">Loading installments...</div>
+            <div className="empty-state empty-state-compact">{t('common.loading')}</div>
           ) : due.length === 0 ? (
             <div className="empty-state empty-state-compact">
               <svg
@@ -673,15 +676,15 @@ export default function Collections() {
                 <table className="collections-table">
                   <thead>
                     <tr>
-                      <SortableTh label="Member" column="member_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                      <SortableTh label="Group / Ticket" column="group_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                      <SortableTh label="Installment" column="installment_number" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                      <SortableTh label="Due Date" column="due_date" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                      <SortableTh label="Installment Amt" column="due_amount" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} align="right" />
-                      <th style={{ textAlign: 'right' }}>Paid</th>
-                      <th style={{ textAlign: 'right' }}>Balance</th>
-                      <SortableTh label="Status" column="status" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
-                      <th style={{ textAlign: 'right' }}>Actions</th>
+                      <SortableTh label={t('dashboard.member')} column="member_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label={t('dashboard.group')} column="group_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label={t('collections.installmentNo')} column="installment_number" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label={t('collections.dueDate')} column="due_date" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <SortableTh label={t('common.amount')} column="due_amount" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} align="right" />
+                      <th style={{ textAlign: 'right' }}>{t('collections.paid')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('collections.balance')}</th>
+                      <SortableTh label={t('common.status')} column="status" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
+                      <th style={{ textAlign: 'right' }}>{t('common.actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -895,68 +898,68 @@ export default function Collections() {
         <div className="card collections-main-card">
           <div className="collections-card-top">
             <div className="collections-card-title">
-              <h3>Payment History</h3>
+              <h3>{t('collections.historyTab')}</h3>
               {payPagination.total_records > 0 && (
-                <span className="collections-count-pill">{payPagination.total_records} records</span>
+                <span className="collections-count-pill">{payPagination.total_records}</span>
               )}
             </div>
           </div>
 
           <div className="list-toolbar compact-form collections-toolbar">
             <div className="field list-toolbar-search">
-              <label>Search</label>
+              <label>{t('common.search')}</label>
               <input
-                placeholder="Receipt #, member, group or reference..."
+                placeholder={t('collections.searchPlaceholder')}
                 value={payParams.searchInput}
                 onChange={(e) => payParams.setSearchInput(e.target.value)}
               />
             </div>
 
             <div className={`field list-toolbar-filter list-toolbar-group${selectedGroupId ? ' filter-active' : ''}`}>
-              <label>Chit Group</label>
+              <label>{t('dashboard.group')}</label>
               <SearchableSelect
                 value={selectedGroupId}
                 onChange={handleGroupChange}
                 options={groupOptions}
-                placeholder="All Groups"
-                searchPlaceholder="Search chit group or code..."
-                emptyText="No matching chit groups"
-                ariaLabel="Filter by Chit Group"
+                placeholder={t('collections.allGroups')}
+                searchPlaceholder={t('groups.searchPlaceholder')}
+                emptyText={t('groups.noGroups')}
+                ariaLabel={t('dashboard.group')}
               />
             </div>
 
             <div className="field list-toolbar-filter list-toolbar-view">
-              <label>View</label>
+              <label>{t('common.view')}</label>
               <select value={activeView} onChange={(e) => handleViewChange(e.target.value)}>
                 {VIEW_OPTIONS.map((v) => (
-                  <option key={v.value} value={v.value}>{v.label}</option>
+                  <option key={v.value} value={v.value}>{t(v.labelKey)}</option>
                 ))}
               </select>
             </div>
 
             <div className="field list-toolbar-filter">
-              <label>Transaction Type</label>
+              <label>{t('dashboard.type')}</label>
               <select
                 value={payParams.filters.payment_type}
                 onChange={(e) => payParams.setFilter('payment_type', e.target.value)}
               >
-                <option value="">All Types</option>
-                <option value="collection">Collections</option>
-                <option value="refund">Refunds</option>
-                <option value="prize">Prize Payouts</option>
+                <option value="">{t('collections.allTypes')}</option>
+                <option value="collection">{t('collections.collectionType')}</option>
+                <option value="refund">{t('collections.refundType')}</option>
+                <option value="prize">{t('collections.prizeType')}</option>
               </select>
             </div>
 
             <div className="field list-toolbar-filter">
-              <label>Mode</label>
+              <label>{t('common.mode')}</label>
               <select
                 value={payParams.filters.payment_mode}
                 onChange={(e) => payParams.setFilter('payment_mode', e.target.value)}
               >
-                <option value="">All Modes</option>
-                <option value="cash">Cash</option>
-                <option value="upi">UPI</option>
-                <option value="bank_transfer">Bank Transfer</option>
+                <option value="">{t('collections.allModes')}</option>
+                <option value="cash">{t('common.cash')}</option>
+                <option value="upi">{t('common.upi')}</option>
+                <option value="bank_transfer">{t('common.bankTransfer')}</option>
               </select>
             </div>
 

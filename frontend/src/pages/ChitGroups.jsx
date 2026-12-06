@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import GroupFormModal from '../components/GroupFormModal';
 import GroupMemberAssignModal from '../components/GroupMemberAssignModal';
@@ -17,6 +18,7 @@ import { ChevronRightIcon, PencilIcon, RotateCcwIcon, TrashIcon, UserPlusIcon, X
 export default function ChitGroups() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const isOwner = user?.role === 'owner';
   const {
     page,
@@ -96,30 +98,30 @@ export default function ChitGroups() {
           <span className="page-header-icon">
             <GroupsIcon size={18} />
           </span>
-          <h2>Chit Groups</h2>
+          <h2>{t('groups.title')}</h2>
         </div>
         <button className="btn" onClick={() => setShowModal(true)}>
-          + New Group
+          {t('groups.addGroup')}
         </button>
       </div>
 
       <div className="card compact-form" style={{ marginBottom: 16, padding: '12px 16px' }}>
         <div className="list-toolbar" style={{ marginBottom: 0 }}>
           <div className="field list-toolbar-search">
-            <label>Search</label>
+            <label>{t('common.search')}</label>
             <input
-              placeholder="Search by group name or code..."
+              placeholder={t('groups.searchPlaceholder')}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
           <div className="field list-toolbar-filter">
-            <label>Status</label>
+            <label>{t('common.status')}</label>
             <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
-              <option value="">All Statuses</option>
-              <option value="active">Active</option>
-              <option value="completed">Completed</option>
-              <option value="cancelled">Cancelled</option>
+              <option value="">{t('common.all')}</option>
+              <option value="active">{t('common.active')}</option>
+              <option value="completed">{t('groups.completed')}</option>
+              <option value="cancelled">{t('groups.cancelled')}</option>
             </select>
           </div>
         </div>
@@ -131,22 +133,22 @@ export default function ChitGroups() {
 
       <div className="card">
         {loading ? (
-          <div className="empty-state">Loading...</div>
+          <div className="empty-state">{t('common.loading')}</div>
         ) : groups.length === 0 ? (
-          <div className="empty-state">No chit groups found.</div>
+          <div className="empty-state">{t('groups.noGroups')}</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <SortableTh label="Code" column="group_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Name" column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Chit Value" column="chit_value" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th>Tickets</th>
-                  <th>Duration</th>
-                  <SortableTh label="Start Date" column="start_date" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <SortableTh label={t('groups.groupCode')} column="group_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('groups.groupName')} column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('groups.chitValue')} column="chit_value" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>{t('groups.ticketCount')}</th>
+                  <th>{t('groups.duration')}</th>
+                  <SortableTh label={t('groups.startDate')} column="start_date" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('common.status')} column="status" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th style={{ textAlign: 'right' }}>{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>

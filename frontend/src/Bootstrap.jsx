@@ -5,12 +5,14 @@ import { CompanySettingsProvider } from './context/CompanySettingsContext.jsx';
 import LicenseActivation from './pages/LicenseActivation.jsx';
 import OwnerSetup from './pages/OwnerSetup.jsx';
 import { API_URL } from './config.js';
+import { useLanguage } from './context/LanguageContext.jsx';
 
 // Sequential gate, checked once on startup: license activation, then first-run
 // owner creation, then (and only then) the normal authenticated application.
 export default function Bootstrap() {
+  const { t } = useLanguage();
   const [stage, setStage] = useState('checking'); // checking | license | owner-setup | ready
-  const [error, setError] = useState('');
+  const [error, setError] = useState(false);
 
   async function check() {
     try {
@@ -22,7 +24,7 @@ export default function Bootstrap() {
       const setupRes = await fetch(`${API_URL}/setup/status`).then((r) => r.json());
       setStage(setupRes.data.needs_owner_setup ? 'owner-setup' : 'ready');
     } catch {
-      setError('Could not reach the local application backend. If this persists, restart the application.');
+      setError(true);
     }
   }
 
@@ -34,15 +36,15 @@ export default function Bootstrap() {
     return (
       <div className="login-wrap">
         <div className="login-card">
-          <h1>Connection Problem</h1>
-          <div className="banner-error">{error}</div>
+          <h1>{t('auth.connectionProblem')}</h1>
+          <div className="banner-error">{t('auth.connectionError')}</div>
         </div>
       </div>
     );
   }
 
   if (stage === 'checking') {
-    return <div className="empty-state" style={{ marginTop: 100 }}>Loading...</div>;
+    return <div className="empty-state" style={{ marginTop: 100 }}>{t('common.loading')}</div>;
   }
 
   if (stage === 'license') {

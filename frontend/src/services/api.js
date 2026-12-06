@@ -1,5 +1,6 @@
 import { cacheClear, cacheGetEntry, cachePut } from '../offline/db';
 import { API_URL } from '../config.js';
+import { getCurrentLang, translate } from '../context/LanguageContext';
 
 const TOKEN_KEY = 'chitfund_token';
 
@@ -40,13 +41,13 @@ async function request(path, { method = 'GET', body, withMeta = false } = {}) {
           : cached.data;
       }
       throw new ApiError(
-        'You appear to be offline and this page or filter is not cached locally.',
+        translate(getCurrentLang(), 'validation.offlineReadError'),
         0,
         null
       );
     }
     throw new ApiError(
-      'You appear to be offline. This action requires an active connection to verify permissions and data safety.',
+      translate(getCurrentLang(), 'validation.offlineWriteError'),
       0,
       null
     );

@@ -1,3 +1,5 @@
+import { useLanguage } from '../context/LanguageContext';
+
 const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
 function buildPageNumbers(current, total) {
@@ -28,6 +30,7 @@ export default function Pagination({
   disabled = false,
   compact = false,
 }) {
+  const { t } = useLanguage();
   if (!totalRecords || totalRecords <= 0) {
     return null;
   }
@@ -41,13 +44,13 @@ export default function Pagination({
   return (
     <div className={`pagination-bar ${compact ? 'pagination-bar-compact' : ''}`} aria-label="Pagination">
       <div className="pagination-summary">
-        Showing {startRecord}–{endRecord} of {totalRecords} records
+        {t('common.showingRange', { from: startRecord, to: endRecord, total: totalRecords })}
       </div>
 
       <div className="pagination-controls">
         {onLimitChange && (
           <label className="pagination-size">
-            <span>Rows</span>
+            <span>{t('common.rowsPerPage')}</span>
             <select
               value={PAGE_SIZE_OPTIONS.includes(Number(limit)) ? Number(limit) : 10}
               onChange={(e) => onLimitChange(Number(e.target.value))}
@@ -70,7 +73,7 @@ export default function Pagination({
             disabled={disabled || safePage <= 1}
             onClick={() => onPageChange(safePage - 1)}
           >
-            Previous
+            {t('common.prev')}
           </button>
 
           {pageNumbers.map((item, idx) =>
@@ -102,7 +105,7 @@ export default function Pagination({
             disabled={disabled || safePage >= safeTotalPages}
             onClick={() => onPageChange(safePage + 1)}
           >
-            Next
+            {t('common.next')}
           </button>
         </div>
       </div>

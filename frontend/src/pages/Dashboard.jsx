@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useCompanySettings } from '../context/CompanySettingsContext';
+import { useLanguage } from '../context/LanguageContext';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { applyOutboxToDashboard, getActiveOutboxEntries } from '../offline/overlay';
@@ -9,6 +10,7 @@ import {
   BarChartIcon,
   CalendarIcon,
   GavelIcon,
+  GiftIcon,
   GroupsIcon,
   MembersIcon,
   RefreshIcon,
@@ -18,6 +20,7 @@ import {
 
 export default function Dashboard() {
   const { companyName } = useCompanySettings();
+  const { t } = useLanguage();
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState('');
 
@@ -29,8 +32,8 @@ export default function Dashboard() {
         setSummary(applyOutboxToDashboard(res, activeOutbox));
         setError('');
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Failed to load dashboard'));
-  }, []);
+      .catch((err) => setError(err instanceof ApiError ? err.message : t('dashboard.loadFailed')));
+  }, [t]);
 
   useEffect(() => {
     loadSummary();
@@ -48,13 +51,13 @@ export default function Dashboard() {
   }
 
   if (!summary) {
-    return <div className="empty-state">Loading dashboard...</div>;
+    return <div className="empty-state">{t('dashboard.loading')}</div>;
   }
 
-  const now = new Date();
-  const todayStr = toLocalDateStr(now);
-  const monthStartStr = toLocalDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
-  const monthEndStr = toLocalDateStr(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+  const totalChitAmount = summary.total_chit_amount ?? 0;
+  const distributedAmount = summary.distributed_amount ?? 0;
+  const collectedAmount = summary.collected_amount ?? 0;
+  const pendingAmount = summary.pending_amount ?? summary.outstanding_dues ?? 0;
 
   return (
     <div>
@@ -64,55 +67,70 @@ export default function Dashboard() {
             <BarChartIcon size={18} />
           </span>
           <h2>
-            Dashboard <span className="badge">{companyName}</span>
+            {t('dashboard.title')} <span className="badge">{companyName}</span>
           </h2>
         </div>
       </div>
 
-      <div className="stat-grid dashboard-stat-grid">
+      <div className="dashboard-finance-grid">
+        <FinanceCard
+          variant="chit"
+          label={t('dashboard.totalChitAmount')}
+          value={formatCurrency(totalChitAmount)}
+          sub={t('dashboard.totalChitSub', { count: summary.groups.active })}
+          Icon={GroupsIcon}
+          to="/groups"
+        />
+        <FinanceCard
+          variant="distributed"
+          label={t('dashboard.distributedAmount')}
+          value={formatCurrency(distributedAmount)}
+          sub={t('dashboard.distributedSub')}
+          Icon={GiftIcon}
+          to="/prize-payments"
+        />
+        <FinanceCard
+          variant="collected"
+          label={t('dashboard.collectedAmount')}
+          value={formatCurrency(collectedAmount)}
+          sub={t('dashboard.collectedSub', { today: formatCurrency(summary.collections?.today || 0) })}
+          Icon={RupeeIcon}
+          to="/collections"
+        />
+        <FinanceCard
+          variant="pending"
+          label={t('dashboard.pendingAmount')}
+          value={formatCurrency(pendingAmount)}
+          sub={t('dashboard.pendingSub')}
+          Icon={RupeeIcon}
+          to="/collections?tab=unpaid&due_status=unpaid"
+        />
+      </div>
+
+      <div className="stat-grid dashboard-overview-grid">
         <StatCard
-          label="Chit Groups"
+          label={t('dashboard.chitGroups')}
           value={summary.groups.total}
-          sub={`${summary.groups.active} active`}
+          sub={t('dashboard.chitGroupsSub', { count: summary.groups.active })}
           accent="sky"
           Icon={GroupsIcon}
           to="/groups"
         />
         <StatCard
-          label="Members"
+          label={t('dashboard.members')}
           value={summary.members.total}
+          sub={t('dashboard.membersSub')}
           accent="mint"
           Icon={MembersIcon}
           to="/members"
         />
         <StatCard
-          label="Tickets"
+          label={t('dashboard.tickets')}
           value={summary.tickets.total}
-          sub={`${summary.tickets.active} active · ${summary.tickets.won} won`}
+          sub={t('dashboard.ticketsSub', { active: summary.tickets.active, won: summary.tickets.won })}
           accent="amber"
           Icon={TicketIcon}
           to="/groups"
-        />
-        <StatCard
-          label="Collected Today"
-          value={formatCurrency(summary.collections.today)}
-          accent="purple"
-          Icon={RupeeIcon}
-          to={`/collections?tab=history&pay_payment_type=collection&pay_from_date=${todayStr}&pay_to_date=${todayStr}`}
-        />
-        <StatCard
-          label="Collected This Month"
-          value={formatCurrency(summary.collections.this_month)}
-          accent="lime"
-          Icon={RupeeIcon}
-          to={`/collections?tab=history&pay_payment_type=collection&pay_from_date=${monthStartStr}&pay_to_date=${monthEndStr}`}
-        />
-        <StatCard
-          label="Outstanding Dues"
-          value={formatCurrency(summary.outstanding_dues)}
-          accent="purple"
-          Icon={RupeeIcon}
-          to="/collections?tab=unpaid&due_status=unpaid"
         />
       </div>
 
@@ -121,7 +139,7 @@ export default function Dashboard() {
           <div className="card-header-bar">
             <div className="card-header-bar-title">
               <GavelIcon size={18} />
-              <h3>Upcoming Auctions</h3>
+              <h3>{t('dashboard.upcomingAuctions')}</h3>
             </div>
             <span className="card-header-bar-badge" aria-hidden="true">
               <CalendarIcon size={15} />
@@ -129,15 +147,15 @@ export default function Dashboard() {
           </div>
           <div className="card-section-body">
             {summary.upcoming_auctions.length === 0 ? (
-              <div className="empty-state">No auctions scheduled.</div>
+              <div className="empty-state">{t('dashboard.noAuctions')}</div>
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Group</th>
-                      <th>Date</th>
-                      <th>Type</th>
+                      <th>{t('dashboard.group')}</th>
+                      <th>{t('common.date')}</th>
+                      <th>{t('dashboard.type')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -145,7 +163,13 @@ export default function Dashboard() {
                       <tr key={a.id}>
                         <td>{a.group_name} ({a.group_code})</td>
                         <td>{formatDate(a.auction_date)}</td>
-                        <td>{a.auction_type}</td>
+                        <td>
+                          {a.auction_type === 'physical'
+                            ? t('dashboard.physical')
+                            : a.auction_type === 'online'
+                              ? t('dashboard.onlineAuction')
+                              : a.auction_type}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -159,28 +183,45 @@ export default function Dashboard() {
           <div className="card-header-bar">
             <div className="card-header-bar-title">
               <RefreshIcon size={18} />
-              <h3>Recent Transactions</h3>
+              <h3>{t('dashboard.recentTransactions')}</h3>
             </div>
           </div>
           <div className="card-section-body">
             {summary.recent_transactions.length === 0 ? (
-              <div className="empty-state">No transactions yet.</div>
+              <div className="empty-state">{t('dashboard.noTransactions')}</div>
             ) : (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Member</th>
-                      <th>Amount</th>
-                      <th>Mode</th>
+                      <th>{t('dashboard.member')}</th>
+                      <th>{t('common.amount')}</th>
+                      <th>{t('common.mode')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.recent_transactions.map((t) => (
-                      <tr key={t.id}>
-                        <td>{t.member_name}</td>
-                        <td>{t.payment_type === 'refund' ? `-${formatCurrency(t.amount)}` : formatCurrency(t.amount)}</td>
-                        <td>{t.payment_mode}</td>
+                    {summary.recent_transactions.map((tx) => (
+                      <tr key={tx.id}>
+                        <td>
+                          {tx.member_name}{' '}
+                          {tx.is_offline && (
+                            <span className="badge badge-warning">{t('dashboard.pendingSyncTag')}</span>
+                          )}
+                        </td>
+                        <td>
+                          {tx.payment_type === 'refund'
+                            ? `-${formatCurrency(tx.amount)}`
+                            : formatCurrency(tx.amount)}
+                        </td>
+                        <td>
+                          {tx.payment_mode === 'cash'
+                            ? t('common.cash')
+                            : tx.payment_mode === 'upi'
+                              ? t('common.upi')
+                              : tx.payment_mode === 'bank_transfer'
+                                ? t('common.bankTransfer')
+                                : tx.payment_mode}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -194,11 +235,26 @@ export default function Dashboard() {
   );
 }
 
-function toLocalDateStr(date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function FinanceCard({ variant, label, value, sub, Icon, to }) {
+  return (
+    <Link to={to} className={`finance-card finance-card-${variant}`}>
+      {Icon && (
+        <span className="finance-card-icon">
+          <Icon size={22} />
+        </span>
+      )}
+      <div className="finance-card-body">
+        <div className="finance-card-label-row">
+          <span className="finance-card-label">{label}</span>
+          <span className="finance-card-arrow" aria-hidden="true">
+            <ChevronRightIcon size={14} />
+          </span>
+        </div>
+        <div className="finance-card-value">{value}</div>
+        {sub && <div className="finance-card-sub">{sub}</div>}
+      </div>
+    </Link>
+  );
 }
 
 function StatCard({ label, value, sub, accent = 'purple', Icon, to }) {

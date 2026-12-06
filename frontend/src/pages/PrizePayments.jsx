@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import DisburseModal from '../components/DisburseModal';
@@ -13,11 +14,11 @@ import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GiftIcon } from '../components/ThemeIcons';
 import { BanknoteIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon, XCircleIcon } from '../components/ActionIcons';
 
-const STATUS_LABEL = {
-  pending_approval: 'Pending Owner Approval',
-  approved_pending_disbursement: 'Pending',
-  partially_paid: 'Partially Paid',
-  disbursed: 'Fully Paid',
+const STATUS_LABEL_KEY = {
+  pending_approval: 'prizes.pendingApproval',
+  approved_pending_disbursement: 'prizes.approvedPending',
+  partially_paid: 'prizes.partiallyPaid',
+  disbursed: 'prizes.fullyPaid',
 };
 
 const STATUS_BADGE = {
@@ -29,6 +30,7 @@ const STATUS_BADGE = {
 
 export default function PrizePayments() {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const {
     page,
     limit,
@@ -150,27 +152,27 @@ export default function PrizePayments() {
       <div className="card compact-form" style={{ marginBottom: 16, padding: '12px 16px' }}>
         <div className="list-toolbar" style={{ marginBottom: 0 }}>
           <div className="field list-toolbar-search">
-            <label>Search</label>
+            <label>{t('common.search')}</label>
             <input
-              placeholder="Search group, winner name, phone or receipt #..."
+              placeholder={t('prizes.searchPlaceholder')}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
           <div className="field list-toolbar-filter">
-            <label>Workflow Status</label>
+            <label>{t('common.status')}</label>
             <select value={filters.workflow_status} onChange={(e) => setFilter('workflow_status', e.target.value)}>
-              <option value="">All Statuses</option>
-              <option value="pending_approval">Pending Owner Approval</option>
-              <option value="approved_pending_disbursement">Pending (Approved)</option>
-              <option value="partially_paid">Partially Paid</option>
-              <option value="disbursed">Fully Paid</option>
+              <option value="">{t('common.all')}</option>
+              <option value="pending_approval">{t('prizes.pendingApproval')}</option>
+              <option value="approved_pending_disbursement">{t('prizes.approvedPending')}</option>
+              <option value="partially_paid">{t('prizes.partiallyPaid')}</option>
+              <option value="disbursed">{t('prizes.fullyPaid')}</option>
             </select>
           </div>
           <div className="field list-toolbar-filter">
-            <label>Chit Group</label>
+            <label>{t('dashboard.group')}</label>
             <select value={filters.group_id} onChange={(e) => setFilter('group_id', e.target.value)}>
-              <option value="">All Groups</option>
+              <option value="">{t('collections.allGroups')}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
               ))}
@@ -186,19 +188,19 @@ export default function PrizePayments() {
 
       <div className="card">
         {loading ? (
-          <div className="empty-state">Loading...</div>
+          <div className="empty-state">{t('common.loading')}</div>
         ) : rows.length === 0 ? (
-          <div className="empty-state">No auction winners awaiting prize payment yet.</div>
+          <div className="empty-state">{t('prizes.noPrizes')}</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <SortableTh label="Group / Ticket" column="group_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Winner" column="winning_member_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Prize / Balance" column="prize_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th>Status</th>
-                  <th>Payments</th>
+                  <SortableTh label={t('dashboard.group')} column="group_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('auctions.winner')} column="winning_member_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('prizes.netPrize')} column="prize_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>{t('common.status')}</th>
+                  <th>{t('collections.historyTab')}</th>
                   <th></th>
                 </tr>
               </thead>
@@ -222,7 +224,7 @@ export default function PrizePayments() {
                         </td>
                         <td>
                           <span className={STATUS_BADGE[r.workflow_status] || 'badge'}>
-                            {STATUS_LABEL[r.workflow_status] || r.workflow_status}
+                            {STATUS_LABEL_KEY[r.workflow_status] ? t(STATUS_LABEL_KEY[r.workflow_status]) : r.workflow_status}
                           </span>
                         </td>
                         <td>

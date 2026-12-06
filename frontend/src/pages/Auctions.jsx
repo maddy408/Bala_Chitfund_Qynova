@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import ScheduleAuctionModal from '../components/ScheduleAuctionModal';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -24,6 +25,7 @@ function getAuctionMonthNumber(auction) {
 export default function Auctions() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const isOwner = user?.role === 'owner';
   const {
     page,
@@ -110,45 +112,45 @@ export default function Auctions() {
           <span className="page-header-icon">
             <GavelIcon size={18} />
           </span>
-          <h2>Auctions</h2>
+          <h2>{t('auctions.title')}</h2>
         </div>
-        <button className="btn" onClick={() => setShowModal(true)}>+ Schedule Auction</button>
+        <button className="btn" onClick={() => setShowModal(true)}>{t('auctions.scheduleAuction')}</button>
       </div>
 
       <div className="card compact-form" style={{ marginBottom: 16, padding: '12px 16px' }}>
         <div className="list-toolbar" style={{ marginBottom: 0 }}>
           <div className="field list-toolbar-search">
-            <label>Search</label>
+            <label>{t('common.search')}</label>
             <input
-              placeholder="Search group name, code, or winner..."
+              placeholder={t('auctions.searchPlaceholder')}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
           <div className="field list-toolbar-filter">
-            <label>Chit Group</label>
+            <label>{t('dashboard.group')}</label>
             <select value={filters.group_id} onChange={(e) => setFilter('group_id', e.target.value)}>
-              <option value="">All Groups</option>
+              <option value="">{t('collections.allGroups')}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
               ))}
             </select>
           </div>
           <div className="field list-toolbar-filter">
-            <label>Status</label>
+            <label>{t('common.status')}</label>
             <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
-              <option value="">All Statuses</option>
-              <option value="scheduled">Scheduled</option>
-              <option value="completed">Completed</option>
-              <option value="cancelled">Cancelled</option>
+              <option value="">{t('common.all')}</option>
+              <option value="scheduled">{t('auctions.scheduled')}</option>
+              <option value="completed">{t('auctions.completed')}</option>
+              <option value="cancelled">{t('auctions.cancelled')}</option>
             </select>
           </div>
           <div className="field list-toolbar-filter">
-            <label>Type</label>
+            <label>{t('dashboard.type')}</label>
             <select value={filters.auction_type} onChange={(e) => setFilter('auction_type', e.target.value)}>
-              <option value="">All Types</option>
-              <option value="physical">Physical</option>
-              <option value="online">Online</option>
+              <option value="">{t('collections.allTypes')}</option>
+              <option value="physical">{t('dashboard.physical')}</option>
+              <option value="online">{t('dashboard.onlineAuction')}</option>
             </select>
           </div>
         </div>

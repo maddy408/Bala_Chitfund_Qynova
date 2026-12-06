@@ -82,6 +82,29 @@ export async function queueRefund(installmentId, body, meta = null) {
   return entry;
 }
 
+/**
+ * Queues a new member/customer while offline. The client_uuid lets the backend
+ * de-duplicate safely and phone uniqueness is enforced on sync.
+ */
+export async function queueMember(body, meta = null) {
+  const entryId = uuid();
+  const entry = {
+    uuid: entryId,
+    kind: 'member',
+    endpoint: '/members',
+    body: { ...body, client_uuid: body.client_uuid || uuid() },
+    meta,
+    status: 'pending',
+    error_message: null,
+    error_status: null,
+    failed_at: null,
+    created_at: new Date().toISOString(),
+  };
+  await outboxAdd(entry);
+  await notify();
+  return entry;
+}
+
 export async function getPendingOutbox() {
   return outboxAll();
 }
@@ -102,9 +125,11 @@ export async function syncOutbox() {
       if (entry.status === 'failed') {
         continue;
       }
-      // Only collection and installment refund creation are permitted via the offline outbox.
+      // Collection, installment refund, and member creation are permitted via the offline outbox.
       const isAllowedEndpoint =
-        entry.endpoint === '/payments' || /^\/installments\/\d+\/refund$/.test(entry.endpoint || '');
+        entry.endpoint === '/payments' ||
+        entry.endpoint === '/members' ||
+        /^\/installments\/\d+\/refund$/.test(entry.endpoint || '');
       if (!isAllowedEndpoint) {
         await outboxAdd({
           ...entry,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import {
   BarChartIcon,
   BuildingIcon,
@@ -19,16 +20,17 @@ import LicenseSection from '../components/settings/LicenseSection';
 import BackupSection from '../components/settings/BackupSection';
 
 const ALL_SECTIONS = [
-  { key: 'reports', id: 'section-reports', label: 'Reports', icon: BarChartIcon, ownerOnly: false },
-  { key: 'company', id: 'section-company', label: 'Company Settings', icon: BuildingIcon, ownerOnly: true },
-  { key: 'staff', id: 'section-staff', label: 'Staff Management', icon: MembersIcon, ownerOnly: true },
-  { key: 'whatsapp', id: 'section-whatsapp', label: 'WhatsApp Templates', icon: MessageSquareIcon, ownerOnly: false },
-  { key: 'license', id: 'section-license', label: 'License & Devices', icon: ShieldKeyIcon, ownerOnly: true },
-  { key: 'backup', id: 'section-backup', label: 'Backup & Restore', icon: DatabaseIcon, ownerOnly: true },
+  { key: 'reports', id: 'section-reports', labelKey: 'settings.reports', icon: BarChartIcon, ownerOnly: false },
+  { key: 'company', id: 'section-company', labelKey: 'settings.company', icon: BuildingIcon, ownerOnly: true },
+  { key: 'staff', id: 'section-staff', labelKey: 'settings.staff', icon: MembersIcon, ownerOnly: true },
+  { key: 'whatsapp', id: 'section-whatsapp', labelKey: 'settings.whatsappTemplates', icon: MessageSquareIcon, ownerOnly: false },
+  { key: 'license', id: 'section-license', labelKey: 'settings.license', icon: ShieldKeyIcon, ownerOnly: true },
+  { key: 'backup', id: 'section-backup', labelKey: 'settings.backup', icon: DatabaseIcon, ownerOnly: true },
 ];
 
 export default function Settings() {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const isOwner = user.role === 'owner';
   const [searchParams, setSearchParams] = useSearchParams();
   const { tab: routeTab } = useParams();
@@ -36,8 +38,12 @@ export default function Settings() {
   const navigate = useNavigate();
 
   const sections = useMemo(
-    () => ALL_SECTIONS.filter((section) => !section.ownerOnly || isOwner),
-    [isOwner]
+    () =>
+      ALL_SECTIONS.filter((section) => !section.ownerOnly || isOwner).map((section) => ({
+        ...section,
+        label: t(section.labelKey),
+      })),
+    [isOwner, t]
   );
 
   const hashTab = location.hash ? location.hash.slice(1) : '';
@@ -105,7 +111,7 @@ export default function Settings() {
             <SettingsIcon size={18} />
           </span>
           <div>
-            <h2>Reports & Settings</h2>
+            <h2>{t('settings.title')}</h2>
             <p className="page-header-subtitle">
               Download CSV reports, manage business details, staff accounts, WhatsApp templates, and licensing.
             </p>

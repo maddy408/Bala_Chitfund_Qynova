@@ -1,19 +1,23 @@
 import { useState } from 'react';
 import Modal from './Modal';
+import { useLanguage } from '../context/LanguageContext';
 
 export default function ConfirmDialog({
   title,
   message,
   details = '',
-  confirmLabel = 'Delete',
+  confirmLabel,
   confirmVariant = 'danger',
   showReason = true,
   requireReason = false,
   reasonLabel,
-  reasonPlaceholder = 'Optional note for the audit log...',
+  reasonPlaceholder,
   onConfirm,
   onClose,
 }) {
+  const { t } = useLanguage();
+  const effectiveConfirmLabel = confirmLabel || t('common.delete');
+  const effectiveReasonPlaceholder = reasonPlaceholder || t('common.optional');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,7 +42,7 @@ export default function ConfirmDialog({
 
   const btnClass = confirmVariant === 'danger' ? 'btn btn-danger' : 'btn';
   const effectiveReasonLabel =
-    reasonLabel || (requireReason ? 'Reason (required) *' : 'Reason (optional)');
+    reasonLabel || `${t('common.reason')} (${requireReason ? t('common.required') : t('common.optional')})${requireReason ? ' *' : ''}`;
 
   return (
     <Modal title={title} onClose={busy ? () => {} : onClose} width={480}>
@@ -62,7 +66,7 @@ export default function ConfirmDialog({
                 rows={2}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder={reasonPlaceholder}
+                placeholder={effectiveReasonPlaceholder}
                 disabled={busy}
                 autoFocus={requireReason}
               />
@@ -77,10 +81,10 @@ export default function ConfirmDialog({
             onClick={onClose}
             disabled={busy}
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button type="submit" className={btnClass} disabled={busy}>
-            {busy ? 'Processing...' : confirmLabel}
+            {busy ? t('common.saving') : effectiveConfirmLabel}
           </button>
         </div>
       </form>

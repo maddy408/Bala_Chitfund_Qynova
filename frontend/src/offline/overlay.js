@@ -1,7 +1,11 @@
-import { outboxAll } from './db.js';
+import { cacheGetAllByPrefix, outboxAll } from './db.js';
 
 export function isRefundEntry(entry) {
   return entry?.kind === 'refund' || /^\/installments\/\d+\/refund$/.test(entry?.endpoint || '');
+}
+
+export function isMemberEntry(entry) {
+  return entry?.kind === 'member' || entry?.endpoint === '/members';
 }
 
 export async function getActiveOutboxEntries() {
@@ -86,6 +90,7 @@ export function applyOutboxToInstallments(items, summary, entries) {
   }
   const deltaByInst = new Map();
   for (const entry of entries) {
+    if (isMemberEntry(entry)) continue;
     const instId = entryInstallmentId(entry);
     if (!instId) continue;
     const amt = Number(entry.body?.amount || 0);
@@ -148,6 +153,7 @@ export function applyOutboxToPayments(items, pagination, entries, filters = {}, 
   const provisional = [];
 
   for (const entry of entries) {
+    if (isMemberEntry(entry)) continue;
     const cUuid = entry.body?.client_uuid;
     if (cUuid && existingUuids.has(cUuid)) continue;
     const p = toProvisionalPayment(entry);
@@ -299,14 +305,17 @@ export function applyOutboxToDashboard(summary, entries) {
 
   let todayDelta = 0;
   let monthDelta = 0;
+  let collectedDelta = 0;
   let outstandingDelta = 0;
   const recentAdditions = [];
 
   for (const entry of entries) {
+    if (isMemberEntry(entry)) continue;
     const amt = Number(entry.body?.amount || 0);
     if (!Number.isFinite(amt) || amt <= 0) continue;
     const isRefund = isRefundEntry(entry);
     const signed = isRefund ? -amt : amt;
+    collectedDelta = round2(collectedDelta + signed);
     const pDate = entry.body?.payment_date || todayStr;
     if (pDate === todayStr) todayDelta = round2(todayDelta + signed);
     if (pDate.startsWith(monthPrefix)) monthDelta = round2(monthDelta + signed);
@@ -320,17 +329,28 @@ export function applyOutboxToDashboard(summary, entries) {
       amount: amt,
       payment_mode: entry.body?.payment_mode || 'cash',
       payment_date: pDate,
-      member_name: `${entry.meta?.member_name || 'Member'} (Pending Sync)`,
+      member_name: entry.meta?.member_name || 'Member',
+      is_offline: true,
     });
   }
 
+  const nextPending = Math.max(0, round2(Number(summary.pending_amount ?? summary.outstanding_dues ?? 0) + outstandingDelta));
+
+  const memberCountDelta = entries.filter(isMemberEntry).length;
+
   return {
     ...summary,
+    members: {
+      ...(summary.members || {}),
+      total: Number(summary.members?.total || 0) + memberCountDelta,
+    },
+    collected_amount: round2(Number(summary.collected_amount || 0) + collectedDelta),
+    pending_amount: nextPending,
     collections: {
       today: round2(Number(summary.collections?.today || 0) + todayDelta),
       this_month: round2(Number(summary.collections?.this_month || 0) + monthDelta),
     },
-    outstanding_dues: Math.max(0, round2(Number(summary.outstanding_dues || 0) + outstandingDelta)),
+    outstanding_dues: nextPending,
     recent_transactions: [...recentAdditions.reverse(), ...(summary.recent_transactions || [])].slice(0, 10),
   };
 }
@@ -339,6 +359,7 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
   if (!entries || entries.length === 0 || !recordsData) return recordsData;
 
   const matching = entries.filter((entry) => {
+    if (isMemberEntry(entry)) return false;
     const pDate = entry.body?.payment_date || '';
     const gId = entry.meta?.group_id;
     const mode = entry.body?.payment_mode || '';
@@ -420,4 +441,91 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
   }
 
   return recordsData;
+}
+
+export async function findLocalMemberByPhone(phone) {
+  const normalized = String(phone ?? '').trim();
+  if (!normalized) return null;
+
+  // 1. Check pending/failed outbox member entries first
+  const outbox = await outboxAll();
+  for (const entry of outbox) {
+    if (!isMemberEntry(entry)) continue;
+    const entryPhone = String(entry.body?.phone || '').trim();
+    if (entryPhone === normalized) {
+      return {
+        id: `offline-${entry.uuid}`,
+        is_offline: true,
+        name: entry.body?.name || entry.meta?.name || '',
+        phone: entryPhone,
+        address: entry.body?.address || entry.meta?.address || '',
+        member_code: 'PENDING',
+        is_active: 1,
+      };
+    }
+  }
+
+  // 2. Check all cached /members* responses in IndexedDB
+  const cachedRows = await cacheGetAllByPrefix('/members');
+  for (const row of cachedRows) {
+    const data = row?.data;
+    const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+    const match = list.find((m) => String(m?.phone || '').trim() === normalized);
+    if (match) return match;
+  }
+
+  return null;
+}
+
+export function applyOutboxToMembers(items, pagination, entries, search = '', statusFilter = 'active') {
+  const memberEntries = (entries || []).filter(isMemberEntry);
+  if (memberEntries.length === 0) {
+    return { items, pagination };
+  }
+
+  const existingUuids = new Set((items || []).map((m) => m.client_uuid).filter(Boolean));
+  const existingPhones = new Set((items || []).map((m) => String(m.phone || '').trim()).filter(Boolean));
+  const provisional = [];
+
+  for (const entry of memberEntries) {
+    const cUuid = entry.body?.client_uuid;
+    const phone = String(entry.body?.phone || '').trim();
+    if ((cUuid && existingUuids.has(cUuid)) || (phone && existingPhones.has(phone))) continue;
+    if (statusFilter === 'inactive') continue;
+    if (search && search.trim() !== '') {
+      const q = search.trim().toLowerCase();
+      const hay = [entry.body?.name, phone, entry.body?.address].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    provisional.push({
+      id: `offline-${entry.uuid}`,
+      is_offline: true,
+      offline_uuid: entry.uuid,
+      member_code: 'PENDING',
+      name: entry.body?.name || '',
+      phone,
+      address: entry.body?.address || '',
+      is_active: 1,
+      active_tickets_count: 0,
+      created_at: entry.created_at,
+    });
+  }
+
+  if (provisional.length === 0) {
+    return { items, pagination };
+  }
+
+  const page = Number(pagination?.page || 1);
+  const limit = Number(pagination?.limit || 10);
+  const nextItems = page === 1 ? [...provisional.reverse(), ...(items || [])] : items || [];
+  const nextTotal = Number(pagination?.total_records || 0) + provisional.length;
+
+  return {
+    items: nextItems,
+    pagination: {
+      ...pagination,
+      total_records: nextTotal,
+      total_pages: Math.max(1, Math.ceil(nextTotal / limit)),
+    },
+  };
 }
