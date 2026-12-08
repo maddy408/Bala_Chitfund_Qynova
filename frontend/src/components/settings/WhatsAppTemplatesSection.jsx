@@ -1,4 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useLanguage } from '../../context/LanguageContext';
+import { translations } from '../../i18n/translations';
 import { api } from '../../services/api';
 import { formatDate } from '../../utils/format';
 import { MessageSquareIcon } from '../ThemeIcons';
@@ -16,6 +18,7 @@ function extractPlaceholders(text) {
 }
 
 export default function WhatsAppTemplatesSection({ canEdit }) {
+  const { lang, t: tr } = useLanguage();
   const logParams = usePaginatedParams({
     prefix: 'msg_',
     defaultSortBy: 'created_at',
@@ -120,11 +123,11 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
   return (
     <SectionCard
       id="section-whatsapp"
-      title="WhatsApp Message Templates & Notifications"
+      title={tr('whatsapp.title')}
       description={
         canEdit
-          ? 'Customize notification templates and review sent reminder logs.'
-          : 'View notification templates and review sent reminder logs.'
+          ? tr('whatsapp.descEdit')
+          : tr('whatsapp.descView')
       }
       icon={MessageSquareIcon}
     >
@@ -133,20 +136,23 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
       {loading ? (
-        <div className="empty-state">Loading message templates...</div>
+        <div className="empty-state">{tr('whatsapp.loading')}</div>
       ) : (
         <div className="template-grid">
           {templates.map((t) => {
             const isEditing = editing === t.key;
+            const taTpl = lang === 'ta' && !t.is_customized ? translations.ta?.whatsapp?.templates?.[t.key] : null;
+            const displayLabel = taTpl?.label || t.label;
+            const displayText = taTpl?.text || t.text;
             const placeholders = extractPlaceholders(t.text);
 
             return (
               <div key={t.key} className="template-card">
                 <div className="template-card-header">
                   <div className="template-card-title">
-                    <span>{t.label}</span>
-                    {t.is_customized && <span className="badge">Customized</span>}
-                    {savedKey === t.key && <span className="badge badge-success">Saved</span>}
+                    <span>{displayLabel}</span>
+                    {t.is_customized && <span className="badge">{tr('whatsapp.customized')}</span>}
+                    {savedKey === t.key && <span className="badge badge-success">{tr('whatsapp.saved')}</span>}
                   </div>
                   {canEdit && !isEditing && (
                     <div className="row-actions">
@@ -232,7 +238,7 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
                     </div>
                   </div>
                 ) : (
-                  <pre className="template-preview-box">{t.text}</pre>
+                  <pre className="template-preview-box">{displayText}</pre>
                 )}
               </div>
             );
@@ -272,25 +278,27 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
         </div>
 
         {logsLoading ? (
-          <div className="empty-state">Loading notification logs...</div>
+          <div className="empty-state">{tr('whatsapp.loadingLogs')}</div>
         ) : logs.length === 0 ? (
-          <div className="empty-state">No notifications logged yet.</div>
+          <div className="empty-state">{tr('whatsapp.noLogs')}</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <SortableTh label="Date" column="created_at" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
-                  <SortableTh label="Member" column="member_name" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
-                  <th>Phone</th>
-                  <SortableTh label="Type" column="template_key" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
-                  <SortableTh label="Status" column="status" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
-                  {canEdit && <th style={{ textAlign: 'right' }}>Actions</th>}
+                  <th>{tr('common.sno')}</th>
+                  <SortableTh label={tr('whatsapp.date')} column="created_at" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
+                  <SortableTh label={tr('whatsapp.member')} column="member_name" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
+                  <th>{tr('whatsapp.phone')}</th>
+                  <SortableTh label={tr('whatsapp.type')} column="template_key" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
+                  <SortableTh label={tr('common.status')} column="status" sortBy={logParams.sortBy} sortDir={logParams.sortDir} onSort={logParams.setSort} />
+                  {canEdit && <th style={{ textAlign: 'right' }}>{tr('common.actions')}</th>}
                 </tr>
               </thead>
               <tbody>
-                {logs.map((row) => (
+                {logs.map((row, idx) => (
                   <tr key={row.id}>
+                    <td>{(logsPagination.page - 1) * logsPagination.limit + idx + 1}</td>
                     <td>{formatDate(String(row.created_at).slice(0, 10))}</td>
                     <td>{row.member_name} ({row.member_code})</td>
                     <td>{row.phone}</td>

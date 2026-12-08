@@ -113,7 +113,7 @@ export default function Settings() {
           <div>
             <h2>{t('settings.title')}</h2>
             <p className="page-header-subtitle">
-              Download CSV reports, manage business details, staff accounts, WhatsApp templates, and licensing.
+              {t('settings.subtitle')}
             </p>
           </div>
         </div>

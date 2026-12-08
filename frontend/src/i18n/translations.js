@@ -309,6 +309,7 @@ export const translations = {
     },
     settings: {
       title: 'Reports & Settings',
+      subtitle: 'Download CSV reports, manage business details, staff accounts, WhatsApp templates, and licensing.',
       reports: 'Reports',
       company: 'Company',
       staff: 'Staff',
@@ -456,6 +457,22 @@ export const translations = {
           description: 'Totals grouped by payment method for quick daily and monthly reconciliation.',
         },
       },
+    },
+    whatsapp: {
+      title: 'WhatsApp Message Templates & Notifications',
+      descEdit: 'Customize notification templates and review sent reminder logs.',
+      descView: 'View notification templates and review sent reminder logs.',
+      loading: 'Loading message templates...',
+      customized: 'Customized',
+      saved: 'Saved',
+      logsTitle: 'Notification Logs',
+      logsDesc: 'Recent WhatsApp notifications sent from the app.',
+      loadingLogs: 'Loading notification logs...',
+      noLogs: 'No notifications logged yet.',
+      date: 'Date',
+      member: 'Member',
+      phone: 'Phone',
+      type: 'Type',
     },
   },
   ta: {
@@ -768,6 +785,7 @@ export const translations = {
     },
     settings: {
       title: 'அறிக்கைகள் & அமைப்புகள்',
+      subtitle: 'CSV அறிக்கைகளைப் பதிவிறக்கவும், நிறுவன விவரங்கள், ஊழியர் கணக்குகள், வாட்ஸ்அப் மாதிரிகள் மற்றும் உரிமத்தை நிர்வகிக்கவும்.',
       reports: 'அறிக்கைகள்',
       company: 'நிறுவனம்',
       staff: 'ஊழியர்கள்',
@@ -913,6 +931,60 @@ export const translations = {
         payment_mode_summary: {
           label: 'பணம் / UPI / வங்கி சுருக்கம்',
           description: 'தினசரி மற்றும் மாதாந்திர கணக்கு சரிபார்ப்புக்கான செலுத்தும் முறை வாரியான மொத்தத் தொகை.',
+        },
+      },
+    },
+    whatsapp: {
+      title: 'வாட்ஸ்அப் செய்தி மாதிரிகள் & அறிவிப்புகள்',
+      descEdit: 'அறிவிப்பு மாதிரிகளைத் தனிப்பயனாக்கி, அனுப்பப்பட்ட நினைவூட்டல் பதிவுகளைப் பார்க்கவும்.',
+      descView: 'அறிவிப்பு மாதிரிகள் மற்றும் அனுப்பப்பட்ட நினைவூட்டல் பதிவுகளைப் பார்க்கவும்.',
+      loading: 'செய்தி மாதிரிகள் ஏற்றப்படுகின்றன...',
+      customized: 'தனிப்பயனாக்கப்பட்டது',
+      saved: 'சேமிக்கப்பட்டது',
+      logsTitle: 'அறிவிப்பு பதிவுகள்',
+      logsDesc: 'செயலியிலிருந்து அனுப்பப்பட்ட சமீபத்திய வாட்ஸ்அப் அறிவிப்புகள்.',
+      loadingLogs: 'அறிவிப்பு பதிவுகள் ஏற்றப்படுகின்றன...',
+      noLogs: 'அறிவிப்புகள் எதுவும் இன்னும் பதிவு செய்யப்படவில்லை.',
+      date: 'தேதி',
+      member: 'உறுப்பினர்',
+      phone: 'தொலைபேசி',
+      type: 'வகை',
+      templates: {
+        auction_upcoming: {
+          label: 'வரவிருக்கும் ஏல நினைவூட்டல்',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான ஏலம் {auction_date} {auction_time} அன்று நடைபெற உள்ளது என்பதை நினைவூட்டுகிறோம்.\n\nநன்றி,\n{company_name}',
+        },
+        auction_starting: {
+          label: 'ஏலம் தொடங்கும் அறிவிப்பு',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} குழுவிற்கான ஏலம் இப்போது தொடங்குகிறது. தயவுசெய்து பங்கேற்கவும்.\n\nநன்றி,\n{company_name}',
+        },
+        auction_winner: {
+          label: 'ஏல வெற்றியாளர் அறிவிப்பு',
+          text: 'அன்புள்ள {member_name},\n\nவாழ்த்துக்கள்! {group_name} குழுவில் உங்கள் டிக்கெட் #{ticket_number}, {discount_amount} தள்ளுபடியுடன் ஏலத்தை வென்றுள்ளது. வழங்கப்படும் பரிசுத் தொகை: {prize_amount}.\n\nநன்றி,\n{company_name}',
+        },
+        due_reminder: {
+          label: 'மாதாந்திர தவணை நினைவூட்டல்',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் தவணை #{installment_number} ({amount}) {due_date} அன்று செலுத்த வேண்டியிருந்தது. தயவுசெய்து விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
+        },
+        partial_payment_reminder: {
+          label: 'பகுதி தவணை நிலுவை நினைவூட்டல்',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) தவணை #{installment_number}-க்கு பகுதி தொகை பெறப்பட்டது. மீதமுள்ள நிலுவைத் தொகை {amount}. தயவுசெய்து விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
+        },
+        overdue_reminder: {
+          label: 'காலதாமத தவணை நினைவூட்டல்',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் தவணை #{installment_number} ({amount}), {due_date} அன்று செலுத்த வேண்டியது காலதாமதமாகி உள்ளது. சிரமத்தைத் தவிர்க்க விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
+        },
+        prize_partial_notification: {
+          label: 'பகுதி பரிசுத் தொகை பட்டுவாடா அறிவிப்பு',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான பகுதி பரிசுத் தொகை வழங்கப்பட்டுள்ளது.\n\nமொத்த பரிசு: {computed_prize}\nதற்போதைய தொகை: {amount}\nமொத்தம் செலுத்தியது: {total_paid}\nமீதமுள்ள தொகை: {remaining_balance}\n\nநன்றி,\n{company_name}',
+        },
+        prize_notification: {
+          label: 'முழு பரிசுத் தொகை நிறைவு அறிவிப்பு',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் முழு பரிசுத் தொகையும் வழங்கப்பட்டுவிட்டது.\n\nமொத்த பரிசு: {computed_prize}\nதற்போதைய தொகை: {amount}\nமொத்தம் செலுத்தியது: {total_paid}\nமீதமுள்ள தொகை: {remaining_balance}\n\nநன்றி,\n{company_name}',
+        },
+        payment_confirmation: {
+          label: 'பணம் செலுத்திய உறுதிப்படுத்தல்',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}, தவணை #{installment_number})-க்கு {amount} (ரசீது #{receipt_number}) பெறப்பட்டது. நன்றி!\n\nநன்றி,\n{company_name}',
         },
       },
     },
