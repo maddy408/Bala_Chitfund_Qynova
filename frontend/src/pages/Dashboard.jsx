@@ -95,7 +95,7 @@ export default function Dashboard() {
           value={formatCurrency(collectedAmount)}
           sub={t('dashboard.collectedSub', { today: formatCurrency(summary.collections?.today || 0) })}
           Icon={RupeeIcon}
-          to="/collections"
+          to="/collections?tab=installments&due_status=collected"
         />
         <FinanceCard
           variant="pending"
@@ -153,14 +153,16 @@ export default function Dashboard() {
                 <table>
                   <thead>
                     <tr>
+                      <th>{t('common.sno')}</th>
                       <th>{t('dashboard.group')}</th>
                       <th>{t('common.date')}</th>
                       <th>{t('dashboard.type')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.upcoming_auctions.map((a) => (
+                    {summary.upcoming_auctions.map((a, idx) => (
                       <tr key={a.id}>
+                        <td>{idx + 1}</td>
                         <td>{a.group_name} ({a.group_code})</td>
                         <td>{formatDate(a.auction_date)}</td>
                         <td>
@@ -194,14 +196,16 @@ export default function Dashboard() {
                 <table>
                   <thead>
                     <tr>
+                      <th>{t('common.sno')}</th>
                       <th>{t('dashboard.member')}</th>
                       <th>{t('common.amount')}</th>
                       <th>{t('common.mode')}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.recent_transactions.map((tx) => (
+                    {summary.recent_transactions.map((tx, idx) => (
                       <tr key={tx.id}>
+                        <td>{idx + 1}</td>
                         <td>
                           {tx.member_name}{' '}
                           {tx.is_offline && (

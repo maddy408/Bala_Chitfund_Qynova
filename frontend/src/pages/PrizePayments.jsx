@@ -196,6 +196,7 @@ export default function PrizePayments() {
             <table>
               <thead>
                 <tr>
+                  <th>{t('common.sno')}</th>
                   <SortableTh label={t('dashboard.group')} column="group_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <SortableTh label={t('auctions.winner')} column="winning_member_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <SortableTh label={t('prizes.netPrize')} column="prize_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
@@ -205,7 +206,7 @@ export default function PrizePayments() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {rows.map((r, idx) => {
                   const payments = Array.isArray(r.payments) ? r.payments : [];
                   const isExpanded = Boolean(expandedRows[r.id]);
                   const paidAmount = Number(r.paid_amount ?? 0);
@@ -214,6 +215,7 @@ export default function PrizePayments() {
                   return (
                     <>
                       <tr key={r.id}>
+                        <td>{(pagination.page - 1) * pagination.limit + idx + 1}</td>
                         <td>{r.group_name} ({r.group_code}) #{r.winning_ticket_number}</td>
                         <td>{r.winning_member_name} ({r.winning_member_phone})</td>
                         <td>

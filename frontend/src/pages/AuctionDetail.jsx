@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import Modal from '../components/Modal';
 import WhatsAppModal from '../components/WhatsAppModal';
@@ -33,6 +34,7 @@ function formatAuctionMonth(auction) {
 }
 
 export default function AuctionDetail() {
+  const { t } = useLanguage();
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -362,6 +364,7 @@ export default function AuctionDetail() {
               <table className="auction-table-compact">
                 <thead>
                   <tr>
+                    <th>{t('common.sno')}</th>
                     <SortableTh label="Ticket" column="ticket_number" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
                     <SortableTh label="Member" column="member_name" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
                     <SortableTh label="Bid (Discount)" column="bid_amount" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
@@ -369,8 +372,9 @@ export default function AuctionDetail() {
                   </tr>
                 </thead>
                 <tbody>
-                  {bids.map((b) => (
+                  {bids.map((b, idx) => (
                     <tr key={b.id} className={b.is_winner ? 'auction-winner-row' : undefined}>
+                      <td>{(bidsPagination.page - 1) * bidsPagination.limit + idx + 1}</td>
                       <td>#{b.ticket_number}</td>
                       <td>
                         <span className={b.is_winner ? 'auction-winner-name' : undefined}>
@@ -496,19 +500,21 @@ export default function AuctionDetail() {
                   <table className="auction-table-compact">
                     <thead>
                       <tr>
+                        <th>{t('common.sno')}</th>
                         <SortableTh label="Ticket" column="ticket_number" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
                         <SortableTh label="Member" column="member_name" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
                         <SortableTh label="Dividend" column="amount" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
                       </tr>
                     </thead>
                     <tbody>
-                      {dividends.map((d) => {
+                      {dividends.map((d, idx) => {
                         const isWinnerTicket =
                           (auction.winning_ticket_id && Number(d.group_ticket_id) === Number(auction.winning_ticket_id)) ||
                           (auction.winning_ticket_number != null && Number(d.ticket_number) === Number(auction.winning_ticket_number));
                         const ticketCount = Number(d.member_ticket_count || 1);
                         return (
                           <tr key={d.id} className={isWinnerTicket ? 'auction-winner-row' : undefined}>
+                            <td>{(divPagination.page - 1) * divPagination.limit + idx + 1}</td>
                             <td>#{d.ticket_number}</td>
                             <td>
                               <div>

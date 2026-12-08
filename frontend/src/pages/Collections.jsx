@@ -32,6 +32,7 @@ import { EyeIcon, PencilIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } fro
 
 const STATUS_FILTERS = [
   { value: '', labelKey: 'common.all' },
+  { value: 'collected', labelKey: 'collections.collectedFilter' },
   { value: 'unpaid', labelKey: 'collections.pendingDues' },
   { value: 'pending', labelKey: 'collections.pending' },
   { value: 'partial', labelKey: 'collections.partial' },
@@ -178,7 +179,11 @@ export default function Collections() {
         }
         const activeOutbox = await getActiveOutboxEntries();
         const overlaid = applyOutboxToInstallments(data.items || [], data.summary || null, activeOutbox);
-        setDue(overlaid.items);
+        const filteredItems =
+          dueParams.filters.status === 'collected'
+            ? overlaid.items.filter((item) => item.is_paid || item.status === 'paid' || item.status === 'partial')
+            : overlaid.items;
+        setDue(filteredItems);
         if (overlaid.summary) {
           setDueSummary(overlaid.summary);
         }
@@ -506,6 +511,7 @@ export default function Collections() {
               <table>
                 <thead>
                   <tr>
+                    <th>{t('common.sno')}</th>
                     <th>Status</th>
                     <th>Member / Group</th>
                     <th>Amount (₹)</th>
@@ -515,11 +521,12 @@ export default function Collections() {
                   </tr>
                 </thead>
                 <tbody>
-                  {outbox.entries.map((entry) => {
+                  {outbox.entries.map((entry, idx) => {
                     const isFailed = entry.status === 'failed';
                     const displayAmt = retryAmounts[entry.uuid] ?? String(entry.body.amount);
                     return (
                       <tr key={entry.uuid} className={isFailed ? 'row-danger' : 'row-warning'}>
+                        <td>{idx + 1}</td>
                         <td>
                           <span className={`badge ${isFailed ? 'badge-danger' : 'badge-warning'}`}>
                             {isFailed ? 'Failed / Needs Attention' : 'Pending Sync'}
@@ -676,6 +683,7 @@ export default function Collections() {
                 <table className="collections-table">
                   <thead>
                     <tr>
+                      <th>{t('common.sno')}</th>
                       <SortableTh label={t('dashboard.member')} column="member_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
                       <SortableTh label={t('dashboard.group')} column="group_name" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
                       <SortableTh label={t('collections.installmentNo')} column="installment_number" sortBy={dueParams.sortBy} sortDir={dueParams.sortDir} onSort={dueParams.setSort} />
@@ -688,12 +696,13 @@ export default function Collections() {
                     </tr>
                   </thead>
                   <tbody>
-                    {due.map((i) => {
+                    {due.map((i, idx) => {
                       const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
                       const isPaid = i.status === 'paid' || rem <= 0;
                       const instMonth = formatInstallmentMonth(i.due_date);
                       return (
                         <tr key={i.id}>
+                          <td>{(duePagination.page - 1) * duePagination.limit + idx + 1}</td>
                           <td>
                             <div className="collections-member-name">{i.member_name}</div>
                             <div className="collections-member-sub">
@@ -994,6 +1003,7 @@ export default function Collections() {
                 <table className="collections-table">
                   <thead>
                     <tr>
+                      <th>{t('common.sno')}</th>
                       <SortableTh label="Receipt #" column="receipt_number" sortBy={payParams.sortBy} sortDir={payParams.sortDir} onSort={payParams.setSort} />
                       <th>Member</th>
                       <th>Group / Ticket</th>
@@ -1005,8 +1015,9 @@ export default function Collections() {
                     </tr>
                   </thead>
                   <tbody>
-                    {payments.map((p) => (
+                    {payments.map((p, idx) => (
                       <tr key={p.id}>
+                        <td>{(payPagination.page - 1) * payPagination.limit + idx + 1}</td>
                         <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
                           <div>{p.receipt_number}</div>
                           <div style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--color-muted)' }}>

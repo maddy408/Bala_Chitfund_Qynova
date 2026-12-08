@@ -210,6 +210,7 @@ export default function Members() {
             <table>
               <thead>
                 <tr>
+                  <th>{t('common.sno')}</th>
                   <SortableTh label={t('members.memberCode')} column="member_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <SortableTh label={t('members.customerName')} column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <SortableTh label={t('members.mobileNumber')} column="phone" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
@@ -219,7 +220,7 @@ export default function Members() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((m) => {
+                {items.map((m, idx) => {
                   const isActive = Boolean(Number(m.is_active));
                   const deleteBlockedReason = m.can_delete ? '' : getDeleteBlockedReason(m, t);
                   return (
@@ -237,6 +238,7 @@ export default function Members() {
                         }
                       }}
                     >
+                      <td>{(pagination.page - 1) * pagination.limit + idx + 1}</td>
                       <td>
                         {m.is_offline ? (
                           <span className="badge badge-warning">{t('common.pendingSync')}</span>

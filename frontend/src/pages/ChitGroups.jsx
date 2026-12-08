@@ -141,6 +141,7 @@ export default function ChitGroups() {
             <table>
               <thead>
                 <tr>
+                  <th>{t('common.sno')}</th>
                   <SortableTh label={t('groups.groupCode')} column="group_code" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <SortableTh label={t('groups.groupName')} column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
                   <SortableTh label={t('groups.chitValue')} column="chit_value" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
@@ -152,7 +153,7 @@ export default function ChitGroups() {
                 </tr>
               </thead>
               <tbody>
-                {groups.map((g) => (
+                {groups.map((g, idx) => (
                   <tr
                     key={g.id}
                     className="clickable-row"
@@ -165,6 +166,7 @@ export default function ChitGroups() {
                       }
                     }}
                   >
+                    <td>{(pagination.page - 1) * pagination.limit + idx + 1}</td>
                     <td>{g.group_code}</td>
                     <td>{g.name}</td>
                     <td>{formatCurrency(g.chit_value)}</td>

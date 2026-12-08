@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../services/api';
 import { BuildingIcon } from '../ThemeIcons';
 import SectionCard from './SectionCard';
+import { useLanguage } from '../../context/LanguageContext';
 import {
   getFieldErrorMessage,
   handleEmailPaste,
@@ -13,6 +14,7 @@ import {
 } from '../../utils/validation';
 
 export default function CompanySettingsSection() {
+  const { t } = useLanguage();
   const [form, setForm] = useState(null);
   const [errors, setErrors] = useState({});
   const [bannerError, setBannerError] = useState('');
@@ -23,7 +25,7 @@ export default function CompanySettingsSection() {
     api
       .get('/settings')
       .then(setForm)
-      .catch((err) => setBannerError(err.message || 'Failed to load company settings'));
+      .catch((err) => setBannerError(err.message || t('companySettings.loadFailed')));
   }, []);
 
   function setFieldError(field, message) {
@@ -83,7 +85,7 @@ export default function CompanySettingsSection() {
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
       if (err.errors) setErrors(err.errors);
-      setBannerError(err.message || 'Failed to save settings');
+      setBannerError(err.message || t('companySettings.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -95,15 +97,15 @@ export default function CompanySettingsSection() {
   return (
     <SectionCard
       id="section-company"
-      title="Company Settings"
-      description="Business name, contact details, and footer note printed on member receipts."
+      title={t('companySettings.title')}
+      description={t('companySettings.description')}
       icon={BuildingIcon}
     >
       {!form ? (
         bannerError ? (
           <div className="banner-error">{bannerError}</div>
         ) : (
-          <div className="empty-state">Loading company settings...</div>
+          <div className="empty-state">{t('companySettings.loading')}</div>
         )
       ) : (
         <form className="compact-form" onSubmit={handleSave} noValidate>
@@ -111,17 +113,17 @@ export default function CompanySettingsSection() {
 
           <div className="form-grid form-grid-2">
             <div className="field">
-              <label htmlFor="company-name">Company Name</label>
+              <label htmlFor="company-name">{t('companySettings.companyName')}</label>
               <input
                 id="company-name"
                 value={form.company_name || ''}
                 onChange={(e) => setForm((f) => ({ ...f, company_name: e.target.value }))}
-                placeholder="e.g. Sri Bala Chit Funds"
+                placeholder={t('companySettings.companyNamePlaceholder')}
               />
             </div>
 
             <div className={`field${phoneError ? ' has-error' : ''}`}>
-              <label htmlFor="company-phone">Phone Number</label>
+              <label htmlFor="company-phone">{t('companySettings.phoneNumber')}</label>
               <input
                 id="company-phone"
                 value={form.company_phone || ''}
@@ -129,14 +131,14 @@ export default function CompanySettingsSection() {
                 onPaste={(e) => handlePhonePaste(e, form.company_phone, handlePhoneChange)}
                 inputMode="numeric"
                 maxLength={10}
-                placeholder="10-digit mobile number"
+                placeholder={t('companySettings.phonePlaceholder')}
                 aria-invalid={Boolean(phoneError)}
               />
               {phoneError && <div className="error">{phoneError}</div>}
             </div>
 
             <div className={`field${emailError ? ' has-error' : ''}`}>
-              <label htmlFor="company-email">Email Address</label>
+              <label htmlFor="company-email">{t('companySettings.emailAddress')}</label>
               <input
                 id="company-email"
                 type="email"
@@ -151,47 +153,47 @@ export default function CompanySettingsSection() {
             </div>
 
             <div className="field">
-              <label htmlFor="company-country-code">Default Country Code</label>
+              <label htmlFor="company-country-code">{t('companySettings.countryCode')}</label>
               <input
                 id="company-country-code"
                 value={form.default_country_code || ''}
                 onChange={(e) => setForm((f) => ({ ...f, default_country_code: e.target.value }))}
                 placeholder="91"
               />
-              <div className="field-hint">Used when opening WhatsApp messages (e.g. 91 for India).</div>
+              <div className="field-hint">{t('companySettings.countryCodeHint')}</div>
             </div>
           </div>
 
           <div className="form-grid form-grid-2" style={{ marginTop: 4 }}>
             <div className="field">
-              <label htmlFor="company-address">Office Address</label>
+              <label htmlFor="company-address">{t('companySettings.officeAddress')}</label>
               <textarea
                 id="company-address"
                 rows={2}
                 value={form.company_address || ''}
                 onChange={(e) => setForm((f) => ({ ...f, company_address: e.target.value }))}
-                placeholder="Street, area, city, and PIN code"
+                placeholder={t('companySettings.officeAddressPlaceholder')}
               />
             </div>
 
             <div className="field">
-              <label htmlFor="company-footer-note">Receipt Footer Note</label>
+              <label htmlFor="company-footer-note">{t('companySettings.footerNote')}</label>
               <input
                 id="company-footer-note"
                 value={form.receipt_footer_note || ''}
                 onChange={(e) => setForm((f) => ({ ...f, receipt_footer_note: e.target.value }))}
-                placeholder="e.g. Thank you for your timely payment."
+                placeholder={t('companySettings.footerNotePlaceholder')}
               />
-              <div className="field-hint">Printed at the bottom of payment receipts.</div>
+              <div className="field-hint">{t('companySettings.footerNoteHint')}</div>
             </div>
           </div>
 
           <div className="form-actions" style={{ justifyContent: 'flex-start' }}>
             <button className="btn" type="submit" disabled={saving}>
-              {saving ? 'Saving...' : 'Save Settings'}
+              {saving ? t('common.saving') : t('settings.saveSettings')}
             </button>
             {saved && (
-              <span className="badge badge-success">Company settings saved</span>
+              <span className="badge badge-success">{t('companySettings.saved')}</span>
             )}
           </div>
         </form>

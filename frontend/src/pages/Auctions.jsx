@@ -162,29 +162,30 @@ export default function Auctions() {
 
       <div className="card">
         {loading ? (
-          <div className="empty-state">Loading...</div>
+          <div className="empty-state">{t('common.loading')}</div>
         ) : auctions.length === 0 ? (
-          <div className="empty-state">No auctions found.</div>
+          <div className="empty-state">{t('auctionsPage.noAuctions')}</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <SortableTh label="Group" column="group_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Month #" column="installment_number" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <SortableTh label="Date" column="auction_date" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th>Type</th>
-                  <SortableTh label="Status" column="status" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th>Min Bid</th>
-                  <th>Max Bid</th>
-                  <th>Expected Bid</th>
-                  <th>Winner</th>
-                  <SortableTh label="Actual Discount" column="discount_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th>{t('common.sno')}</th>
+                  <SortableTh label={t('auctionsPage.group')} column="group_name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('auctionsPage.monthNo')} column="installment_number" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <SortableTh label={t('auctionsPage.date')} column="auction_date" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>{t('auctionsPage.type')}</th>
+                  <SortableTh label={t('common.status')} column="status" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th>{t('auctionsPage.minBid')}</th>
+                  <th>{t('auctionsPage.maxBid')}</th>
+                  <th>{t('auctionsPage.expectedBid')}</th>
+                  <th>{t('auctionsPage.winner')}</th>
+                  <SortableTh label={t('auctionsPage.actualDiscount')} column="discount_amount" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                  <th style={{ textAlign: 'right' }}>{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
-                {auctions.map((a) => {
+                {auctions.map((a, idx) => {
                   const monthNum = getAuctionMonthNumber(a);
                   return (
                   <tr
@@ -199,6 +200,7 @@ export default function Auctions() {
                       }
                     }}
                   >
+                    <td>{(pagination.page - 1) * pagination.limit + idx + 1}</td>
                     <td>{a.group_name} ({a.group_code})</td>
                     <td>{monthNum}</td>
                     <td>{formatDate(a.auction_date)}</td>

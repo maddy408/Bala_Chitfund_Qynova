@@ -8,46 +8,20 @@ import Pagination from '../Pagination';
 import CachedDataBanner from '../CachedDataBanner';
 import { usePaginatedParams } from '../../hooks/usePaginatedParams';
 import { applyOutboxToReport, getActiveOutboxEntries } from '../../offline/overlay';
+import { useLanguage } from '../../context/LanguageContext';
 
 const REPORT_TYPES = [
-  {
-    key: 'collections',
-    label: 'Group Collections',
-    description: 'All installment payments received, filtered by date, group, or payment mode.',
-  },
-  {
-    key: 'refunds',
-    label: 'Installment Refunds',
-    description: 'All installment refunds issued, with original receipt, method, date, and reason.',
-  },
-  {
-    key: 'dues',
-    label: 'Monthly Dues (Outstanding)',
-    description: 'Pending, partial, and overdue installments currently owed by members.',
-  },
-  {
-    key: 'auctions',
-    label: 'Auction History',
-    description: 'Completed and scheduled auctions with winning bids and prize amounts.',
-  },
-  {
-    key: 'dividends',
-    label: 'Dividend Allocations',
-    description: 'Monthly dividend amounts distributed across tickets after each auction.',
-  },
-  {
-    key: 'prizes',
-    label: 'Prize Payments',
-    description: 'Winning prize approvals and disbursements paid out to auction winners.',
-  },
-  {
-    key: 'payment_mode_summary',
-    label: 'Cash / UPI / Bank Summary',
-    description: 'Totals grouped by payment method for quick daily and monthly reconciliation.',
-  },
+  { key: 'collections' },
+  { key: 'refunds' },
+  { key: 'dues' },
+  { key: 'auctions' },
+  { key: 'dividends' },
+  { key: 'prizes' },
+  { key: 'payment_mode_summary' },
 ];
 
 export default function ReportsSection() {
+  const { t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeReport = searchParams.get('report') || '';
 
@@ -103,7 +77,7 @@ export default function ReportsSection() {
         setRecordsData(overlaid);
         setCacheInfo({ fromCache, cachedAt });
       })
-      .catch((err) => setError(err.message || 'Failed to load report records'))
+      .catch((err) => setError(err.message || t('reports.loadFailed')))
       .finally(() => setRecordsLoading(false));
   }, [activeReport, queryStr, reportParams.page, reportParams.limit, reportParams.setPage]);
 
@@ -139,7 +113,7 @@ export default function ReportsSection() {
       });
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
-        throw new Error(json.message || 'Failed to generate report');
+        throw new Error(json.message || t('reports.generateFailed'));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -162,8 +136,8 @@ export default function ReportsSection() {
   return (
     <SectionCard
       id="section-reports"
-      title="Reports"
-      description="Filter your records, preview detailed report rows, and download spreadsheet-ready CSV reports."
+      title={t('reports.title')}
+      description={t('reports.description')}
       icon={BarChartIcon}
     >
       <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
@@ -181,7 +155,7 @@ export default function ReportsSection() {
           }}
         >
           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text)' }}>
-            Filter Reports (Optional)
+            {t('reports.filterTitle')}
           </span>
           {hasActiveFilters && (
             <button
@@ -189,14 +163,14 @@ export default function ReportsSection() {
               className="btn btn-secondary btn-sm"
               onClick={reportParams.resetAll}
             >
-              Clear Filters
+              {t('reports.clearFilters')}
             </button>
           )}
         </div>
 
         <div className="form-grid form-grid-4">
           <div className="field">
-            <label htmlFor="report-from-date">From Date</label>
+            <label htmlFor="report-from-date">{t('reports.fromDate')}</label>
             <input
               id="report-from-date"
               type="date"
@@ -205,7 +179,7 @@ export default function ReportsSection() {
             />
           </div>
           <div className="field">
-            <label htmlFor="report-to-date">To Date</label>
+            <label htmlFor="report-to-date">{t('reports.toDate')}</label>
             <input
               id="report-to-date"
               type="date"
@@ -214,13 +188,13 @@ export default function ReportsSection() {
             />
           </div>
           <div className="field">
-            <label htmlFor="report-group">Chit Group</label>
+            <label htmlFor="report-group">{t('reports.chitGroup')}</label>
             <select
               id="report-group"
               value={filters.group_id}
               onChange={(e) => reportParams.setFilter('group_id', e.target.value)}
             >
-              <option value="">All Groups</option>
+              <option value="">{t('reports.allGroups')}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name} ({g.group_code})
@@ -229,16 +203,16 @@ export default function ReportsSection() {
             </select>
           </div>
           <div className="field">
-            <label htmlFor="report-mode">Payment Mode</label>
+            <label htmlFor="report-mode">{t('reports.paymentMode')}</label>
             <select
               id="report-mode"
               value={filters.payment_mode}
               onChange={(e) => reportParams.setFilter('payment_mode', e.target.value)}
             >
-              <option value="">All Modes</option>
-              <option value="cash">Cash</option>
-              <option value="upi">UPI</option>
-              <option value="bank_transfer">Bank Transfer</option>
+              <option value="">{t('reports.allModes')}</option>
+              <option value="cash">{t('reports.cash')}</option>
+              <option value="upi">{t('reports.upi')}</option>
+              <option value="bank_transfer">{t('reports.bankTransfer')}</option>
             </select>
           </div>
         </div>
@@ -251,8 +225,8 @@ export default function ReportsSection() {
           return (
             <div key={r.key} className="report-tile">
               <div>
-                <h4 className="report-tile-title">{r.label}</h4>
-                <p className="report-tile-desc">{r.description}</p>
+                <h4 className="report-tile-title">{t(`reports.types.${r.key}.label`)}</h4>
+                <p className="report-tile-desc">{t(`reports.types.${r.key}.description`)}</p>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
@@ -260,7 +234,7 @@ export default function ReportsSection() {
                   className={`btn btn-sm ${isViewing ? '' : 'btn-secondary'}`}
                   onClick={() => selectReport(isViewing ? '' : r.key)}
                 >
-                  <span>{isViewing ? 'Hide Records' : 'View Records'}</span>
+                  <span>{isViewing ? t('reports.hideRecords') : t('reports.viewRecords')}</span>
                 </button>
                 <button
                   type="button"
@@ -269,7 +243,7 @@ export default function ReportsSection() {
                   disabled={Boolean(downloadingKey)}
                 >
                   <DownloadIcon size={14} />
-                  <span>{isDownloading ? 'Downloading...' : 'Download CSV'}</span>
+                  <span>{isDownloading ? t('reports.downloading') : t('reports.downloadCsv')}</span>
                 </button>
               </div>
             </div>
@@ -281,12 +255,12 @@ export default function ReportsSection() {
         <div className="subsection" style={{ marginTop: 20 }}>
           <div className="subsection-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <div>
-              <h4>{recordsData.title || 'Report Records'}</h4>
-              <p>Detailed records matching your active filters.</p>
+              <h4>{recordsData.title || t('reports.reportRecords')}</h4>
+              <p>{t('reports.reportRecordsDesc')}</p>
             </div>
             <div className="compact-form" style={{ minWidth: 220 }}>
               <input
-                placeholder="Search report records..."
+                placeholder={t('reports.searchPlaceholder')}
                 value={reportParams.searchInput}
                 onChange={(e) => reportParams.setSearchInput(e.target.value)}
               />
@@ -294,14 +268,15 @@ export default function ReportsSection() {
           </div>
 
           {recordsLoading ? (
-            <div className="empty-state">Loading report records...</div>
+            <div className="empty-state">{t('reports.loadingRecords')}</div>
           ) : recordsData.items.length === 0 ? (
-            <div className="empty-state">No records found for the selected filters.</div>
+            <div className="empty-state">{t('reports.noRecords')}</div>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
+                    <th>{t('common.sno')}</th>
                     {recordsData.columns.map((col) => (
                       <th key={col}>{col}</th>
                     ))}
@@ -310,6 +285,7 @@ export default function ReportsSection() {
                 <tbody>
                   {recordsData.items.map((row, idx) => (
                     <tr key={idx}>
+                      <td>{(recordsData.pagination.page - 1) * recordsData.pagination.limit + idx + 1}</td>
                       {recordsData.columns.map((col) => (
                         <td key={col}>{row[col] ?? '-'}</td>
                       ))}

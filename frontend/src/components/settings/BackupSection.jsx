@@ -5,8 +5,10 @@ import { DatabaseIcon, DownloadIcon, PlusIcon } from '../ThemeIcons';
 import { TrashIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import ConfirmDialog from '../ConfirmDialog';
+import { useLanguage } from '../../context/LanguageContext';
 
 export default function BackupSection() {
+  const { t } = useLanguage();
   const [backups, setBackups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -137,8 +139,8 @@ export default function BackupSection() {
   return (
     <SectionCard
       id="section-backup"
-      title="Backup & Restore"
-      description="Create local backups of your data or restore from a saved backup file."
+      title={t('backup.title')}
+      description={t('backup.description')}
       icon={DatabaseIcon}
       action={
         <button
@@ -148,7 +150,7 @@ export default function BackupSection() {
           disabled={creating}
         >
           <PlusIcon size={15} />
-          <span>{creating ? 'Creating...' : 'Create Backup'}</span>
+          <span>{creating ? t('backup.creating') : t('settings.createBackup')}</span>
         </button>
       }
     >
@@ -157,29 +159,31 @@ export default function BackupSection() {
 
       <div className="subsection">
         <div className="subsection-header">
-          <h4>Backup History</h4>
-          <p>Download a copy of any saved backup file for safekeeping.</p>
+          <h4>{t('backup.historyTitle')}</h4>
+          <p>{t('backup.historyDesc')}</p>
         </div>
 
         {loading ? (
-          <div className="empty-state">Loading backups...</div>
+          <div className="empty-state">{t('backup.loading')}</div>
         ) : backups.length === 0 ? (
-          <div className="empty-state">No backups yet. Click Create Backup above to save your first backup.</div>
+          <div className="empty-state">{t('backup.noBackups')}</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>File</th>
-                  <th>Type</th>
-                  <th>Created</th>
-                  <th>Size</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th>{t('common.sno')}</th>
+                  <th>{t('backup.file')}</th>
+                  <th>{t('backup.type')}</th>
+                  <th>{t('backup.created')}</th>
+                  <th>{t('backup.size')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
-                {backups.map((b) => (
+                {backups.map((b, idx) => (
                   <tr key={b.filename}>
+                    <td>{idx + 1}</td>
                     <td style={{ fontWeight: 500 }}>{b.filename}</td>
                     <td>
                       <span className="badge">{b.label}</span>
@@ -235,21 +239,23 @@ export default function BackupSection() {
 
         {preview && (
           <div className="card card-subtle">
-            <div style={{ fontWeight: 700, marginBottom: 6 }}>Backup Preview</div>
+            <div style={{ fontWeight: 700, marginBottom: 6 }}>{t('backup.preview')}</div>
             <div style={{ fontSize: 13, color: 'var(--color-muted)', marginBottom: 10 }}>
-              Created: {new Date(preview.created_at).toLocaleString()} · Schema Version: {preview.schema_version}
+              {t('backup.created')}: {new Date(preview.created_at).toLocaleString()} · Schema Version: {preview.schema_version}
             </div>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Data Table</th>
-                    <th>Records</th>
+                    <th>{t('common.sno')}</th>
+                    <th>{t('backup.dataTable')}</th>
+                    <th>{t('backup.records')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {Object.entries(preview.tables).map(([table, count]) => (
+                  {Object.entries(preview.tables).map(([table, count], idx) => (
                     <tr key={table}>
+                      <td>{idx + 1}</td>
                       <td>{table}</td>
                       <td>{count}</td>
                     </tr>

@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { MembersIcon, PlusIcon } from '../ThemeIcons';
 import { PencilIcon, TrashIcon, UserCheckIcon, UserXIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
@@ -13,6 +14,7 @@ import { usePaginatedParams } from '../../hooks/usePaginatedParams';
 
 export default function StaffSection() {
   const { user: currentUser } = useAuth();
+  const { t } = useLanguage();
   const {
     page,
     limit,
@@ -105,8 +107,8 @@ export default function StaffSection() {
   return (
     <SectionCard
       id="section-staff"
-      title="Staff Management"
-      description="Create accounts, update roles, and activate or deactivate staff access."
+      title={t('staff.title')}
+      description={t('staff.description')}
       icon={MembersIcon}
       action={
         <button
@@ -115,7 +117,7 @@ export default function StaffSection() {
           onClick={() => setModalStaff(null)}
         >
           <PlusIcon size={15} />
-          <span>Add Staff</span>
+          <span>{t('staff.addStaff')}</span>
         </button>
       }
     >
@@ -125,49 +127,50 @@ export default function StaffSection() {
 
       <div className="list-toolbar compact-form">
         <div className="field list-toolbar-search">
-          <label>Search</label>
+          <label>{t('common.search')}</label>
           <input
-            placeholder="Search name, username, email or phone..."
+            placeholder={t('staff.searchPlaceholder')}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
         </div>
         <div className="field list-toolbar-filter">
-          <label>Role</label>
+          <label>{t('staff.role')}</label>
           <select value={filters.role} onChange={(e) => setFilter('role', e.target.value)}>
-            <option value="">All Roles</option>
-            <option value="owner">Owner</option>
-            <option value="staff">Staff</option>
+            <option value="">{t('staff.allRoles')}</option>
+            <option value="owner">{t('staff.owner')}</option>
+            <option value="staff">{t('staff.staff')}</option>
           </select>
         </div>
         <div className="field list-toolbar-filter">
-          <label>Status</label>
+          <label>{t('common.status')}</label>
           <select value={filters.status} onChange={(e) => setFilter('status', e.target.value)}>
-            <option value="">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
+            <option value="">{t('staff.allStatuses')}</option>
+            <option value="active">{t('common.active')}</option>
+            <option value="inactive">{t('common.inactive')}</option>
           </select>
         </div>
       </div>
 
       {loading ? (
-        <div className="empty-state">Loading staff accounts...</div>
+        <div className="empty-state">{t('staff.loading')}</div>
       ) : users.length === 0 ? (
-        <div className="empty-state">No staff accounts found.</div>
+        <div className="empty-state">{t('staff.noStaff')}</div>
       ) : (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <SortableTh label="Name" column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                <SortableTh label="Username" column="username" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                <SortableTh label="Role" column="role" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                <SortableTh label="Status" column="is_active" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <th>{t('common.sno')}</th>
+                <SortableTh label={t('staff.name')} column="name" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <SortableTh label={t('staff.username')} column="username" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <SortableTh label={t('staff.role')} column="role" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <SortableTh label={t('common.status')} column="is_active" sortBy={sortBy} sortDir={sortDir} onSort={setSort} />
+                <th style={{ textAlign: 'right' }}>{t('common.actions')}</th>
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => {
+              {users.map((u, idx) => {
                 const isSelf = Number(u.id) === Number(currentUser?.id);
                 const isActive = Boolean(Number(u.is_active));
                 const isOwner = u.role === 'owner';
@@ -175,10 +178,11 @@ export default function StaffSection() {
 
                 return (
                   <tr key={u.id}>
+                    <td>{(pagination.page - 1) * pagination.limit + idx + 1}</td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 600 }}>{u.name}</span>
-                        {isSelf && <span className="badge">You</span>}
+                        {isSelf && <span className="badge">{t('staff.you')}</span>}
                       </div>
                     </td>
                     <td>
@@ -186,7 +190,7 @@ export default function StaffSection() {
                     </td>
                     <td>
                       <span className={`badge ${isOwner ? 'badge-owner' : 'badge-staff'}`}>
-                        {isOwner ? 'Owner' : 'Staff'}
+                        {isOwner ? t('staff.owner') : t('staff.staff')}
                       </span>
                     </td>
                     <td>
@@ -194,7 +198,7 @@ export default function StaffSection() {
                         className={`badge badge-with-dot ${isActive ? 'badge-success' : 'badge-neutral'}`}
                       >
                         <span className="badge-dot" aria-hidden="true" />
-                        {isActive ? 'Active' : 'Inactive'}
+                        {isActive ? t('common.active') : t('common.inactive')}
                       </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
@@ -202,7 +206,7 @@ export default function StaffSection() {
                         <button
                           type="button"
                           className="icon-btn"
-                          title="Edit User"
+                          title={t('staff.editUser')}
                           aria-label={`Edit ${u.full_name}`}
                           onClick={() => setModalStaff(u)}
                         >
