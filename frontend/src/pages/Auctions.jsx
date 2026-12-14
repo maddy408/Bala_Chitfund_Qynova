@@ -188,7 +188,9 @@ export default function Auctions() {
             <select value={filters.group_id} onChange={(e) => setFilter('group_id', e.target.value)}>
               <option value="">{t('collections.allGroups')}</option>
               {groups.map((g) => (
-                <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.group_code}){g.status && g.status !== 'active' ? ` — ${g.status}` : ''}
+                </option>
               ))}
             </select>
           </div>
@@ -257,7 +259,17 @@ export default function Auctions() {
                     }}
                   >
                     <td>{(pagination.page - 1) * pagination.limit + idx + 1}</td>
-                    <td>{a.group_name} ({a.group_code})</td>
+                    <td>
+                      {a.group_name} ({a.group_code})
+                      {a.group_status && a.group_status !== 'active' && (
+                        <span
+                          className={`badge ${a.group_status === 'cancelled' ? 'badge-danger' : 'badge-success'}`}
+                          style={{ marginLeft: 6 }}
+                        >
+                          {a.group_status}
+                        </span>
+                      )}
+                    </td>
                     <td>{monthNum}</td>
                     <td>{formatDate(a.auction_date)}</td>
                     <td>{a.auction_type}</td>

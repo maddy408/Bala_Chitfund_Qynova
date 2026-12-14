@@ -89,14 +89,14 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
   }, [selectedTicketNum, availableNumbers]);
 
   const totalMembersCount = useMemo(() => {
-    const ids = new Set(tickets.map((t) => Number(t.member_id)));
+    const ids = new Set(tickets.map((t) => String(t.member_id)));
     return ids.size;
   }, [tickets]);
 
   const ticketCountByMember = useMemo(() => {
     const map = new Map();
     for (const t of tickets) {
-      const mid = Number(t.member_id);
+      const mid = String(t.member_id);
       map.set(mid, (map.get(mid) || 0) + 1);
     }
     return map;
@@ -109,9 +109,9 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
 
   const replaceCandidates = useMemo(() => {
     if (!replaceState) return [];
-    const currentId = Number(replaceState.ticket.member_id);
+    const currentId = String(replaceState.ticket.member_id);
     const list = filterMemberOptions(members, replaceState.search);
-    return list.filter((m) => Number(m.id) !== currentId);
+    return list.filter((m) => String(m.id) !== currentId);
   }, [members, replaceState]);
 
   const filteredTickets = useMemo(() => {
@@ -274,7 +274,7 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
   function handleMemberCreated(newMember) {
     setShowNewMember(false);
     setMembers((prev) => {
-      const exists = prev.some((m) => Number(m.id) === Number(newMember.id));
+      const exists = prev.some((m) => String(m.id) === String(newMember.id));
       return exists ? prev : [newMember, ...prev];
     });
     if (availableNumbers.length > 0) {
@@ -285,7 +285,7 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
   function handleSelectExistingFromDuplicate(existingMember) {
     setShowNewMember(false);
     setMembers((prev) => {
-      const exists = prev.some((m) => Number(m.id) === Number(existingMember.id));
+      const exists = prev.some((m) => String(m.id) === String(existingMember.id));
       return exists ? prev : [existingMember, ...prev];
     });
     if (availableNumbers.length > 0) {
@@ -358,7 +358,7 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
                       </div>
                     ) : (
                       addCandidates.slice(0, 8).map((m) => {
-                        const held = ticketCountByMember.get(Number(m.id)) || 0;
+                        const held = ticketCountByMember.get(String(m.id)) || 0;
                         return (
                           <button
                             key={m.id}

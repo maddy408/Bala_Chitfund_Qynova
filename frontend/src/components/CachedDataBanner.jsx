@@ -17,7 +17,7 @@ export default function CachedDataBanner({ fromCache, cachedAt }) {
   }
 
   return (
-    <div className="banner-warning cache-indicator-banner" role="status">
+    <div className="banner-info cache-indicator-banner" role="status">
       {timeStr ? t('common.cachedBanner', { time: timeStr }) : t('common.cachedBannerUnknown')}
     </div>
   );

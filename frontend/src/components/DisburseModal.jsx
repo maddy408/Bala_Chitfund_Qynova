@@ -56,6 +56,7 @@ export default function DisburseModal({ row, onClose, onSaved }) {
       client_uuid: clientUuidRef.current,
     };
     const meta = {
+      group_id: row.group_id,
       group_name: row.group_name,
       winning_member_name: row.winning_member_name,
     };

@@ -58,8 +58,9 @@ class PaymentService
         }
 
         $group = $this->groups->find((int) $ticket['group_id']);
-        if (!$group || $group['status'] === 'cancelled') {
-            throw new InvalidArgumentException('Cannot record payment for a cancelled chit group');
+        if (!$group || $group['status'] !== 'active') {
+            $statusLabel = $group['status'] ?? 'unknown';
+            throw new InvalidArgumentException("Cannot record payment for a {$statusLabel} chit group");
         }
 
         $member = $this->members->find((int) $ticket['member_id']);
@@ -108,6 +109,7 @@ class PaymentService
         }
 
         Audit::log($userId, 'collect_payment', 'payment', $paymentId, ['amount' => $amount]);
+        (new ChitGroupService())->evaluateCompletion((int) $group['id'], $userId);
 
         return $this->payments->find($paymentId);
     }
@@ -165,8 +167,9 @@ class PaymentService
             }
 
             $group = $this->groups->find((int) $ticket['group_id']);
-            if (!$group || $group['status'] === 'cancelled') {
-                throw new InvalidArgumentException('Cannot record payment for a cancelled chit group.');
+            if (!$group || $group['status'] !== 'active') {
+                $statusLabel = $group['status'] ?? 'unknown';
+                throw new InvalidArgumentException("Cannot record payment for a {$statusLabel} chit group.");
             }
 
             $member = $this->members->find($memberId);
@@ -228,6 +231,13 @@ class PaymentService
                 'installment_id' => (int) $validatedRows[$idx]['installment']['id'],
                 'multi_installment' => $isMulti,
             ]);
+        }
+
+        if ($ticketId !== null) {
+            $t = $this->tickets->find($ticketId);
+            if ($t) {
+                (new ChitGroupService())->evaluateCompletion((int) $t['group_id'], $userId);
+            }
         }
 
         return $this->payments->find($createdIds[0]);
@@ -383,8 +393,9 @@ class PaymentService
             if (!$inst) {
                 throw new InvalidArgumentException('Installment not found');
             }
-            if (($inst['group_status'] ?? '') === 'cancelled') {
-                throw new InvalidArgumentException('Cannot refund an installment belonging to a cancelled chit group');
+            if (($inst['group_status'] ?? '') !== 'active') {
+                $gStatus = $inst['group_status'] ?? 'non-active';
+                throw new InvalidArgumentException("Cannot refund an installment belonging to a {$gStatus} chit group");
             }
             if (round((float) $inst['paid_amount'], 2) <= 0) {
                 throw new InvalidArgumentException('This installment has no paid amount to refund');

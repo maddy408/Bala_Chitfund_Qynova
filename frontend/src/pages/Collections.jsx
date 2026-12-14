@@ -5,18 +5,14 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import {
-  subscribeOutboxState,
-  retryOutboxEntry,
-  discardOutboxEntry,
-  syncOutbox,
   isOfflineId,
   queuePaymentReverse,
 } from '../offline/sync';
 import {
+  applyOutboxToDueInstallments,
   applyOutboxToInstallments,
   applyOutboxToPayments,
   getActiveOutboxEntries,
-  isRefundEntry,
 } from '../offline/overlay';
 import { applyOutboxToGroupOptions } from '../offline/moduleOverlays';
 import PaymentModal from '../components/PaymentModal';
@@ -157,19 +153,22 @@ export default function Collections() {
   const [lastReceipt, setLastReceipt] = useState(null);
   const [lastRefund, setLastRefund] = useState(null);
   const [whatsAppCtx, setWhatsAppCtx] = useState(null);
-  const [outbox, setOutbox] = useState({ entries: [], pendingCount: 0, failedCount: 0 });
-  const [retryAmounts, setRetryAmounts] = useState({});
-  const [syncError, setSyncError] = useState('');
   const [confirmAction, setConfirmAction] = useState(null);
 
   const dueQueryStr = dueParams.buildQuery();
   const payQueryStr = payParams.buildQuery();
 
-  useEffect(() => {
+  const refreshGroups = useCallback(() => {
     Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
       .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
       .catch(() => { });
   }, []);
+
+  useEffect(() => {
+    refreshGroups();
+    window.addEventListener('chitfund:outbox-synced', refreshGroups);
+    return () => window.removeEventListener('chitfund:outbox-synced', refreshGroups);
+  }, [refreshGroups]);
 
   const loadDue = useCallback(() => {
     setDueLoading(true);
@@ -183,7 +182,19 @@ export default function Collections() {
           return;
         }
         const activeOutbox = await getActiveOutboxEntries();
-        const overlaid = applyOutboxToInstallments(data.items || [], data.summary || null, activeOutbox);
+        const basePagination = data.pagination || { page: dueParams.page, limit: dueParams.limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToDueInstallments(
+          data.items || [],
+          data.summary || null,
+          basePagination,
+          activeOutbox,
+          {
+            month: selectedMonth,
+            groupId: dueParams.filters.group_id,
+            status: dueParams.filters.status,
+            search: dueParams.search,
+          }
+        );
         const filteredItems =
           dueParams.filters.status === 'collected'
             ? overlaid.items.filter((item) => item.is_paid || item.status === 'paid' || item.status === 'partial')
@@ -192,10 +203,27 @@ export default function Collections() {
         if (overlaid.summary) {
           setDueSummary(overlaid.summary);
         }
-        setDuePagination(data.pagination || { page: dueParams.page, limit: dueParams.limit, total_records: 0, total_pages: 0 });
+        setDuePagination(overlaid.pagination || basePagination);
         setDueCache({ fromCache, cachedAt });
       })
-      .catch((err) => setError(err.message))
+      .catch(async (err) => {
+        if (err instanceof ApiError && err.status === 0) {
+          const activeOutbox = await getActiveOutboxEntries();
+          const basePagination = { page: dueParams.page, limit: dueParams.limit, total_records: 0, total_pages: 0 };
+          const baseSummary = { total_due: 0, collected: 0, balance: 0, total_count: 0, paid_count: 0 };
+          const overlaid = applyOutboxToDueInstallments([], baseSummary, basePagination, activeOutbox, {
+            month: selectedMonth,
+            groupId: dueParams.filters.group_id,
+            status: dueParams.filters.status,
+            search: dueParams.search,
+          });
+          setDue(overlaid.items);
+          setDueSummary(overlaid.summary);
+          setDuePagination(overlaid.pagination);
+          return;
+        }
+        setError(err.message);
+      })
       .finally(() => setDueLoading(false));
   }, [selectedMonth, dueQueryStr, dueParams.page, dueParams.limit, dueParams.setPage]);
 
@@ -235,19 +263,16 @@ export default function Collections() {
   useEffect(loadPayments, [loadPayments]);
 
   useEffect(() => {
-    const unsubscribe = subscribeOutboxState(setOutbox);
-    const onSynced = (e) => {
-      const syncedCount = e?.detail?.syncedCount || 0;
+    const onSynced = () => {
       setLastReceipt((prev) => (prev?.queued ? null : prev));
-      if (syncedCount > 0) {
-        setBannerSuccess(`${syncedCount} queued offline payment${syncedCount > 1 ? 's' : ''} synced successfully.`);
-      }
+      setLastRefund((prev) => (prev?.queued ? null : prev));
       loadAll();
     };
     window.addEventListener('chitfund:outbox-synced', onSynced);
+    window.addEventListener('chitfund:outbox-changed', loadAll);
     return () => {
-      unsubscribe();
       window.removeEventListener('chitfund:outbox-synced', onSynced);
+      window.removeEventListener('chitfund:outbox-changed', loadAll);
     };
   }, [loadAll]);
 
@@ -314,32 +339,8 @@ export default function Collections() {
     }
   }
 
-  async function handleRetry(entry) {
-    setSyncError('');
-    try {
-      const customAmount = retryAmounts[entry.uuid];
-      const nextAmt = customAmount !== undefined && customAmount !== String(entry.body.amount)
-        ? customAmount
-        : null;
-      await retryOutboxEntry(entry.uuid, nextAmt);
-      loadAll();
-    } catch (err) {
-      setSyncError(err.message || 'Retry failed');
-    }
-  }
-
-  async function handleDiscard(entry) {
-    setConfirmAction({ type: 'discard_outbox', entry });
-  }
-
   async function executeConfirm(reason) {
     if (!confirmAction) return;
-    if (confirmAction.type === 'discard_outbox') {
-      await discardOutboxEntry(confirmAction.entry.uuid);
-      setBannerSuccess('Discarded failed offline queue item.');
-      setConfirmAction(null);
-      return;
-    }
     if (confirmAction.type === 'reverse_payment') {
       const p = confirmAction.payment;
       const offlineOnly = isOfflineId(p.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
@@ -385,7 +386,10 @@ export default function Collections() {
   const groupOptions = useMemo(
     () => [
       { value: '', label: 'All Groups' },
-      ...groups.map((g) => ({ value: String(g.id), label: `${g.name} (${g.group_code})` })),
+      ...groups.map((g) => ({
+        value: String(g.id),
+        label: `${g.name} (${g.group_code})${g.status && g.status !== 'active' ? ` — ${g.status}` : ''}`,
+      })),
     ],
     [groups]
   );
@@ -485,8 +489,8 @@ export default function Collections() {
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
       {lastReceipt && lastReceipt.queued && (
-        <div className="banner-warning">
-          You&apos;re offline — payment of {formatCurrency(lastReceipt.amount)} has been queued and will sync automatically once you&apos;re back online.{' '}
+        <div className="banner-success">
+          Payment of {formatCurrency(lastReceipt.amount)} saved offline and queued for sync.{' '}
           {lastReceipt.offline_uuid && (
             <Link to={`/offline-receipts/${lastReceipt.offline_uuid}`} target="_blank">
               View / Print Provisional Receipt
@@ -501,8 +505,8 @@ export default function Collections() {
         </div>
       )}
       {lastRefund && lastRefund.queued && (
-        <div className="banner-warning">
-          You&apos;re offline — refund of {formatCurrency(lastRefund.amount)} has been queued and will sync automatically once you&apos;re back online.{' '}
+        <div className="banner-success">
+          Refund of {formatCurrency(lastRefund.amount)} saved offline and queued for sync.{' '}
           {lastRefund.offline_uuid && (
             <Link to={`/offline-receipts/${lastRefund.offline_uuid}`} target="_blank">
               View / Print Provisional Receipt
@@ -514,123 +518,6 @@ export default function Collections() {
         <div className="banner-success">
           Refund of {formatCurrency(lastRefund.amount)} ({lastRefund.receipt_number}) recorded successfully.{' '}
           <Link to={`/payments/${lastRefund.id}/receipt`} target="_blank">View / Print Refund Receipt</Link>
-        </div>
-      )}
-
-      {outbox.entries.length > 0 && (
-        <div className="card card-section" style={{ borderColor: outbox.failedCount > 0 ? 'var(--color-danger)' : 'var(--color-warning)' }}>
-          <div className="card-header-bar">
-            <h3 style={{ margin: 0 }}>
-              Offline Sync Queue ({outbox.pendingCount} pending, {outbox.failedCount} failed)
-            </h3>
-            {outbox.pendingCount > 0 && navigator.onLine && (
-              <button className="btn btn-secondary btn-sm" onClick={() => syncOutbox()}>
-                Sync Pending Now
-              </button>
-            )}
-          </div>
-          <div className="card-section-body">
-            {syncError && <div className="banner-error">{syncError}</div>}
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t('common.sno')}</th>
-                    <th>Status</th>
-                    <th>Member / Group</th>
-                    <th>Amount (₹)</th>
-                    <th>Mode / Date</th>
-                    <th>Details / Reason</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {outbox.entries.map((entry, idx) => {
-                    const isFailed = entry.status === 'failed';
-                    const isPay = !entry.kind || entry.kind === 'collection' || entry.kind === 'refund';
-                    const displayAmt = retryAmounts[entry.uuid] ?? String(entry.body?.amount ?? '');
-                    const kindLabel =
-                      entry.kind === 'member'
-                        ? 'New Customer'
-                        : entry.kind === 'member_update'
-                          ? 'Edit Customer'
-                          : entry.kind === 'member_activate'
-                            ? 'Activate Customer'
-                            : entry.kind === 'member_deactivate'
-                              ? 'Deactivate Customer'
-                              : entry.kind === 'member_delete'
-                                ? 'Delete Customer'
-                                : entry.kind === 'ticket_allocate' || entry.kind === 'ticket_allocate_bulk'
-                                  ? 'Allocate Ticket'
-                                  : isRefundEntry(entry)
-                                    ? 'Refund'
-                                    : 'Collection';
-                    return (
-                      <tr key={entry.uuid} className={isFailed ? 'row-danger' : 'row-warning'}>
-                        <td>{idx + 1}</td>
-                        <td>
-                          <span className={`badge ${isFailed ? 'badge-danger' : 'badge-warning'}`}>
-                            {isFailed ? 'Failed / Needs Attention' : 'Pending Sync'}
-                          </span>
-                        </td>
-                        <td>
-                          <strong>{kindLabel}</strong> ·{' '}
-                          {entry.meta?.member_name || entry.meta?.name || entry.body?.name || (entry.body?.installment_id ? `Installment #${entry.body.installment_id}` : 'Record')}
-                          {entry.meta?.group_name ? ` · ${entry.meta.group_name}${entry.meta?.ticket_number ? ` #${entry.meta.ticket_number}` : ''}` : ''}
-                        </td>
-                        <td>
-                          {!isPay ? (
-                            '—'
-                          ) : isFailed ? (
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0.01"
-                              style={{ width: 110, padding: '6px 8px' }}
-                              value={displayAmt}
-                              onChange={(e) => setRetryAmounts((m) => ({ ...m, [entry.uuid]: e.target.value }))}
-                              aria-label="Adjusted retry amount"
-                            />
-                          ) : (
-                            formatCurrency(entry.body.amount)
-                          )}
-                        </td>
-                        <td>{isPay ? `${formatModeLabel(entry.body.payment_mode)} · ${formatDate(entry.body.payment_date)}` : formatDate(entry.created_at?.slice(0, 10))}</td>
-                        <td style={{ fontSize: 13 }}>
-                          {isFailed ? (
-                            <span style={{ color: 'var(--color-danger)' }}>
-                              {entry.error_message || 'Rejected by server'} (HTTP {entry.error_status})
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--color-muted)' }}>
-                              {entry.error_message ? `Waiting (${entry.error_message})` : 'Queued locally'}
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          {isPay && (
-                            <Link to={`/offline-receipts/${entry.uuid}`} target="_blank" style={{ marginRight: 8 }}>
-                              Receipt
-                            </Link>
-                          )}
-                          {isFailed && (
-                            <>
-                              <button className="btn btn-sm" style={{ marginRight: 6 }} onClick={() => handleRetry(entry)}>
-                                Retry
-                              </button>
-                              <button className="btn btn-secondary btn-sm" onClick={() => handleDiscard(entry)}>
-                                Discard
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </div>
       )}
 
@@ -1295,29 +1182,13 @@ export default function Collections() {
 
       {confirmAction && (
         <ConfirmDialog
-          title={
-            confirmAction.type === 'discard_outbox'
-              ? 'Discard Offline Transaction'
-              : 'Reverse Payment'
-          }
-          message={
-            confirmAction.type === 'discard_outbox'
-              ? `Discard failed offline transaction (${confirmAction.entry.meta?.member_name ||
-              `Installment #${confirmAction.entry.body.installment_id}`
-              }, ${formatCurrency(confirmAction.entry.body.amount)}) from the local queue? It will not be sent to the server.`
-              : `Reverse payment ${confirmAction.payment.receipt_number ||
-              `#${confirmAction.payment.id}`
-              } for ${confirmAction.payment.member_name} (${formatCurrency(
-                confirmAction.payment.amount
-              )})? This marks the receipt cancelled and restores the installment balance.`
-          }
-          confirmLabel={
-            confirmAction.type === 'discard_outbox'
-              ? 'Discard'
-              : 'Reverse Payment'
-          }
-          showReason={confirmAction.type === 'reverse_payment'}
-          requireReason={confirmAction.type === 'reverse_payment'}
+          title="Reverse Payment"
+          message={`Reverse payment ${confirmAction.payment.receipt_number || `#${confirmAction.payment.id}`} for ${confirmAction.payment.member_name} (${formatCurrency(
+            confirmAction.payment.amount
+          )})? This marks the receipt cancelled and restores the installment balance.`}
+          confirmLabel="Reverse Payment"
+          showReason
+          requireReason
           onConfirm={executeConfirm}
           onClose={() => setConfirmAction(null)}
         />

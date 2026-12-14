@@ -228,8 +228,22 @@ class ChitGroupService
             throw new InvalidArgumentException("Only active chit groups can be edited (current status: {$group['status']}).");
         }
 
+        if (array_key_exists('status', $data) && $data['status'] !== null && $data['status'] !== '' && $data['status'] !== $group['status']) {
+            throw new InvalidArgumentException('Group status cannot be changed manually. Completed status is managed automatically.');
+        }
+        unset($data['status']);
+
         if (isset($data['chit_value']) && (float) $data['chit_value'] <= 0) {
             throw new InvalidArgumentException('Chit value must be greater than zero');
+        }
+        if (
+            array_key_exists('chit_value', $data)
+            && $data['chit_value'] !== null
+            && $data['chit_value'] !== ''
+            && round((float) $data['chit_value'], 2) !== round((float) $group['chit_value'], 2)
+            && $this->groups->hasRecordedPayments($id)
+        ) {
+            throw new InvalidArgumentException('Chit value is locked and cannot be edited once a payment has been recorded for this group.');
         }
         if (isset($data['ticket_count']) && (int) $data['ticket_count'] < 1) {
             throw new InvalidArgumentException('Ticket count must be at least 1');
@@ -334,7 +348,20 @@ class ChitGroupService
             'winner_extra_effective_date' => $data['winner_extra_effective_date'] ?? null,
             'schedule_resynced' => $scheduleChanged ? true : null,
         ], fn ($v) => $v !== null));
+
+        $this->evaluateCompletion($id, $userId);
         return $this->groups->find($id);
+    }
+
+    public function evaluateCompletion(int $groupId, ?int $userId = null): bool
+    {
+        $completed = $this->groups->evaluateCompletion(Database::connection(), $groupId);
+        if ($completed) {
+            Audit::log($userId, 'auto_complete', 'chit_group', $groupId, [
+                'reason' => 'All auctions, scheduled installments, and financial obligations completed',
+            ]);
+        }
+        return $completed;
     }
 
     public function delete(int $id, ?int $userId, string $reason = ''): void

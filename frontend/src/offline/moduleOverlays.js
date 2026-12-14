@@ -12,6 +12,7 @@ function buildGroupOutboxState(entries) {
   const extraTicketsByGroup = new Map();
   const deletedTicketIds = new Set();
   const replacedTickets = new Map(); // ticketId -> { member_id, member_name, member_phone, member_code }
+  const groupsWithPayments = new Set();
 
   for (const entry of entries || []) {
     if (entry.kind === 'group') {
@@ -49,6 +50,9 @@ function buildGroupOutboxState(entries) {
           member_code: entry.meta?.new_member_code || '',
         });
       }
+    } else if (entry.kind === 'collection' || entry.kind === 'prize_disburse') {
+      const gid = String(entry.meta?.group_id || '');
+      if (gid) groupsWithPayments.add(gid);
     }
   }
 
@@ -60,6 +64,7 @@ function buildGroupOutboxState(entries) {
     extraTicketsByGroup,
     deletedTicketIds,
     replacedTickets,
+    groupsWithPayments,
   };
 }
 
@@ -86,7 +91,10 @@ function buildProvisionalGroup(entry, state) {
     status,
     allocated_tickets: allocated,
     completed_auctions_count: 0,
+    next_auction_number: 1,
     active_payments_count: 0,
+    recorded_payments_count: state.groupsWithPayments.has(id) ? 1 : 0,
+    is_chit_value_locked: state.groupsWithPayments.has(id),
     can_delete: true,
     has_pending_sync: true,
     created_at: entry.created_at,
@@ -102,11 +110,18 @@ export function applyOutboxToGroup(group, entries) {
   const status = state.statuses.get(id) || group.status;
   const deltaTickets = state.extraTicketsByGroup.get(id) || 0;
   const allocated = Math.max(0, Number(group.allocated_tickets || 0) + deltaTickets);
+  const isChitValueLocked = Boolean(
+    group.is_chit_value_locked ||
+      Number(group.recorded_payments_count || 0) > 0 ||
+      Number(group.active_payments_count || 0) > 0 ||
+      state.groupsWithPayments.has(id)
+  );
   return {
     ...group,
     ...(upd || {}),
     status,
     allocated_tickets: allocated,
+    is_chit_value_locked: isChitValueLocked,
     has_pending_sync: Boolean(group.has_pending_sync || upd || state.statuses.has(id) || deltaTickets !== 0),
   };
 }
@@ -172,16 +187,18 @@ export function applyOutboxToGroupOptions(options, entries) {
   if (!entries || entries.length === 0) return options || [];
   const state = buildGroupOutboxState(entries);
   const result = [];
+  const seenIds = new Set();
   for (const raw of options || []) {
     const upd = applyOutboxToGroup(raw, entries);
     if (!upd) continue;
+    seenIds.add(String(upd.id));
     result.push(upd);
   }
   for (const entry of state.createEntries) {
     const prov = buildProvisionalGroup(entry, state);
-    if (!state.deletedIds.has(String(prov.id))) {
-      result.unshift(prov);
-    }
+    if (state.deletedIds.has(String(prov.id))) continue;
+    if (seenIds.has(String(prov.id))) continue;
+    result.unshift(prov);
   }
   return result;
 }

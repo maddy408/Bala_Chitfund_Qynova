@@ -12,7 +12,9 @@ class DashboardService
 
         $groups = $pdo->query(
             "SELECT COUNT(*) AS total,
-                    SUM(status = 'active') AS active,
+                    SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+                    SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+                    SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
                     COALESCE(SUM(CASE WHEN status != 'cancelled' THEN chit_value ELSE 0 END), 0) AS total_chit_amount
              FROM chit_groups"
         )->fetch();
@@ -95,7 +97,12 @@ class DashboardService
             'distributed_amount' => round((float) $distributed['total'], 2),
             'collected_amount' => round((float) $totalCollected['total'], 2),
             'pending_amount' => $pendingAmount,
-            'groups' => ['total' => (int) $groups['total'], 'active' => (int) $groups['active']],
+            'groups' => [
+                'total' => (int) $groups['total'],
+                'active' => (int) $groups['active'],
+                'completed' => (int) ($groups['completed'] ?? 0),
+                'cancelled' => (int) ($groups['cancelled'] ?? 0),
+            ],
             'members' => ['total' => (int) $members['total']],
             'tickets' => [
                 'total' => (int) $tickets['total'],

@@ -51,6 +51,8 @@ function toProvisionalPayment(entry) {
     refund_of_payment_id: entry.body?.payment_id ?? null,
     refund_of_receipt_number: meta.refund_of_receipt_number ?? null,
     amount: Number(entry.body?.amount || 0),
+    refundable_amount: isRefund ? 0 : Number(entry.body?.amount || 0),
+    refunded_amount: 0,
     payment_mode: entry.body?.payment_mode || 'cash',
     transaction_reference: entry.body?.transaction_reference || '',
     payment_date: entry.body?.payment_date || new Date().toISOString().slice(0, 10),
@@ -198,13 +200,24 @@ export function applyOutboxToPayments(items, pagination, entries, filters = {}, 
     if (cUuid && existingUuids.has(cUuid)) continue;
     const p = toProvisionalPayment(entry);
     if (p.payment_type === 'refund' && p.refund_of_payment_id) {
+      const origKey = String(p.refund_of_payment_id);
       pendingRefundByOrig.set(
-        Number(p.refund_of_payment_id),
-        round2((pendingRefundByOrig.get(Number(p.refund_of_payment_id)) || 0) + p.amount)
+        origKey,
+        round2((pendingRefundByOrig.get(origKey) || 0) + p.amount)
       );
     }
     if (matchesPaymentFilters(p, filters, search)) {
       provisional.push(p);
+    }
+  }
+
+  for (const p of provisional) {
+    if (p.payment_type !== 'collection') continue;
+    const extraRef = pendingRefundByOrig.get(String(p.id)) || 0;
+    if (extraRef > 0) {
+      const totalRef = round2(extraRef);
+      p.refunded_amount = totalRef;
+      p.refundable_amount = Math.max(0, round2(p.amount - totalRef));
     }
   }
 
@@ -235,7 +248,7 @@ export function applyOutboxToPayments(items, pagination, entries, filters = {}, 
         has_pending_sync: true,
       };
     }
-    const extraRefund = pendingRefundByOrig.get(Number(row.id)) || 0;
+    const extraRefund = pendingRefundByOrig.get(String(row.id)) || 0;
     if (extraRefund > 0) {
       const amt = round2(row.amount);
       const totalRefunded = round2(Number(row.refunded_amount || 0) + extraRefund);
@@ -267,8 +280,65 @@ export function applyOutboxToPayments(items, pagination, entries, filters = {}, 
 
 function extractOfflineTicketsForMember(memberId, entries) {
   const tickets = [];
+  const deletedGroupIds = new Set();
+  const deletedTicketIds = new Set();
+  for (const e of entries || []) {
+    if (e.kind === 'group_delete' && e.meta?.group_id) deletedGroupIds.add(String(e.meta.group_id));
+    if (e.kind === 'ticket_delete' && e.meta?.ticket_id) deletedTicketIds.add(String(e.meta.ticket_id));
+  }
+
   for (const entry of entries || []) {
-    if (entry.kind === 'ticket_allocate' && String(entry.body?.member_id || '') === String(memberId)) {
+    if (entry.kind === 'group' && Array.isArray(entry.body?.assignments)) {
+      const groupId = `offline-group-${entry.uuid}`;
+      if (deletedGroupIds.has(groupId)) continue;
+      const b = entry.body;
+      const duration = Number(b.duration_months || 0);
+      const monthly = Number(b.monthly_installment || 0);
+      const totalDue = round2(duration * monthly);
+      const startDate = b.start_date || new Date().toISOString().slice(0, 10);
+      for (const a of b.assignments) {
+        if (String(a.member_id || '') !== String(memberId)) continue;
+        const tNum = a.ticket_number || 'Pending';
+        const ticketId = `offline-ticket-grp-${entry.uuid}-${tNum}`;
+        if (deletedTicketIds.has(ticketId)) continue;
+        const installments = [];
+        for (let i = 1; i <= duration; i++) {
+          const d = new Date(startDate);
+          if (!Number.isNaN(d.getTime())) {
+            d.setMonth(d.getMonth() + (i - 1));
+          }
+          const dueDate = Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10);
+          installments.push({
+            id: `offline-inst-grp-${entry.uuid}-${tNum}-${i}`,
+            group_ticket_id: ticketId,
+            installment_number: i,
+            due_date: dueDate,
+            due_amount: monthly,
+            paid_amount: 0,
+            status: 'pending',
+            is_offline: true,
+          });
+        }
+        tickets.push({
+          id: ticketId,
+          is_offline: true,
+          offline_uuid: entry.uuid,
+          group_id: groupId,
+          group_name: b.name || 'Offline Group',
+          group_code: 'PENDING',
+          ticket_number: tNum,
+          chit_value: Number(b.chit_value || 0),
+          monthly_installment: monthly,
+          winner_extra_monthly_amount: Number(b.winner_extra_monthly_amount || 0),
+          status: 'active',
+          total_due: totalDue,
+          total_paid: 0,
+          balance_due: totalDue,
+          allocated_at: entry.created_at?.slice(0, 10),
+          installments,
+        });
+      }
+    } else if (entry.kind === 'ticket_allocate' && String(entry.body?.member_id || '') === String(memberId)) {
       const m = entry.meta || {};
       const duration = Number(m.duration_months || 0);
       const monthly = Number(m.monthly_installment || 0);
@@ -458,9 +528,10 @@ export function applyOutboxToInstallmentHistory(data, installmentId, entries) {
     if (p.payment_type === 'refund') {
       addedRefunded = round2(addedRefunded + p.amount);
       if (p.refund_of_payment_id) {
+        const origKey = String(p.refund_of_payment_id);
         pendingRefundByOrig.set(
-          Number(p.refund_of_payment_id),
-          round2((pendingRefundByOrig.get(Number(p.refund_of_payment_id)) || 0) + p.amount)
+          origKey,
+          round2((pendingRefundByOrig.get(origKey) || 0) + p.amount)
         );
       }
     } else {
@@ -471,15 +542,16 @@ export function applyOutboxToInstallmentHistory(data, installmentId, entries) {
 
   const nextTransactions = [
     ...provisional.reverse(),
-    ...(data.transactions || []).map((tx) => {
-      const extraRef = pendingRefundByOrig.get(Number(tx.id)) || 0;
-      if (extraRef <= 0) return tx;
-      return {
-        ...tx,
-        refundable_amount: Math.max(0, round2(Number(tx.refundable_amount || 0) - extraRef)),
-      };
-    }),
-  ];
+    ...(data.transactions || []),
+  ].map((tx) => {
+    const extraRef = pendingRefundByOrig.get(String(tx.id)) || 0;
+    if (extraRef <= 0) return tx;
+    const baseRef = Number(tx.refundable_amount ?? tx.amount ?? 0);
+    return {
+      ...tx,
+      refundable_amount: Math.max(0, round2(baseRef - extraRef)),
+    };
+  });
 
   const prevSum = data.summary || {};
   const due = Number(prevSum.due_amount || 0);
@@ -674,10 +746,17 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
 
 function buildMemberOutboxState(entries) {
   const deletedIds = new Set();
+  const deletedGroupIds = new Set();
   const updates = new Map();
   const statuses = new Map();
   const offlineTicketsByMember = new Map();
   const createEntries = [];
+
+  for (const e of entries || []) {
+    if (e.kind === 'group_delete' && e.meta?.group_id) {
+      deletedGroupIds.add(String(e.meta.group_id));
+    }
+  }
 
   for (const entry of entries || []) {
     if (entry.kind === 'member' || entry.endpoint === '/members') {
@@ -694,6 +773,12 @@ function buildMemberOutboxState(entries) {
     } else if (entry.kind === 'member_delete') {
       const mid = String(entry.meta?.member_id || '');
       if (mid) deletedIds.add(mid);
+    } else if (entry.kind === 'group' && Array.isArray(entry.body?.assignments)) {
+      if (deletedGroupIds.has(`offline-group-${entry.uuid}`)) continue;
+      for (const a of entry.body.assignments) {
+        const mid = String(a.member_id || '');
+        if (mid) offlineTicketsByMember.set(mid, (offlineTicketsByMember.get(mid) || 0) + 1);
+      }
     } else if (entry.kind === 'ticket_allocate') {
       const mid = String(entry.body?.member_id || '');
       if (mid) offlineTicketsByMember.set(mid, (offlineTicketsByMember.get(mid) || 0) + 1);
@@ -780,7 +865,7 @@ export function applyOutboxToMember(member, entries) {
   const upd = state.updates.get(id);
   const hasStatus = state.statuses.has(id);
   const extraTickets = state.offlineTicketsByMember.get(id) || 0;
-  const nextActive = hasStatus ? state.statuses.get(id) : Number(member.is_active);
+  const nextActive = hasStatus ? state.statuses.get(id) : Number(member.is_active ?? 1);
   const totalActiveTickets = Number(member.active_tickets_count || 0) + extraTickets;
 
   return {
@@ -868,19 +953,23 @@ export function applyOutboxToMemberOptions(options, entries) {
   if (!entries || entries.length === 0) return options || [];
   const state = buildMemberOutboxState(entries);
   const result = [];
+  const seenIds = new Set();
   const seenPhones = new Set();
 
   for (const raw of options || []) {
     const updated = applyOutboxToMember(raw, entries);
-    if (!updated || !Number(updated.is_active)) continue;
-    seenPhones.add(String(updated.phone || '').trim());
+    if (!updated || !Number(updated.is_active ?? 1)) continue;
+    seenIds.add(String(updated.id));
+    const phone = String(updated.phone || '').trim();
+    if (phone) seenPhones.add(phone);
     result.push(updated);
   }
 
   for (const entry of state.createEntries) {
     const prov = buildProvisionalMember(entry, state);
     if (state.deletedIds.has(String(prov.id))) continue;
-    if (!Number(prov.is_active)) continue;
+    if (!Number(prov.is_active ?? 1)) continue;
+    if (seenIds.has(String(prov.id))) continue;
     if (prov.phone && seenPhones.has(prov.phone)) continue;
     result.unshift(prov);
   }
@@ -909,7 +998,7 @@ export function applyOutboxToGroupTickets(items, pagination, groupId, entries, m
         id: `offline-ticket-${entry.uuid}`,
         is_offline: true,
         offline_uuid: entry.uuid,
-        group_id: Number(groupId),
+        group_id: typeof groupId === 'string' && groupId.startsWith('offline-') ? groupId : Number(groupId),
         ticket_number: entry.body?.ticket_number || entry.meta?.ticket_number || 'Pending',
         member_id: entry.body?.member_id,
         member_name: mem?.name || entry.meta?.member_name || 'Member',
@@ -928,7 +1017,7 @@ export function applyOutboxToGroupTickets(items, pagination, groupId, entries, m
           id: `offline-ticket-${entry.uuid}-${a.ticket_number}`,
           is_offline: true,
           offline_uuid: entry.uuid,
-          group_id: Number(groupId),
+          group_id: typeof groupId === 'string' && groupId.startsWith('offline-') ? groupId : Number(groupId),
           ticket_number: a.ticket_number,
           member_id: a.member_id,
           member_name: mem?.name || 'Member',
@@ -956,5 +1045,199 @@ export function applyOutboxToGroupTickets(items, pagination, groupId, entries, m
       total_records: nextTotal,
       total_pages: Math.max(1, Math.ceil(nextTotal / limit)),
     },
+  };
+}
+
+export function applyOutboxToDueInstallments(items, summary, pagination, entries, opts = {}) {
+  if (!entries || entries.length === 0) {
+    return { items, summary, pagination };
+  }
+  const { month = '', groupId = '', status = '', search = '' } = opts;
+  const memberState = buildMemberOutboxState(entries);
+  const memberById = new Map();
+  for (const entry of memberState.createEntries) {
+    const prov = buildProvisionalMember(entry, memberState);
+    memberById.set(String(prov.id), prov);
+  }
+
+  const deletedGroupIds = new Set();
+  const deletedTicketIds = new Set();
+  for (const e of entries) {
+    if (e.kind === 'group_delete' && e.meta?.group_id) deletedGroupIds.add(String(e.meta.group_id));
+    if (e.kind === 'ticket_delete' && e.meta?.ticket_id) deletedTicketIds.add(String(e.meta.ticket_id));
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const q = String(search || '').trim().toLowerCase();
+  const existingIds = new Set((items || []).map((i) => String(i.id)));
+  const extraItems = [];
+
+  const pushIfMatchingMonth = ({
+    instId,
+    ticketId,
+    groupIdVal,
+    groupName,
+    groupCode,
+    memberId,
+    memberName,
+    memberPhone,
+    memberCode,
+    ticketNumber,
+    duration,
+    monthly,
+    startDate,
+  }) => {
+    if (groupId && String(groupIdVal || '') !== String(groupId)) return;
+    for (let i = 1; i <= duration; i++) {
+      const d = new Date(startDate);
+      if (!Number.isNaN(d.getTime())) d.setMonth(d.getMonth() + (i - 1));
+      const dueDate = Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10);
+      if (month && !String(dueDate).startsWith(month)) continue;
+      const fullInstId = typeof instId === 'function' ? instId(i) : `${instId}-${i}`;
+      if (existingIds.has(String(fullInstId))) continue;
+      const item = {
+        id: fullInstId,
+        is_offline: true,
+        group_ticket_id: ticketId,
+        group_id: groupIdVal,
+        group_name: groupName || 'Group',
+        group_code: groupCode || 'PENDING',
+        member_id: memberId,
+        member_name: memberName || 'Member',
+        member_phone: memberPhone || '',
+        member_code: memberCode || 'PENDING',
+        ticket_number: ticketNumber,
+        installment_number: i,
+        due_date: dueDate,
+        due_amount: monthly,
+        paid_amount: 0,
+        status: dueDate < today ? 'overdue' : 'pending',
+        is_paid: false,
+      };
+      if (q) {
+        const hay = [item.member_name, item.member_phone, item.member_code, item.group_name, item.group_code, item.ticket_number]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      extraItems.push(item);
+    }
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === 'group' && Array.isArray(entry.body?.assignments)) {
+      const gid = `offline-group-${entry.uuid}`;
+      if (deletedGroupIds.has(gid)) continue;
+      const b = entry.body;
+      const mList = entry.meta?.assigned_members || [];
+      const duration = Math.max(1, Number(b.duration_months || 1));
+      const monthly = Number(b.monthly_installment || 0);
+      const startDate = b.start_date || today;
+      for (const a of b.assignments) {
+        const tNum = a.ticket_number || 'Pending';
+        const ticketId = `offline-ticket-grp-${entry.uuid}-${tNum}`;
+        if (deletedTicketIds.has(ticketId)) continue;
+        const mOff = memberById.get(String(a.member_id || ''));
+        const mInfo = mList.find((x) => String(x.id) === String(a.member_id));
+        pushIfMatchingMonth({
+          instId: (i) => `offline-inst-grp-${entry.uuid}-${tNum}-${i}`,
+          ticketId,
+          groupIdVal: gid,
+          groupName: b.name || 'Offline Group',
+          groupCode: 'PENDING',
+          memberId: a.member_id,
+          memberName: mOff?.name || mInfo?.name || 'Member',
+          memberPhone: mOff?.phone || mInfo?.phone || '',
+          memberCode: mOff?.member_code || mInfo?.member_code || 'PENDING',
+          ticketNumber: tNum,
+          duration,
+          monthly,
+          startDate,
+        });
+      }
+    } else if (entry.kind === 'ticket_allocate') {
+      const m = entry.meta || {};
+      const ticketId = `offline-ticket-${entry.uuid}`;
+      if (deletedTicketIds.has(ticketId) || deletedGroupIds.has(String(m.group_id || ''))) continue;
+      const mOff = memberById.get(String(entry.body?.member_id || ''));
+      pushIfMatchingMonth({
+        instId: (i) => `offline-inst-${entry.uuid}-${i}`,
+        ticketId,
+        groupIdVal: m.group_id ?? null,
+        groupName: m.group_name || `Group #${m.group_id || ''}`,
+        groupCode: m.group_code || 'PENDING',
+        memberId: entry.body?.member_id,
+        memberName: mOff?.name || m.member_name || 'Member',
+        memberPhone: mOff?.phone || m.member_phone || '',
+        memberCode: mOff?.member_code || 'PENDING',
+        ticketNumber: entry.body?.ticket_number || m.ticket_number || 'Pending',
+        duration: Math.max(1, Number(m.duration_months || 1)),
+        monthly: Number(m.monthly_installment || 0),
+        startDate: m.start_date || today,
+      });
+    } else if (entry.kind === 'ticket_allocate_bulk' && Array.isArray(entry.body?.assignments)) {
+      const m = entry.meta || {};
+      if (deletedGroupIds.has(String(m.group_id || ''))) continue;
+      const duration = Math.max(1, Number(m.duration_months || 1));
+      const monthly = Number(m.monthly_installment || 0);
+      const startDate = m.start_date || today;
+      for (const a of entry.body.assignments) {
+        const tNum = a.ticket_number || 'Pending';
+        const ticketId = `offline-ticket-${entry.uuid}-${tNum}`;
+        if (deletedTicketIds.has(ticketId)) continue;
+        const mOff = memberById.get(String(a.member_id || ''));
+        pushIfMatchingMonth({
+          instId: (i) => `offline-inst-${entry.uuid}-${tNum}-${i}`,
+          ticketId,
+          groupIdVal: m.group_id ?? null,
+          groupName: m.group_name || `Group #${m.group_id || ''}`,
+          groupCode: m.group_code || 'PENDING',
+          memberId: a.member_id,
+          memberName: mOff?.name || 'Member',
+          memberPhone: mOff?.phone || '',
+          memberCode: mOff?.member_code || 'PENDING',
+          ticketNumber: tNum,
+          duration,
+          monthly,
+          startDate,
+        });
+      }
+    }
+  }
+
+  const page = Number(pagination?.page || 1);
+  const limit = Number(pagination?.limit || 10);
+  const combinedItems = page === 1 ? [...extraItems.reverse(), ...(items || [])] : (items || []);
+  const extraDueSum = round2(extraItems.reduce((s, i) => s + Number(i.due_amount || 0), 0));
+  const baseSummary = summary
+    ? {
+        ...summary,
+        total_due: round2(Number(summary.total_due || 0) + extraDueSum),
+        balance: Math.max(0, round2(Number(summary.balance || 0) + extraDueSum)),
+        total_count: Number(summary.total_count || 0) + extraItems.length,
+      }
+    : summary;
+
+  const overlaid = applyOutboxToInstallments(combinedItems, baseSummary, entries);
+  const filteredItems = overlaid.items.filter((inst) => {
+    if (!inst.is_offline) return true;
+    if (status === 'unpaid' && (inst.is_paid || inst.status === 'paid')) return false;
+    if (status === 'collected' && !inst.is_paid && inst.status !== 'paid' && inst.status !== 'partial') return false;
+    if (status && status !== 'unpaid' && status !== 'collected' && inst.status !== status) return false;
+    return true;
+  });
+
+  const nextTotal = Math.max(filteredItems.length, Number(pagination?.total_records || 0) + extraItems.length);
+  return {
+    items: filteredItems,
+    summary: overlaid.summary,
+    pagination: pagination
+      ? {
+          ...pagination,
+          total_records: nextTotal,
+          total_pages: nextTotal === 0 ? 0 : Math.max(1, Math.ceil(nextTotal / limit)),
+        }
+      : pagination,
   };
 }

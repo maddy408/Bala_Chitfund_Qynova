@@ -292,7 +292,7 @@ class InstallmentRepository
 
         if ($canDeferJoin) {
             $sql = "SELECT i.id, i.group_ticket_id, i.installment_number, i.due_date, i.due_amount, i.winner_extra_amount, i.paid_amount, i.status,
-                           gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code, g.monthly_installment AS base_monthly_installment,
+                           gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code, g.status AS group_status, g.monthly_installment AS base_monthly_installment,
                            m.id AS member_id, m.name AS member_name, m.member_code, m.phone AS member_phone
                     FROM installments i
                     JOIN (
@@ -309,7 +309,7 @@ class InstallmentRepository
                     ORDER BY $sortExpr $sortDir, i.id $sortDir";
         } else {
             $sql = "SELECT i.id, i.group_ticket_id, i.installment_number, i.due_date, i.due_amount, i.winner_extra_amount, i.paid_amount, i.status,
-                           gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code, g.monthly_installment AS base_monthly_installment,
+                           gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code, g.status AS group_status, g.monthly_installment AS base_monthly_installment,
                            m.id AS member_id, m.name AS member_name, m.member_code, m.phone AS member_phone
                     FROM installments i
                     JOIN group_tickets gt ON gt.id = i.group_ticket_id

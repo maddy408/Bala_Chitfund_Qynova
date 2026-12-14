@@ -49,9 +49,14 @@ export default function ReportsSection() {
   const queryStr = reportParams.buildQuery();
 
   useEffect(() => {
-    Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
-      .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
-      .catch(() => {});
+    const loadGroups = () => {
+      Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
+        .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
+        .catch(() => {});
+    };
+    loadGroups();
+    window.addEventListener('chitfund:outbox-synced', loadGroups);
+    return () => window.removeEventListener('chitfund:outbox-synced', loadGroups);
   }, []);
 
   const loadRecords = useCallback(() => {
@@ -222,7 +227,7 @@ export default function ReportsSection() {
               <option value="">{t('reports.allGroups')}</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} ({g.group_code})
+                  {g.name} ({g.group_code}){g.status && g.status !== 'active' ? ` — ${g.status}` : ''}
                 </option>
               ))}
             </select>

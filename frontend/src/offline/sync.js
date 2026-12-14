@@ -80,7 +80,7 @@ function uuid() {
 
 const countListeners = new Set();
 const stateListeners = new Set();
-let syncing = false;
+let syncingPromise = null;
 
 async function notify() {
   const entries = await outboxAll();
@@ -88,7 +88,7 @@ async function notify() {
   const failedCount = entries.filter((e) => e.status === 'failed').length;
 
   countListeners.forEach((fn) => fn(pendingCount));
-  stateListeners.forEach((fn) => fn({ entries, pendingCount, failedCount }));
+  stateListeners.forEach((fn) => fn({ entries, pendingCount, failedCount, isSyncing: Boolean(syncingPromise) }));
 }
 
 export function subscribePendingCount(fn) {
@@ -537,10 +537,11 @@ async function dispatchEntry(method, endpoint, body) {
 }
 
 export async function syncOutbox() {
-  if (syncing || !navigator.onLine) return;
-  syncing = true;
+  if (!navigator.onLine) return;
+  if (syncingPromise) return syncingPromise;
   let syncedCount = 0;
-  try {
+  syncingPromise = (async () => {
+    try {
     const idMap = await loadIdMap();
     const entries = await outboxAll();
     for (const entry of entries) {
@@ -590,6 +591,9 @@ export async function syncOutbox() {
           await saveIdMap(idMap);
         } else if (entry.kind === 'collection' && result?.id) {
           idMap.payments[`offline-${entry.uuid}`] = Number(result.id);
+          await saveIdMap(idMap);
+        } else if (entry.kind === 'prize_disburse' && result?.id) {
+          idMap.payments[`offline-disb-${entry.uuid}`] = Number(result.id);
           await saveIdMap(idMap);
         } else if (entry.kind === 'auction' && result?.id) {
           idMap.auctions[`offline-auction-${entry.uuid}`] = Number(result.id);
@@ -657,12 +661,15 @@ export async function syncOutbox() {
       }
     }
   } finally {
-    syncing = false;
+    syncingPromise = null;
     await notify();
     if (syncedCount > 0 && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('chitfund:outbox-synced', { detail: { syncedCount } }));
     }
   }
+  })();
+  notify();
+  return syncingPromise;
 }
 
 export async function retryOutboxEntry(entryUuid, updatedAmount = null) {
@@ -694,6 +701,9 @@ export async function retryOutboxEntry(entryUuid, updatedAmount = null) {
 export async function discardOutboxEntry(entryUuid) {
   await outboxRemove(entryUuid);
   await notify();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('chitfund:outbox-changed'));
+  }
 }
 
 if (typeof window !== 'undefined') {

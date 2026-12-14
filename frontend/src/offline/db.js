@@ -71,6 +71,20 @@ export async function cacheGetAllByPrefix(prefix) {
   }
 }
 
+export async function cachePruneByPrefix(prefix, keepKeys = new Set()) {
+  try {
+    const store = await tx('cache', 'readwrite');
+    const rows = await wrapRequest(store.getAll());
+    for (const r of rows || []) {
+      if (typeof r.key === 'string' && r.key.startsWith(prefix) && !keepKeys.has(r.key)) {
+        await wrapRequest(store.delete(r.key));
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export async function cacheClear() {
   try {
     const store = await tx('cache', 'readwrite');

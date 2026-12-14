@@ -75,11 +75,17 @@ export default function PrizePayments() {
 
   const queryStr = buildQuery();
 
-  useEffect(() => {
+  const refreshGroups = useCallback(() => {
     Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
       .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    refreshGroups();
+    window.addEventListener('chitfund:outbox-synced', refreshGroups);
+    return () => window.removeEventListener('chitfund:outbox-synced', refreshGroups);
+  }, [refreshGroups]);
 
   const load = useCallback(() => {
     setLoading(true);

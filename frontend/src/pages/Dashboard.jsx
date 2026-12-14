@@ -111,7 +111,11 @@ export default function Dashboard() {
         <StatCard
           label={t('dashboard.chitGroups')}
           value={summary.groups.total}
-          sub={t('dashboard.chitGroupsSub', { count: summary.groups.active })}
+          sub={
+            summary.groups.completed > 0
+              ? `${t('dashboard.chitGroupsSub', { count: summary.groups.active })} · ${summary.groups.completed} completed`
+              : t('dashboard.chitGroupsSub', { count: summary.groups.active })
+          }
           accent="sky"
           Icon={GroupsIcon}
           to="/groups"

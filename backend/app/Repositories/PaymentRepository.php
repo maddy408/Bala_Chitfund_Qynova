@@ -96,7 +96,7 @@ class PaymentRepository
                            p.amount, {$refundedExpr} AS refunded_amount,
                            p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
                            p.status, p.verification_notes, p.created_at,
-                           m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code
+                           m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status
                     FROM payments p
                     JOIN members m ON m.id = p.member_id
                     LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
@@ -121,7 +121,7 @@ class PaymentRepository
                        p.amount, {$refundedExpr} AS refunded_amount,
                        p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
                        p.status, p.verification_notes, p.created_at,
-                       m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code
+                       m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status
                 FROM payments p
                 JOIN members m ON m.id = p.member_id
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id

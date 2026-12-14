@@ -9,7 +9,8 @@ function parsePath(path) {
 function collectCachedItems(entries, dedupeKey = 'id') {
   const map = new Map();
   let latestCachedAt = null;
-  for (const entry of entries || []) {
+  const ordered = [...(entries || [])].sort((a, b) => (b?.cachedAt || 0) - (a?.cachedAt || 0));
+  for (const entry of ordered) {
     if (entry.cachedAt && (!latestCachedAt || entry.cachedAt > latestCachedAt)) {
       latestCachedAt = entry.cachedAt;
     }
@@ -81,7 +82,22 @@ function round2(n) {
 export async function resolveOfflineGet(path) {
   const { pathname, params } = parsePath(path);
 
-  // 1. /members & /members/{id} & /members/{id}/ledger
+  // 1. /members/options, /members, /members/{id}, /members/{id}/ledger
+  if (pathname === '/members/options') {
+    const rows = await cacheGetAllByPrefix('/members?');
+    const optEntry = await cacheGetEntry('/members/options');
+    const combined = [...(optEntry ? [{ data: optEntry.data, cachedAt: optEntry.cachedAt }] : []), ...rows];
+    if (combined.length === 0) return null;
+    const { items, cachedAt } = collectCachedItems(combined);
+    const search = params.get('search') || '';
+    const filtered = items.filter((m) => {
+      if (!Boolean(Number(m.is_active ?? 1))) return false;
+      return matchesSearch(m, search, ['name', 'phone', 'member_code']);
+    });
+    const sorted = sortItems(filtered, 'name', 'asc');
+    return { data: sorted, cachedAt };
+  }
+
   if (pathname === '/members') {
     const rows = await cacheGetAllByPrefix('/members?');
     const optEntry = await cacheGetEntry('/members/options');
@@ -103,8 +119,12 @@ export async function resolveOfflineGet(path) {
   const memberMatch = pathname.match(/^\/members\/(\d+)$/);
   if (memberMatch) {
     const targetId = memberMatch[1];
-    const rows = await cacheGetAllByPrefix('/members');
-    const { items, cachedAt } = collectCachedItems(rows);
+    const direct = await cacheGetEntry(`/members/${targetId}`);
+    if (direct !== null) return direct;
+    const rows = await cacheGetAllByPrefix('/members?');
+    const optEntry = await cacheGetEntry('/members/options');
+    const combined = [...rows, ...(optEntry ? [{ data: optEntry.data, cachedAt: optEntry.cachedAt }] : [])];
+    const { items, cachedAt } = collectCachedItems(combined);
     const found = items.find((m) => String(m.id) === targetId);
     return found ? { data: found, cachedAt } : null;
   }
@@ -113,35 +133,116 @@ export async function resolveOfflineGet(path) {
   if (ledgerMatch) {
     const targetId = ledgerMatch[1];
     const rows = await cacheGetAllByPrefix(`/members/${targetId}/ledger`);
-    if (rows.length === 0) return null;
-    const base = rows[0].data;
-    let cachedAt = rows[0].cachedAt || null;
-    const payMap = new Map();
-    for (const r of rows) {
-      if (r.cachedAt && (!cachedAt || r.cachedAt > cachedAt)) cachedAt = r.cachedAt;
-      for (const p of r.data?.payments?.items || []) {
-        payMap.set(String(p.id), p);
+    if (rows.length > 0) {
+      const ordered = [...rows].sort((a, b) => (b.cachedAt || 0) - (a.cachedAt || 0));
+      const base = ordered[0].data;
+      const cachedAt = ordered[0].cachedAt || null;
+      const payMap = new Map();
+      for (const r of ordered) {
+        for (const p of r.data?.payments?.items || []) {
+          if (!payMap.has(String(p.id))) payMap.set(String(p.id), p);
+        }
+      }
+      const pType = params.get('payment_type') || '';
+      const pMode = params.get('payment_mode') || '';
+      const search = params.get('search') || '';
+      const filteredPays = Array.from(payMap.values()).filter((p) => {
+        if (pType && p.payment_type !== pType) return false;
+        if (pMode && p.payment_mode !== pMode) return false;
+        return matchesSearch(p, search, ['receipt_number', 'group_name', 'group_code', 'transaction_reference']);
+      });
+      const sorted = sortItems(filteredPays, params.get('sort_by') || 'payment_date', params.get('sort_dir') || 'desc');
+      return {
+        data: {
+          ...base,
+          payments: paginateItems(sorted, params),
+        },
+        cachedAt,
+      };
+    }
+
+    // Fallback synthesis from cached tickets, installments, and payments
+    const ticketRows = await cacheGetAllByPrefix('/groups/');
+    const groupRows = await cacheGetAllByPrefix('/groups?');
+    const groupOpt = await cacheGetEntry('/groups/options');
+    const { items: groupList } = collectCachedItems([...groupRows, ...(groupOpt ? [groupOpt] : [])]);
+    const groupMap = new Map(groupList.map((g) => [String(g.id), g]));
+
+    const memberTickets = [];
+    const seenTicketIds = new Set();
+    let latestCachedAt = null;
+    const instRows = [];
+    for (const r of ticketRows) {
+      if (/^\/groups\/\d+\/tickets/.test(r.key)) {
+        if (r.cachedAt && (!latestCachedAt || r.cachedAt > latestCachedAt)) latestCachedAt = r.cachedAt;
+        const list = Array.isArray(r.data) ? r.data : Array.isArray(r.data?.items) ? r.data.items : [];
+        for (const t of list) {
+          if (String(t.member_id) === targetId && !seenTicketIds.has(String(t.id))) {
+            seenTicketIds.add(String(t.id));
+            memberTickets.push(t);
+          }
+        }
+      } else if (/^\/groups\/\d+\/installments/.test(r.key)) {
+        instRows.push(r);
       }
     }
+    const { items: allInsts } = collectCachedItems(instRows);
+    const enrichedTickets = memberTickets.map((t) => {
+      const grp = groupMap.get(String(t.group_id));
+      const insts = sortItems(
+        allInsts.filter((i) => String(i.group_ticket_id) === String(t.id)),
+        'installment_number',
+        'asc'
+      );
+      const totalDue = round2(insts.reduce((s, i) => s + Number(i.due_amount || 0), 0));
+      const totalPaid = round2(insts.reduce((s, i) => s + Number(i.paid_amount || 0), 0));
+      return {
+        ...t,
+        group_name: t.group_name || grp?.name || '',
+        group_code: t.group_code || grp?.group_code || '',
+        chit_value: t.chit_value ?? grp?.chit_value ?? 0,
+        monthly_installment: t.monthly_installment ?? grp?.monthly_installment ?? 0,
+        total_due: totalDue,
+        total_paid: totalPaid,
+        balance_due: Math.max(0, round2(totalDue - totalPaid)),
+        installments: insts,
+      };
+    });
+
+    const payRows = await cacheGetAllByPrefix('/payments?');
+    if (payRows.length === 0 && enrichedTickets.length === 0) return null;
+    const { items: allPays, cachedAt: payCachedAt } = collectCachedItems(payRows);
+    if (payCachedAt && (!latestCachedAt || payCachedAt > latestCachedAt)) latestCachedAt = payCachedAt;
     const pType = params.get('payment_type') || '';
     const pMode = params.get('payment_mode') || '';
     const search = params.get('search') || '';
-    const filteredPays = Array.from(payMap.values()).filter((p) => {
+    const memberPays = allPays.filter((p) => {
+      if (String(p.member_id || '') !== targetId) return false;
       if (pType && p.payment_type !== pType) return false;
       if (pMode && p.payment_mode !== pMode) return false;
       return matchesSearch(p, search, ['receipt_number', 'group_name', 'group_code', 'transaction_reference']);
     });
-    const sorted = sortItems(filteredPays, params.get('sort_by') || 'payment_date', params.get('sort_dir') || 'desc');
+    const sortedPays = sortItems(memberPays, params.get('sort_by') || 'payment_date', params.get('sort_dir') || 'desc');
     return {
       data: {
-        ...base,
-        payments: paginateItems(sorted, params),
+        tickets: enrichedTickets,
+        payments: paginateItems(sortedPays, params),
       },
-      cachedAt,
+      cachedAt: latestCachedAt,
     };
   }
 
-  // 2. /groups, /groups/{id}, /groups/{id}/tickets, /groups/{id}/installments
+  // 2. /groups/options, /groups, /groups/{id}, /groups/{id}/tickets, /groups/{id}/installments
+  if (pathname === '/groups/options') {
+    const rows = await cacheGetAllByPrefix('/groups?');
+    const optEntry = await cacheGetEntry('/groups/options');
+    const combined = [...(optEntry ? [{ data: optEntry.data, cachedAt: optEntry.cachedAt }] : []), ...rows];
+    if (combined.length === 0) return null;
+    const { items, cachedAt } = collectCachedItems(combined);
+    const sorted = sortItems(items, 'name', 'asc');
+    return { data: sorted, cachedAt };
+  }
+
   if (pathname === '/groups') {
     const rows = await cacheGetAllByPrefix('/groups?');
     const optEntry = await cacheGetEntry('/groups/options');
@@ -161,8 +262,12 @@ export async function resolveOfflineGet(path) {
   const groupMatch = pathname.match(/^\/groups\/(\d+)$/);
   if (groupMatch) {
     const targetId = groupMatch[1];
-    const rows = await cacheGetAllByPrefix('/groups');
-    const { items, cachedAt } = collectCachedItems(rows);
+    const direct = await cacheGetEntry(`/groups/${targetId}`);
+    if (direct !== null) return direct;
+    const rows = await cacheGetAllByPrefix('/groups?');
+    const optEntry = await cacheGetEntry('/groups/options');
+    const combined = [...rows, ...(optEntry ? [{ data: optEntry.data, cachedAt: optEntry.cachedAt }] : [])];
+    const { items, cachedAt } = collectCachedItems(combined);
     const found = items.find((g) => String(g.id) === targetId);
     return found ? { data: found, cachedAt } : null;
   }
@@ -205,11 +310,103 @@ export async function resolveOfflineGet(path) {
     return { data: paginateItems(sorted, params), cachedAt };
   }
 
-  // 3. /installments/due & /installments/{id}/history
+  // 3. /installments/due, /tickets/{id}/installments, /installments/{id}/history
+  const ticketInstMatch = pathname.match(/^\/tickets\/(\d+)\/installments$/);
+  if (ticketInstMatch) {
+    const ticketId = ticketInstMatch[1];
+    const groupRows = (await cacheGetAllByPrefix('/groups/')).filter((r) => /^\/groups\/\d+\/installments/.test(r.key));
+    const dueRows = await cacheGetAllByPrefix('/installments/due');
+    const { items, cachedAt } = collectCachedItems([...groupRows, ...dueRows]);
+    const filtered = items.filter((i) => String(i.group_ticket_id) === ticketId);
+    if (filtered.length === 0) return null;
+    return { data: sortItems(filtered, 'installment_number', 'asc'), cachedAt };
+  }
+
+  const instHistoryMatch = pathname.match(/^\/installments\/(\d+)\/history$/);
+  if (instHistoryMatch) {
+    const instId = instHistoryMatch[1];
+    const direct = await cacheGetEntry(`/installments/${instId}/history`);
+    if (direct !== null) return direct;
+
+    const groupRows = (await cacheGetAllByPrefix('/groups/')).filter((r) => /^\/groups\/\d+\/installments/.test(r.key));
+    const dueRows = await cacheGetAllByPrefix('/installments/due');
+    const { items: allInsts, cachedAt: instCachedAt } = collectCachedItems([...dueRows, ...groupRows]);
+    const inst = allInsts.find((i) => String(i.id) === instId);
+    if (!inst) return null;
+
+    const payRows = await cacheGetAllByPrefix('/payments?');
+    const { items: allPays } = collectCachedItems(payRows);
+    const txs = sortItems(
+      allPays.filter((p) => String(p.installment_id) === instId),
+      'created_at',
+      'desc'
+    ).map((tx) => {
+      const amt = round2(tx.amount || 0);
+      const refAmt = round2(tx.refunded_amount || 0);
+      return {
+        ...tx,
+        refundable_amount:
+          tx.refundable_amount !== undefined
+            ? Number(tx.refundable_amount)
+            : tx.payment_type === 'collection' && tx.status === 'completed'
+              ? Math.max(0, round2(amt - refAmt))
+              : 0,
+      };
+    });
+
+    let totalCollected = 0;
+    let totalRefunded = 0;
+    for (const tx of txs) {
+      if (tx.status === 'completed') {
+        if (tx.payment_type === 'collection') totalCollected = round2(totalCollected + Number(tx.amount || 0));
+        else if (tx.payment_type === 'refund') totalRefunded = round2(totalRefunded + Number(tx.amount || 0));
+      }
+    }
+    const dueAmount = round2(inst.due_amount || 0);
+    const paidAmount = round2(inst.paid_amount || 0);
+    return {
+      data: {
+        installment: inst,
+        summary: {
+          due_amount: dueAmount,
+          total_collected: totalCollected,
+          total_refunded: totalRefunded,
+          net_paid: paidAmount,
+          balance: Math.max(0, round2(dueAmount - paidAmount)),
+        },
+        transactions: txs,
+      },
+      cachedAt: instCachedAt,
+    };
+  }
+
   if (pathname === '/installments/due') {
-    const rows = await cacheGetAllByPrefix('/installments/due');
-    if (rows.length === 0) return null;
-    const { items, cachedAt } = collectCachedItems(rows);
+    const dueRows = await cacheGetAllByPrefix('/installments/due');
+    const groupInstRows = (await cacheGetAllByPrefix('/groups/')).filter((r) => /^\/groups\/\d+\/installments/.test(r.key));
+    if (dueRows.length === 0 && groupInstRows.length === 0) return null;
+
+    const groupListRows = await cacheGetAllByPrefix('/groups?');
+    const groupOpt = await cacheGetEntry('/groups/options');
+    const { items: groupList } = collectCachedItems([...groupListRows, ...(groupOpt ? [groupOpt] : [])]);
+    const groupMap = new Map(groupList.map((g) => [String(g.id), g]));
+
+    const enrichedGroupInstRows = groupInstRows.map((r) => {
+      const m = r.key.match(/^\/groups\/(\d+)\/installments/);
+      const gid = m ? m[1] : null;
+      const grp = gid ? groupMap.get(gid) : null;
+      const list = Array.isArray(r.data) ? r.data : Array.isArray(r.data?.items) ? r.data.items : [];
+      return {
+        ...r,
+        data: list.map((inst) => ({
+          ...inst,
+          group_id: inst.group_id ?? (gid ? Number(gid) : null),
+          group_name: inst.group_name || grp?.name || '',
+          group_code: inst.group_code || grp?.group_code || '',
+        })),
+      };
+    });
+
+    const { items, cachedAt } = collectCachedItems([...dueRows, ...enrichedGroupInstRows]);
     const month = params.get('month') || '';
     const status = params.get('status') || '';
     const groupId = params.get('group_id') || '';
@@ -242,7 +439,17 @@ export async function resolveOfflineGet(path) {
     };
   }
 
-  // 4. /payments
+  // 4. /payments & /payments/{id}/receipt
+  const receiptMatch = pathname.match(/^\/payments\/(\d+)\/receipt$/);
+  if (receiptMatch) {
+    const targetId = receiptMatch[1];
+    const direct = await cacheGetEntry(`/payments/${targetId}/receipt`);
+    if (direct !== null) return direct;
+    const rows = await cacheGetAllByPrefix('/payments?');
+    const { items, cachedAt } = collectCachedItems(rows);
+    const found = items.find((p) => String(p.id) === targetId);
+    return found ? { data: found, cachedAt } : null;
+  }
   if (pathname === '/payments') {
     const rows = await cacheGetAllByPrefix('/payments?');
     if (rows.length === 0) return null;
@@ -287,10 +494,24 @@ export async function resolveOfflineGet(path) {
   const auctionMatch = pathname.match(/^\/auctions\/(\d+)$/);
   if (auctionMatch) {
     const targetId = auctionMatch[1];
+    const direct = await cacheGetEntry(`/auctions/${targetId}`);
+    if (direct !== null) return direct;
     const rows = await cacheGetAllByPrefix('/auctions?');
     const { items, cachedAt } = collectCachedItems(rows);
     const found = items.find((a) => String(a.id) === targetId);
-    return found ? { data: found, cachedAt } : null;
+    if (!found) return null;
+    if (!found.eligible_tickets && found.group_id) {
+      const tRows = await cacheGetAllByPrefix(`/groups/${found.group_id}/tickets`);
+      const { items: tItems } = collectCachedItems(tRows);
+      return {
+        data: {
+          ...found,
+          eligible_tickets: tItems.filter((t) => t.status === 'active'),
+        },
+        cachedAt,
+      };
+    }
+    return { data: found, cachedAt };
   }
 
   const auctionSubMatch = pathname.match(/^\/auctions\/(\d+)\/(bids|dividends)$/);

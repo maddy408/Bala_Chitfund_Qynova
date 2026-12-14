@@ -4,6 +4,7 @@ import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import {
   applyOutboxToGroupTickets,
+  applyOutboxToInstallments,
   applyOutboxToMemberOptions,
   getActiveOutboxEntries,
 } from '../offline/overlay';
@@ -86,7 +87,10 @@ export default function GroupDetail() {
         return;
       }
       setGroup(offGroup);
-      api.get('/members/options').then((m) => setMembers(applyOutboxToMemberOptions(m, activeOutbox))).catch(() => {});
+      api
+        .get('/members/options')
+        .then((m) => setMembers(applyOutboxToMemberOptions(m, activeOutbox)))
+        .catch(() => setMembers(applyOutboxToMemberOptions([], activeOutbox)));
       return;
     }
     Promise.all([api.get(`/groups/${id}`), api.get('/members/options')])
@@ -134,7 +138,7 @@ export default function GroupDetail() {
       .finally(() => setTicketsLoading(false));
   }, [id, ticketQueryStr, ticketParams.page, ticketParams.limit, ticketParams.setPage, members]);
 
-  const loadTicketInstallments = useCallback((ticketId, pageNum, limitNum) => {
+  const loadTicketInstallments = useCallback(async (ticketId, pageNum, limitNum) => {
     if (!ticketId) return;
     if (isOfflineId(ticketId) || isOfflineId(id)) {
       const ticketObj = tickets.find((t) => String(t.id) === String(ticketId));
@@ -165,11 +169,13 @@ export default function GroupDetail() {
           status: 'pending',
         });
       }
-      const totalPages = Math.max(1, Math.ceil(allInsts.length / limitNum));
+      const activeOutbox = await getActiveOutboxEntries();
+      const overlaid = applyOutboxToInstallments(allInsts, null, activeOutbox);
+      const totalPages = Math.max(1, Math.ceil(overlaid.items.length / limitNum));
       const start = (pageNum - 1) * limitNum;
       setInstState({
-        items: allInsts.slice(start, start + limitNum),
-        pagination: { page: pageNum, limit: limitNum, total_records: allInsts.length, total_pages: totalPages },
+        items: overlaid.items.slice(start, start + limitNum),
+        pagination: { page: pageNum, limit: limitNum, total_records: overlaid.items.length, total_pages: totalPages },
         loading: false,
       });
       return;
@@ -177,9 +183,11 @@ export default function GroupDetail() {
     setInstState((prev) => ({ ...prev, loading: true }));
     api
       .get(`/groups/${id}/installments?group_ticket_id=${ticketId}&page=${pageNum}&limit=${limitNum}`)
-      .then((data) => {
+      .then(async (data) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToInstallments(data.items || [], null, activeOutbox);
         setInstState({
-          items: data.items || [],
+          items: overlaid.items || [],
           pagination: data.pagination || { page: pageNum, limit: limitNum, total_records: 0, total_pages: 0 },
           loading: false,
         });
@@ -192,6 +200,9 @@ export default function GroupDetail() {
 
   useEffect(() => {
     loadGroupAndOptions();
+  }, [loadGroupAndOptions]);
+
+  useEffect(() => {
     const onSynced = () => {
       loadGroupAndOptions();
       loadTickets();
@@ -214,7 +225,7 @@ export default function GroupDetail() {
     setAllocating(true);
     const selectedMember = members.find((m) => String(m.id) === String(allocateForm.member_id));
     const ticketMeta = {
-      group_id: Number(id),
+      group_id: isOfflineId(id) ? id : Number(id),
       group_name: group?.name || '',
       group_code: group?.group_code || '',
       chit_value: group?.chit_value || 0,
@@ -378,7 +389,10 @@ export default function GroupDetail() {
             <GroupsIcon size={18} />
           </span>
           <h2>
-            {group.name} <span className="badge">{group.group_code}</span>
+            {group.name} <span className="badge">{group.group_code}</span>{' '}
+            <span className={`badge ${group.status === 'cancelled' ? 'badge-danger' : group.status === 'completed' ? 'badge-success' : ''}`}>
+              {group.status}
+            </span>
           </h2>
         </div>
         <div className="table-actions">

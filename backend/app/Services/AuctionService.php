@@ -380,6 +380,8 @@ class AuctionService
             'adjusted_installments' => $adjustedInstallments,
         ]);
 
+        (new ChitGroupService())->evaluateCompletion((int) $auction['group_id'], $userId);
+
         return $this->find($auctionId);
     }
 

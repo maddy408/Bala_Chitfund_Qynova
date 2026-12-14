@@ -7,6 +7,7 @@ import {
   applyOutboxToMemberOptions,
   getActiveOutboxEntries,
 } from '../offline/overlay';
+import { applyTicketMutationsToList } from '../offline/moduleOverlays';
 import { isOfflineId, queueTicketAllocationBulk } from '../offline/sync';
 
 export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
@@ -28,18 +29,19 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
     try {
       const [memberOpts, allTickets, activeOutbox] = await Promise.all([
         api.get('/members/options'),
-        api.get(`/groups/${group.id}/tickets/all`),
+        isOfflineId(group.id) ? Promise.resolve([]) : api.get(`/groups/${group.id}/tickets/all`),
         getActiveOutboxEntries(),
       ]);
       const mergedMembers = applyOutboxToMemberOptions(Array.isArray(memberOpts) ? memberOpts : [], activeOutbox);
       setMembers(mergedMembers);
       const baseList = Array.isArray(allTickets) ? allTickets : (allTickets?.items || []);
-      const overlaidTickets = applyOutboxToGroupTickets(baseList, { page: 1, limit: 1000, total_records: baseList.length }, group.id, activeOutbox, mergedMembers);
+      const mutated = applyTicketMutationsToList(baseList, { page: 1, limit: 1000, total_records: baseList.length }, group.id, activeOutbox);
+      const overlaidTickets = applyOutboxToGroupTickets(mutated.items, mutated.pagination, group.id, activeOutbox, mergedMembers);
       const ticketList = overlaidTickets.items || [];
       const taken = new Set(ticketList.map((t) => Number(t.ticket_number)));
       const byMember = {};
       for (const t of ticketList) {
-        const mid = Number(t.member_id);
+        const mid = String(t.member_id);
         if (!byMember[mid]) byMember[mid] = [];
         byMember[mid].push(Number(t.ticket_number));
       }
@@ -121,7 +123,7 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
       ticket_number: Number(s.ticket_number),
     }));
     const bulkMeta = {
-      group_id: Number(group.id),
+      group_id: isOfflineId(group.id) ? group.id : Number(group.id),
       group_name: group?.name || '',
       group_code: group?.group_code || '',
       chit_value: group?.chit_value || 0,
@@ -130,6 +132,7 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
       start_date: group?.start_date || '',
     };
     const offlineOnly =
+      isOfflineId(group.id) ||
       assignments.some((a) => isOfflineId(a.member_id)) ||
       (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
@@ -233,7 +236,7 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
                     </div>
                   ) : (
                     filteredMembers.map((m) => {
-                      const existingTickets = existingByMember[Number(m.id)] || [];
+                      const existingTickets = existingByMember[String(m.id)] || [];
                       return (
                         <div key={m.id} className="assign-member-row">
                           <div className="assign-member-info">

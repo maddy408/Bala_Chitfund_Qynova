@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
-import { queueRefund } from '../offline/sync';
+import { isOfflineId, queueRefund } from '../offline/sync';
 import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
 
 function makeClientUuid() {
@@ -31,8 +31,19 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
   useEffect(() => {
     let active = true;
     setLoading(true);
-    api
-      .get(`/installments/${installment.id}/history`)
+    const loadHistory = isOfflineId(installment.id)
+      ? Promise.resolve({
+          summary: {
+            due_amount: Number(installment.due_amount || 0),
+            total_collected: 0,
+            total_refunded: 0,
+            net_paid: 0,
+            balance: Number(installment.due_amount || 0),
+          },
+          transactions: [],
+        })
+      : api.get(`/installments/${installment.id}/history`);
+    loadHistory
       .then(async (res) => {
         if (!active) return;
         const outboxEntries = await getActiveOutboxEntries();
@@ -119,7 +130,7 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
     setError('');
     setSubmitting(true);
     const body = {
-      payment_id: Number(selectedPayment.id),
+      payment_id: isOfflineId(selectedPayment.id) ? selectedPayment.id : Number(selectedPayment.id),
       amount: Number(form.amount).toFixed(2),
       payment_mode: form.payment_mode,
       payment_date: form.payment_date,
@@ -127,26 +138,42 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
       reason: form.reason.trim(),
       client_uuid: clientUuid,
     };
+    const meta = {
+      member_id: installment.member_id ?? null,
+      member_name: installment.member_name,
+      member_code: installment.member_code || '',
+      member_phone: installment.member_phone,
+      group_id: installment.group_id ?? null,
+      group_ticket_id: installment.group_ticket_id ?? null,
+      group_name: installment.group_name,
+      group_code: installment.group_code,
+      ticket_number: installment.ticket_number,
+      installment_id: installment.id,
+      installment_number: installment.installment_number,
+      due_date: installment.due_date,
+      refund_of_receipt_number: selectedPayment.receipt_number || null,
+    };
+    const offlineOnly =
+      isOfflineId(installment.id) ||
+      isOfflineId(selectedPayment.id) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
+      if (offlineOnly) {
+        const entry = await queueRefund(installment.id, body, meta);
+        onSaved({
+          ...body,
+          payment_type: 'refund',
+          queued: true,
+          offline_uuid: entry.uuid,
+          receipt_number: null,
+        });
+        return;
+      }
       const refund = await api.post(`/installments/${installment.id}/refund`, body);
       onSaved(refund);
     } catch (err) {
       if (err instanceof ApiError && err.status === 0) {
-        const entry = await queueRefund(installment.id, body, {
-          member_id: installment.member_id ?? null,
-          member_name: installment.member_name,
-          member_code: installment.member_code || '',
-          member_phone: installment.member_phone,
-          group_id: installment.group_id ?? null,
-          group_ticket_id: installment.group_ticket_id ?? null,
-          group_name: installment.group_name,
-          group_code: installment.group_code,
-          ticket_number: installment.ticket_number,
-          installment_id: installment.id,
-          installment_number: installment.installment_number,
-          due_date: installment.due_date,
-          refund_of_receipt_number: selectedPayment.receipt_number || null,
-        });
+        const entry = await queueRefund(installment.id, body, meta);
         onSaved({
           ...body,
           payment_type: 'refund',

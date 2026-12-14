@@ -5,6 +5,7 @@ import ManageGroupMembersModal from './ManageGroupMembersModal';
 import MemberFormModal from './MemberFormModal';
 import { api, ApiError } from '../services/api';
 import { applyOutboxToMemberOptions, getActiveOutboxEntries } from '../offline/overlay';
+import { applyOutboxToGroup } from '../offline/moduleOverlays';
 import { isOfflineId, queueGroup, saveGroupOfflineEdit } from '../offline/sync';
 import {
   buildTicketAssignmentsPayload,
@@ -103,6 +104,11 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
     isEdit &&
     (Number(activeGroup?.completed_auctions_count || 0) > 0 ||
       Number(activeGroup?.active_payments_count || 0) > 0);
+  const isChitValueLocked =
+    isEdit &&
+    (Boolean(activeGroup?.is_chit_value_locked) ||
+      Number(activeGroup?.recorded_payments_count || 0) > 0 ||
+      Number(activeGroup?.active_payments_count || 0) > 0);
 
   const totalTickets = Math.max(0, Number(form.ticket_count) || 0);
   const assignedTickets = useMemo(() => getTotalAssignedTickets(selected), [selected]);
@@ -141,6 +147,7 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
   }
 
   function handleChitValueChange(v) {
+    if (isChitValueLocked) return;
     setBannerError('');
     clearFieldErrors('chit_value', 'monthly_installment');
     setForm((f) => ({
@@ -185,7 +192,8 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
 
   function addMember(member) {
     setBannerError('');
-    const memberId = Number(member?.id);
+    const rawId = member?.id;
+    const memberId = rawId !== undefined && rawId !== null && rawId !== '' ? String(rawId) : '';
     if (!memberId) return;
     if (totalTickets > 0 && assignedTickets >= totalTickets) {
       setBannerError(`All ${totalTickets} ticket(s) are already assigned.`);
@@ -193,10 +201,10 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
     }
 
     setSelected((prev) => {
-      const existing = prev.find((item) => Number(item.member.id) === memberId);
+      const existing = prev.find((item) => String(item.member.id) === memberId);
       if (existing) {
         return prev.map((item) =>
-          Number(item.member.id) === memberId
+          String(item.member.id) === memberId
             ? { ...item, quantity: item.quantity + 1 }
             : item
         );
@@ -212,9 +220,10 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
       setBannerError(`All ${totalTickets} ticket(s) are already assigned.`);
       return;
     }
+    const targetId = String(memberId);
     setSelected((prev) =>
       prev.map((item) => {
-        if (Number(item.member.id) !== Number(memberId)) return item;
+        if (String(item.member.id) !== targetId) return item;
         const nextQty = Math.max(1, item.quantity + delta);
         return { ...item, quantity: nextQty };
       })
@@ -223,13 +232,14 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
 
   function removeSelected(memberId) {
     setBannerError('');
-    setSelected((prev) => prev.filter((item) => Number(item.member.id) !== Number(memberId)));
+    const targetId = String(memberId);
+    setSelected((prev) => prev.filter((item) => String(item.member.id) !== targetId));
   }
 
   function handleMemberCreated(newMember) {
     setShowNewMember(false);
     setMembers((prev) => {
-      const exists = prev.some((m) => Number(m.id) === Number(newMember.id));
+      const exists = prev.some((m) => String(m.id) === String(newMember.id));
       return exists ? prev : [newMember, ...prev];
     });
     addMember(newMember);
@@ -238,10 +248,10 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
   function handleSelectExistingFromDuplicate(existingMember) {
     setShowNewMember(false);
     setMembers((prev) => {
-      const exists = prev.some((m) => Number(m.id) === Number(existingMember.id));
+      const exists = prev.some((m) => String(m.id) === String(existingMember.id));
       return exists ? prev : [existingMember, ...prev];
     });
-    if (!selectedQuantityById.has(Number(existingMember.id))) {
+    if (!selectedQuantityById.has(String(existingMember.id))) {
       addMember(existingMember);
     }
   }
@@ -249,8 +259,8 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
   async function refreshLiveGroup() {
     if (!group?.id) return;
     try {
-      const fresh = await api.get(`/groups/${group.id}`);
-      if (fresh) setLiveGroup(fresh);
+      const [fresh, activeOutbox] = await Promise.all([api.get(`/groups/${group.id}`), getActiveOutboxEntries()]);
+      if (fresh) setLiveGroup(applyOutboxToGroup(fresh, activeOutbox) || fresh);
     } catch {
       // Keep existing group state if background refresh fails
     }
@@ -410,6 +420,8 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
                     value={form.chit_value}
                     onChange={handleChitValueChange}
                     error={errors.chit_value}
+                    disabled={isChitValueLocked}
+                    hint={isChitValueLocked ? 'Locked after first payment is recorded' : undefined}
                   />
                   <Field
                     label="Ticket Count *"
@@ -691,7 +703,7 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
                             </div>
                           ) : (
                             filteredMembers.slice(0, 8).map((m) => {
-                              const currentQty = selectedQuantityById.get(Number(m.id)) || 0;
+                              const currentQty = selectedQuantityById.get(String(m.id)) || 0;
                               const atLimit = totalTickets > 0 && assignedTickets >= totalTickets;
                               return (
                                 <button

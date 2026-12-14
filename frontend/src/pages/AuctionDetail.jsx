@@ -4,10 +4,15 @@ import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
-import { getActiveOutboxEntries } from '../offline/overlay';
+import {
+  applyOutboxToGroupTickets,
+  applyOutboxToMemberOptions,
+  getActiveOutboxEntries,
+} from '../offline/overlay';
 import {
   applyOutboxToAuction,
   applyOutboxToAuctionBids,
+  applyTicketMutationsToList,
   getOfflineAuction,
 } from '../offline/moduleOverlays';
 import {
@@ -107,25 +112,69 @@ export default function AuctionDetail() {
         setAuction(null);
         return;
       }
-      if (!offAuction.eligible_tickets && offAuction.group_id && !isOfflineId(offAuction.group_id)) {
-        try {
-          const tks = await api.get(`/groups/${offAuction.group_id}/tickets/all`);
-          offAuction.eligible_tickets = (Array.isArray(tks) ? tks : tks?.items || []).filter((t) => t.status === 'active');
-        } catch {
-          offAuction.eligible_tickets = [];
+      if (!offAuction.eligible_tickets && offAuction.group_id) {
+        let baseTickets = [];
+        let memberOpts = [];
+        if (!isOfflineId(offAuction.group_id)) {
+          try {
+            const tks = await api.get(`/groups/${offAuction.group_id}/tickets/all`);
+            baseTickets = Array.isArray(tks) ? tks : tks?.items || [];
+          } catch {
+            baseTickets = [];
+          }
         }
+        try {
+          const m = await api.get('/members/options');
+          memberOpts = Array.isArray(m) ? m : [];
+        } catch {
+          memberOpts = [];
+        }
+        const mergedMembers = applyOutboxToMemberOptions(memberOpts, activeOutbox);
+        const mutated = applyTicketMutationsToList(
+          baseTickets,
+          { page: 1, limit: 1000, total_records: baseTickets.length },
+          offAuction.group_id,
+          activeOutbox
+        );
+        const overlaidTickets = applyOutboxToGroupTickets(
+          mutated.items,
+          mutated.pagination,
+          offAuction.group_id,
+          activeOutbox,
+          mergedMembers
+        );
+        offAuction.eligible_tickets = (overlaidTickets.items || []).filter((t) => t.status === 'active');
       }
       setAuction(offAuction);
       return;
     }
     api
       .getWithMeta(`/auctions/${id}`)
-      .then(({ data, fromCache, cachedAt }) => {
+      .then(async ({ data, fromCache, cachedAt }) => {
         const overlaid = applyOutboxToAuction(data, activeOutbox);
         if (!overlaid) {
           setError('Auction was deleted offline (pending sync).');
           setAuction(null);
           return;
+        }
+        if (overlaid.group_id) {
+          const baseEligible = Array.isArray(overlaid.eligible_tickets) ? overlaid.eligible_tickets : [];
+          let memberOpts = [];
+          try {
+            const m = await api.get('/members/options');
+            memberOpts = Array.isArray(m) ? m : [];
+          } catch {
+            memberOpts = [];
+          }
+          const mergedMembers = applyOutboxToMemberOptions(memberOpts, activeOutbox);
+          const overlaidTickets = applyOutboxToGroupTickets(
+            baseEligible,
+            { page: 1, limit: 1000, total_records: baseEligible.length },
+            overlaid.group_id,
+            activeOutbox,
+            mergedMembers
+          );
+          overlaid.eligible_tickets = (overlaidTickets.items || []).filter((t) => t.status === 'active');
         }
         setAuction(overlaid);
         if (fromCache) setCacheInfo({ fromCache, cachedAt });
@@ -678,7 +727,7 @@ export default function AuctionDetail() {
                     <tbody>
                       {dividends.map((d, idx) => {
                         const isWinnerTicket =
-                          (auction.winning_ticket_id && Number(d.group_ticket_id) === Number(auction.winning_ticket_id)) ||
+                          (auction.winning_ticket_id && String(d.group_ticket_id) === String(auction.winning_ticket_id)) ||
                           (auction.winning_ticket_number != null && Number(d.ticket_number) === Number(auction.winning_ticket_number));
                         const ticketCount = Number(d.member_ticket_count || 1);
                         return (

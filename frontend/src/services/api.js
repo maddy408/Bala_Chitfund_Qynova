@@ -32,20 +32,20 @@ async function request(path, { method = 'GET', body, withMeta = false } = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    // Offline (or unreachable): GET requests fall back to the last cached
-    // response so previously-synced data stays viewable without a connection.
+    // Offline (or unreachable): GET requests fall back to synthesized/cached
+    // responses so previously-synced data stays viewable without a connection.
     if (method === 'GET') {
-      const cached = await cacheGetEntry(path);
-      if (cached !== null) {
-        return withMeta
-          ? { data: cached.data, fromCache: true, cachedAt: cached.cachedAt }
-          : cached.data;
-      }
       const synthesized = await resolveOfflineGet(path);
       if (synthesized !== null) {
         return withMeta
           ? { data: synthesized.data, fromCache: true, cachedAt: synthesized.cachedAt }
           : synthesized.data;
+      }
+      const cached = await cacheGetEntry(path);
+      if (cached !== null) {
+        return withMeta
+          ? { data: cached.data, fromCache: true, cachedAt: cached.cachedAt }
+          : cached.data;
       }
       throw new ApiError(
         translate(getCurrentLang(), 'validation.offlineReadError'),

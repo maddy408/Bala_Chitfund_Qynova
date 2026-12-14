@@ -254,6 +254,26 @@ class ChitGroupRepository
             $ids
         );
 
+        $recordedPayments = $fetchMap(
+            "SELECT group_id, COUNT(*) AS cnt FROM (
+                SELECT gt.group_id
+                FROM payments p
+                JOIN group_tickets gt ON gt.id = p.group_ticket_id
+                WHERE gt.group_id IN ($placeholders)
+                  AND p.payment_type IN ('collection', 'prize')
+                  AND p.status IN ('completed', 'approved', 'cancelled')
+                UNION ALL
+                SELECT a.group_id
+                FROM payments p
+                JOIN auctions a ON a.id = p.auction_id
+                WHERE a.group_id IN ($placeholders)
+                  AND p.group_ticket_id IS NULL
+                  AND p.payment_type IN ('collection', 'prize')
+                  AND p.status IN ('completed', 'approved', 'cancelled')
+             ) rec GROUP BY group_id",
+            array_merge($ids, $ids)
+        );
+
         $dueTotalsStmt = $pdo->prepare(
             "SELECT gt.group_id,
                     COALESCE(SUM(i.due_amount), 0) AS total_due,
@@ -300,6 +320,7 @@ class ChitGroupRepository
             $aCount = $auctions[$id] ?? 0;
             $caCount = $completedAuctions[$id] ?? 0;
             $pCount = ($ticketPayments[$id] ?? 0) + ($auctionPayments[$id] ?? 0);
+            $recCount = $recordedPayments[$id] ?? 0;
             $gTotalDue = $dueTotals[$id]['total_due'] ?? 0.0;
             $gTotalPaid = $dueTotals[$id]['total_paid'] ?? 0.0;
 
@@ -308,6 +329,8 @@ class ChitGroupRepository
             $row['active_auctions_count'] = $activeAuctions[$id] ?? 0;
             $row['completed_auctions_count'] = $caCount;
             $row['active_payments_count'] = $pCount;
+            $row['recorded_payments_count'] = $recCount;
+            $row['is_chit_value_locked'] = $recCount > 0;
             $row['total_due_amount'] = $gTotalDue;
             $row['total_paid_amount'] = $gTotalPaid;
             $row['total_outstanding_amount'] = max(0.0, round($gTotalDue - $gTotalPaid, 2));
@@ -317,5 +340,109 @@ class ChitGroupRepository
         }
 
         return $rows;
+    }
+
+    public function hasRecordedPayments(int $groupId): bool
+    {
+        $pdo = Database::connection();
+        $stmt = $pdo->prepare(
+            "SELECT 1
+             FROM payments p
+             LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
+             LEFT JOIN auctions a ON a.id = p.auction_id
+             WHERE (gt.group_id = :gid1 OR a.group_id = :gid2)
+               AND p.payment_type IN ('collection', 'prize')
+               AND p.status IN ('completed', 'approved', 'cancelled')
+             LIMIT 1"
+        );
+        $stmt->execute(['gid1' => $groupId, 'gid2' => $groupId]);
+        return (bool) $stmt->fetchColumn();
+    }
+
+    /**
+     * Automatically marks an active group as 'completed' when all auctions,
+     * scheduled installments/months, and prize obligations are fully settled.
+     */
+    public function evaluateCompletion(\PDO $pdo, int $groupId): bool
+    {
+        $gStmt = $pdo->prepare('SELECT id, status, duration_months FROM chit_groups WHERE id = :id');
+        $gStmt->execute(['id' => $groupId]);
+        $group = $gStmt->fetch();
+        if (!$group || ($group['status'] ?? '') !== 'active') {
+            return false;
+        }
+
+        $duration = (int) ($group['duration_months'] ?? 0);
+        if ($duration <= 0) {
+            return false;
+        }
+
+        $tStmt = $pdo->prepare('SELECT COUNT(*) FROM group_tickets WHERE group_id = :gid');
+        $tStmt->execute(['gid' => $groupId]);
+        $ticketCount = (int) $tStmt->fetchColumn();
+        if ($ticketCount <= 0) {
+            return false;
+        }
+
+        $instTotalStmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             WHERE gt.group_id = :gid'
+        );
+        $instTotalStmt->execute(['gid' => $groupId]);
+        $instTotal = (int) $instTotalStmt->fetchColumn();
+        if ($instTotal < $ticketCount * $duration) {
+            return false;
+        }
+
+        $unpaidStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             WHERE gt.group_id = :gid
+               AND (i.status != 'paid' OR ROUND(i.due_amount - i.paid_amount, 2) > 0)"
+        );
+        $unpaidStmt->execute(['gid' => $groupId]);
+        if ((int) $unpaidStmt->fetchColumn() > 0) {
+            return false;
+        }
+
+        $schedAuctionsStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM auctions WHERE group_id = :gid AND status = 'scheduled'"
+        );
+        $schedAuctionsStmt->execute(['gid' => $groupId]);
+        if ((int) $schedAuctionsStmt->fetchColumn() > 0) {
+            return false;
+        }
+
+        $compAuctionsStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM auctions WHERE group_id = :gid AND status = 'completed'"
+        );
+        $compAuctionsStmt->execute(['gid' => $groupId]);
+        if ((int) $compAuctionsStmt->fetchColumn() < $duration) {
+            return false;
+        }
+
+        $unpaidPrizesStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM auctions a
+             WHERE a.group_id = :gid
+               AND a.status = 'completed'
+               AND ROUND(COALESCE(a.prize_amount, 0) - COALESCE((
+                   SELECT SUM(p.amount)
+                   FROM payments p
+                   WHERE p.auction_id = a.id
+                     AND p.payment_type = 'prize'
+                     AND p.status = 'completed'
+               ), 0), 2) > 0"
+        );
+        $unpaidPrizesStmt->execute(['gid' => $groupId]);
+        if ((int) $unpaidPrizesStmt->fetchColumn() > 0) {
+            return false;
+        }
+
+        $upd = $pdo->prepare(
+            "UPDATE chit_groups SET status = 'completed', updated_at = NOW() WHERE id = :id AND status = 'active'"
+        );
+        $upd->execute(['id' => $groupId]);
+        return $upd->rowCount() > 0;
     }
 }

@@ -21,8 +21,19 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    api
-      .get(`/installments/${installment.id}/history`)
+    const loadHistory = isOfflineId(installment.id)
+      ? Promise.resolve({
+          summary: {
+            due_amount: Number(installment.due_amount || 0),
+            total_collected: 0,
+            total_refunded: 0,
+            net_paid: 0,
+            balance: Number(installment.due_amount || 0),
+          },
+          transactions: [],
+        })
+      : api.get(`/installments/${installment.id}/history`);
+    loadHistory
       .then(async (res) => {
         if (!active) return;
         const activeOutbox = await getActiveOutboxEntries();

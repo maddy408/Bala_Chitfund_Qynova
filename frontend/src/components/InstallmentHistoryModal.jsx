@@ -5,6 +5,7 @@ import { api } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { PrinterIcon } from './ActionIcons';
 import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
+import { isOfflineId } from '../offline/sync';
 
 function formatModeLabel(mode) {
   if (mode === 'upi') return 'UPI';
@@ -33,8 +34,19 @@ export default function InstallmentHistoryModal({ installment, onClose, onEdit, 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    api
-      .get(`/installments/${installment.id}/history`)
+    const loadHistory = isOfflineId(installment.id)
+      ? Promise.resolve({
+          summary: {
+            due_amount: Number(installment.due_amount || 0),
+            total_collected: 0,
+            total_refunded: 0,
+            net_paid: 0,
+            balance: Number(installment.due_amount || 0),
+          },
+          transactions: [],
+        })
+      : api.get(`/installments/${installment.id}/history`);
+    loadHistory
       .then(async (res) => {
         if (!active) return;
         const outboxEntries = await getActiveOutboxEntries();

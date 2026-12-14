@@ -43,6 +43,26 @@ export async function saveGroupOfflineEdit(group, body, notifyFn = null) {
   const groupId = group.id;
   const all = await outboxAll();
 
+  const hasOfflinePayments = all.some(
+    (e) =>
+      (e.kind === 'collection' || e.kind === 'prize_disburse') &&
+      e.status !== 'failed' &&
+      String(e.meta?.group_id || '') === String(groupId)
+  );
+  const isLocked =
+    Boolean(group.is_chit_value_locked) ||
+    Number(group.recorded_payments_count || 0) > 0 ||
+    Number(group.active_payments_count || 0) > 0 ||
+    hasOfflinePayments;
+
+  if (
+    isLocked &&
+    body.chit_value !== undefined &&
+    Math.round(Number(body.chit_value) * 100) !== Math.round(Number(group.chit_value) * 100)
+  ) {
+    throw new Error('Chit value is locked and cannot be edited once a payment has been recorded for this group.');
+  }
+
   if (isOffline(groupId)) {
     const createUuid = String(groupId).replace(/^offline-group-/, '');
     const createEntry = all.find((e) => e.uuid === createUuid && e.kind === 'group');

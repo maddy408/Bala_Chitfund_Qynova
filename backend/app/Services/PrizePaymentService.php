@@ -125,6 +125,9 @@ class PrizePaymentService
         if (!$auction || $auction['status'] !== 'completed') {
             throw new InvalidArgumentException('Auction not found or not finalized');
         }
+        if (($auction['group_status'] ?? 'active') === 'completed') {
+            throw new InvalidArgumentException('Cannot revoke prize approval for a completed chit group');
+        }
         if (!$auction['prize_approved_at']) {
             throw new InvalidArgumentException('Prize payment is not currently approved');
         }
@@ -152,6 +155,9 @@ class PrizePaymentService
         $auction = $this->auctions->find($auctionId);
         if (!$auction || $auction['status'] !== 'completed') {
             throw new InvalidArgumentException('Auction must be finalized before disbursement');
+        }
+        if (($auction['group_status'] ?? 'active') === 'cancelled') {
+            throw new InvalidArgumentException('Cannot disburse prize for a cancelled chit group');
         }
         if (!$auction['prize_approved_at']) {
             throw new InvalidArgumentException('Owner approval is required before disbursing the prize');
@@ -247,6 +253,8 @@ class PrizePaymentService
             'total_paid' => $totalPaid,
             'remaining_balance' => $remainingBalance,
         ]);
+
+        (new ChitGroupService())->evaluateCompletion((int) $auction['group_id'], $userId);
 
         $payment = $this->payments->find($paymentId);
         $payment['computed_prize'] = $computedPrize;
