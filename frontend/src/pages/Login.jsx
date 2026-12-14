@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { EyeIcon, EyeOffIcon } from '../components/ActionIcons';
 import { useAuth } from '../context/AuthContext';
 import { useCompanySettings } from '../context/CompanySettingsContext';
 import { LanguageToggle, useLanguage } from '../context/LanguageContext';
@@ -9,9 +10,18 @@ export default function Login() {
   const { companyName } = useCompanySettings();
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const passwordInputRef = useRef(null);
   const [form, setForm] = useState({ username: '', password: '' });
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  function handleUsernameKeyDown(e) {
+    if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+      e.preventDefault();
+      passwordInputRef.current?.focus();
+    }
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -45,17 +55,30 @@ export default function Login() {
             autoFocus
             value={form.username}
             onChange={(e) => setForm({ ...form, username: e.target.value })}
+            onKeyDown={handleUsernameKeyDown}
           />
         </div>
 
         <div className="field">
           <label htmlFor="password">{t('auth.password')}</label>
-          <input
-            id="password"
-            type="password"
-            value={form.password}
-            onChange={(e) => setForm({ ...form, password: e.target.value })}
-          />
+          <div className="password-input-wrap">
+            <input
+              id="password"
+              ref={passwordInputRef}
+              type={showPassword ? 'text' : 'password'}
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+            />
+            <button
+              type="button"
+              className="password-toggle-btn"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+              aria-pressed={showPassword}
+            >
+              {showPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+            </button>
+          </div>
         </div>
 
         <button className="btn btn-block" type="submit" disabled={submitting}>
