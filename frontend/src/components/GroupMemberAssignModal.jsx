@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import MemberFormModal from './MemberFormModal';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
+import {
+  applyOutboxToGroupTickets,
+  applyOutboxToMemberOptions,
+  getActiveOutboxEntries,
+} from '../offline/overlay';
+import { isOfflineId, queueTicketAllocationBulk } from '../offline/sync';
 
 export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
   const [members, setMembers] = useState([]);
@@ -20,12 +26,16 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
     setLoading(true);
     setError('');
     try {
-      const [memberOpts, allTickets] = await Promise.all([
+      const [memberOpts, allTickets, activeOutbox] = await Promise.all([
         api.get('/members/options'),
         api.get(`/groups/${group.id}/tickets/all`),
+        getActiveOutboxEntries(),
       ]);
-      setMembers(Array.isArray(memberOpts) ? memberOpts : []);
-      const ticketList = Array.isArray(allTickets) ? allTickets : (allTickets?.items || []);
+      const mergedMembers = applyOutboxToMemberOptions(Array.isArray(memberOpts) ? memberOpts : [], activeOutbox);
+      setMembers(mergedMembers);
+      const baseList = Array.isArray(allTickets) ? allTickets : (allTickets?.items || []);
+      const overlaidTickets = applyOutboxToGroupTickets(baseList, { page: 1, limit: 1000, total_records: baseList.length }, group.id, activeOutbox, mergedMembers);
+      const ticketList = overlaidTickets.items || [];
       const taken = new Set(ticketList.map((t) => Number(t.ticket_number)));
       const byMember = {};
       for (const t of ticketList) {
@@ -106,15 +116,36 @@ export default function GroupMemberAssignModal({ group, onClose, onSaved }) {
     }
     setError('');
     setSubmitting(true);
+    const assignments = selected.map((s) => ({
+      member_id: s.member.id,
+      ticket_number: Number(s.ticket_number),
+    }));
+    const bulkMeta = {
+      group_id: Number(group.id),
+      group_name: group?.name || '',
+      group_code: group?.group_code || '',
+      chit_value: group?.chit_value || 0,
+      monthly_installment: group?.monthly_installment || 0,
+      duration_months: group?.duration_months || 0,
+      start_date: group?.start_date || '',
+    };
+    const offlineOnly =
+      assignments.some((a) => isOfflineId(a.member_id)) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
-      await api.post(`/groups/${group.id}/tickets/bulk`, {
-        assignments: selected.map((s) => ({
-          member_id: s.member.id,
-          ticket_number: Number(s.ticket_number),
-        })),
-      });
+      if (offlineOnly) {
+        await queueTicketAllocationBulk(group.id, assignments, bulkMeta);
+        onSaved(selected.length);
+        return;
+      }
+      await api.post(`/groups/${group.id}/tickets/bulk`, { assignments });
       onSaved(selected.length);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueTicketAllocationBulk(group.id, assignments, bulkMeta);
+        onSaved(selected.length);
+        return;
+      }
       setError(err.message || 'Failed to assign members');
     } finally {
       setSubmitting(false);

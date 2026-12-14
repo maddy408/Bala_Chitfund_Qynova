@@ -8,6 +8,7 @@ import Pagination from '../Pagination';
 import CachedDataBanner from '../CachedDataBanner';
 import { usePaginatedParams } from '../../hooks/usePaginatedParams';
 import { applyOutboxToReport, getActiveOutboxEntries } from '../../offline/overlay';
+import { applyOutboxToGroupOptions } from '../../offline/moduleOverlays';
 import { useLanguage } from '../../context/LanguageContext';
 
 const REPORT_TYPES = [
@@ -48,7 +49,9 @@ export default function ReportsSection() {
   const queryStr = reportParams.buildQuery();
 
   useEffect(() => {
-    api.get('/groups/options').then(setGroups).catch(() => {});
+    Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
+      .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
+      .catch(() => {});
   }, []);
 
   const loadRecords = useCallback(() => {
@@ -123,6 +126,28 @@ export default function ReportsSection() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
+      // Offline fallback: export CSV from locally cached + outbox-overlaid report records
+      try {
+        const data = await api.get(`/reports/${encodeURIComponent(type)}/records${qs ? `${qs}&limit=1000` : '?limit=1000'}`);
+        const activeOutbox = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToReport(type, data, activeOutbox, filters);
+        const cols = overlaid.columns || (overlaid.items?.[0] ? Object.keys(overlaid.items[0]) : []);
+        const rows = overlaid.items || [];
+        if (cols.length > 0) {
+          const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+          const csv = [cols.map(esc).join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
+          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${type}-report-offline.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+          return;
+        }
+      } catch {
+        // Fall through to error
+      }
       setError(err.message);
     } finally {
       setDownloadingKey('');

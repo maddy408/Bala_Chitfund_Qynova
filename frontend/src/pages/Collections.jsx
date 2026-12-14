@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
@@ -9,6 +9,8 @@ import {
   retryOutboxEntry,
   discardOutboxEntry,
   syncOutbox,
+  isOfflineId,
+  queuePaymentReverse,
 } from '../offline/sync';
 import {
   applyOutboxToInstallments,
@@ -16,6 +18,7 @@ import {
   getActiveOutboxEntries,
   isRefundEntry,
 } from '../offline/overlay';
+import { applyOutboxToGroupOptions } from '../offline/moduleOverlays';
 import PaymentModal from '../components/PaymentModal';
 import InstallmentHistoryModal from '../components/InstallmentHistoryModal';
 import InstallmentRefundModal from '../components/InstallmentRefundModal';
@@ -163,7 +166,9 @@ export default function Collections() {
   const payQueryStr = payParams.buildQuery();
 
   useEffect(() => {
-    api.get('/groups/options').then(setGroups).catch(() => { });
+    Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
+      .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
+      .catch(() => { });
   }, []);
 
   const loadDue = useCallback(() => {
@@ -282,8 +287,8 @@ export default function Collections() {
     const inst = meta?.installment || selectedInstallment;
     setSelectedInstallment(null);
     setLastReceipt(payment);
+    loadAll();
     if (!payment.queued) {
-      loadAll();
       if (meta?.isPartial && inst) {
         setWhatsAppCtx({
           templateKey: 'partial_payment_reminder',
@@ -337,8 +342,27 @@ export default function Collections() {
     }
     if (confirmAction.type === 'reverse_payment') {
       const p = confirmAction.payment;
-      await api.post(`/payments/${p.id}/reverse`, { reason });
-      setBannerSuccess(`Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) was reversed.`);
+      const offlineOnly = isOfflineId(p.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
+      if (offlineOnly) {
+        const res = await queuePaymentReverse(p, reason);
+        setBannerSuccess(
+          res.deletedLocally
+            ? `Offline payment (${formatCurrency(p.amount)}) removed from queue.`
+            : `Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) reversed (queued for sync).`
+        );
+      } else {
+        try {
+          await api.post(`/payments/${p.id}/reverse`, { reason });
+          setBannerSuccess(`Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) was reversed.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queuePaymentReverse(p, reason);
+            setBannerSuccess(`Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) reversed (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
       setConfirmAction(null);
       loadAll();
     }
@@ -523,7 +547,24 @@ export default function Collections() {
                 <tbody>
                   {outbox.entries.map((entry, idx) => {
                     const isFailed = entry.status === 'failed';
-                    const displayAmt = retryAmounts[entry.uuid] ?? String(entry.body.amount);
+                    const isPay = !entry.kind || entry.kind === 'collection' || entry.kind === 'refund';
+                    const displayAmt = retryAmounts[entry.uuid] ?? String(entry.body?.amount ?? '');
+                    const kindLabel =
+                      entry.kind === 'member'
+                        ? 'New Customer'
+                        : entry.kind === 'member_update'
+                          ? 'Edit Customer'
+                          : entry.kind === 'member_activate'
+                            ? 'Activate Customer'
+                            : entry.kind === 'member_deactivate'
+                              ? 'Deactivate Customer'
+                              : entry.kind === 'member_delete'
+                                ? 'Delete Customer'
+                                : entry.kind === 'ticket_allocate' || entry.kind === 'ticket_allocate_bulk'
+                                  ? 'Allocate Ticket'
+                                  : isRefundEntry(entry)
+                                    ? 'Refund'
+                                    : 'Collection';
                     return (
                       <tr key={entry.uuid} className={isFailed ? 'row-danger' : 'row-warning'}>
                         <td>{idx + 1}</td>
@@ -533,12 +574,14 @@ export default function Collections() {
                           </span>
                         </td>
                         <td>
-                          <strong>{isRefundEntry(entry) ? 'Refund' : 'Collection'}</strong> ·{' '}
-                          {entry.meta?.member_name || `Installment #${entry.body.installment_id}`}
-                          {entry.meta?.group_name ? ` · ${entry.meta.group_name} #${entry.meta.ticket_number}` : ''}
+                          <strong>{kindLabel}</strong> ·{' '}
+                          {entry.meta?.member_name || entry.meta?.name || entry.body?.name || (entry.body?.installment_id ? `Installment #${entry.body.installment_id}` : 'Record')}
+                          {entry.meta?.group_name ? ` · ${entry.meta.group_name}${entry.meta?.ticket_number ? ` #${entry.meta.ticket_number}` : ''}` : ''}
                         </td>
                         <td>
-                          {isFailed ? (
+                          {!isPay ? (
+                            '—'
+                          ) : isFailed ? (
                             <input
                               type="number"
                               step="0.01"
@@ -552,7 +595,7 @@ export default function Collections() {
                             formatCurrency(entry.body.amount)
                           )}
                         </td>
-                        <td>{formatModeLabel(entry.body.payment_mode)} · {formatDate(entry.body.payment_date)}</td>
+                        <td>{isPay ? `${formatModeLabel(entry.body.payment_mode)} · ${formatDate(entry.body.payment_date)}` : formatDate(entry.created_at?.slice(0, 10))}</td>
                         <td style={{ fontSize: 13 }}>
                           {isFailed ? (
                             <span style={{ color: 'var(--color-danger)' }}>
@@ -565,9 +608,11 @@ export default function Collections() {
                           )}
                         </td>
                         <td style={{ whiteSpace: 'nowrap' }}>
-                          <Link to={`/offline-receipts/${entry.uuid}`} target="_blank" style={{ marginRight: 8 }}>
-                            Receipt
-                          </Link>
+                          {isPay && (
+                            <Link to={`/offline-receipts/${entry.uuid}`} target="_blank" style={{ marginRight: 8 }}>
+                              Receipt
+                            </Link>
+                          )}
                           {isFailed && (
                             <>
                               <button className="btn btn-sm" style={{ marginRight: 6 }} onClick={() => handleRetry(entry)}>

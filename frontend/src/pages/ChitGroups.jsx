@@ -1,9 +1,12 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
+import { getActiveOutboxEntries } from '../offline/overlay';
+import { applyOutboxToGroups } from '../offline/moduleOverlays';
+import { isOfflineId, queueGroupDelete, queueGroupStatusChange } from '../offline/sync';
 import GroupFormModal from '../components/GroupFormModal';
 import GroupMemberAssignModal from '../components/GroupMemberAssignModal';
 import Modal from '../components/Modal';
@@ -59,33 +62,95 @@ export default function ChitGroups() {
     setError('');
     api
       .getWithMeta(`/groups?${queryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
-          setPage(data.pagination.total_pages);
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const basePagination = data.pagination || { page, limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToGroups(
+          data.items || [],
+          basePagination,
+          activeOutbox,
+          searchInput,
+          filters.status
+        );
+        if (overlaid.pagination?.total_pages > 0 && page > overlaid.pagination.total_pages) {
+          setPage(overlaid.pagination.total_pages);
           return;
         }
-        setGroups(data.items || []);
-        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setGroups(overlaid.items || []);
+        setPagination(overlaid.pagination || basePagination);
         setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [queryStr, page, limit, setPage]);
+  }, [queryStr, page, limit, setPage, searchInput, filters.status]);
 
   useEffect(load, [load]);
+
+  useEffect(() => {
+    const onSynced = () => load();
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [load]);
 
   async function executeGroupAction(reason) {
     if (!confirmAction) return;
     const { type, group } = confirmAction;
+    const offlineOnly = isOfflineId(group.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     if (type === 'delete') {
-      await api.delete(`/groups/${group.id}`, { reason });
-      setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was deleted.`);
+      if (offlineOnly) {
+        const res = await queueGroupDelete(group, reason);
+        setBannerSuccess(
+          res.deletedLocally
+            ? `Chit group "${group.name}" removed from offline queue.`
+            : `Chit group "${group.name}" (${group.group_code}) deleted (queued for sync).`
+        );
+      } else {
+        try {
+          await api.delete(`/groups/${group.id}`, { reason });
+          setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was deleted.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueGroupDelete(group, reason);
+            setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) deleted (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
     } else if (type === 'cancel') {
-      await api.post(`/groups/${group.id}/cancel`, { reason });
-      setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was cancelled.`);
+      if (offlineOnly) {
+        await queueGroupStatusChange(group, 'cancel', reason);
+        setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) cancelled (queued for sync).`);
+      } else {
+        try {
+          await api.post(`/groups/${group.id}/cancel`, { reason });
+          setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was cancelled.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueGroupStatusChange(group, 'cancel', reason);
+            setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) cancelled (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
     } else if (type === 'restore') {
-      await api.post(`/groups/${group.id}/restore`, { reason });
-      setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was restored to active.`);
+      if (offlineOnly) {
+        await queueGroupStatusChange(group, 'restore', reason);
+        setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) restored (queued for sync).`);
+      } else {
+        try {
+          await api.post(`/groups/${group.id}/restore`, { reason });
+          setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) was restored to active.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueGroupStatusChange(group, 'restore', reason);
+            setBannerSuccess(`Chit group "${group.name}" (${group.group_code}) restored (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
     }
     setConfirmAction(null);
     load();

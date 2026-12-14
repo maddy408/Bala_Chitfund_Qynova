@@ -1,7 +1,10 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { translations } from '../../i18n/translations';
-import { api } from '../../services/api';
+import { api, ApiError } from '../../services/api';
+import { getActiveOutboxEntries } from '../../offline/overlay';
+import { applyOutboxToMessageLogs, applyOutboxToTemplates } from '../../offline/moduleOverlays';
+import { queueMessageLogDelete, queueTemplateReset, queueTemplateUpdate } from '../../offline/sync';
 import { formatDate } from '../../utils/format';
 import { MessageSquareIcon } from '../ThemeIcons';
 import { PencilIcon, RotateCcwIcon } from '../ActionIcons';
@@ -47,10 +50,9 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
 
   function load() {
     setLoading(true);
-    api
-      .get('/message-templates')
-      .then((rows) => {
-        setTemplates(rows);
+    Promise.all([api.get('/message-templates'), getActiveOutboxEntries()])
+      .then(([rows, activeOutbox]) => {
+        setTemplates(applyOutboxToTemplates(rows, activeOutbox));
         setError('');
       })
       .catch((err) => setError(err.message || 'Failed to load message templates'))
@@ -61,13 +63,16 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
     setLogsLoading(true);
     api
       .getWithMeta(`/message-logs?${logQueryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && logParams.page > data.pagination.total_pages) {
-          logParams.setPage(data.pagination.total_pages);
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const basePagination = data.pagination || { page: logParams.page, limit: logParams.limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToMessageLogs(data.items || [], basePagination, activeOutbox);
+        if (overlaid.pagination?.total_pages > 0 && logParams.page > overlaid.pagination.total_pages) {
+          logParams.setPage(overlaid.pagination.total_pages);
           return;
         }
-        setLogs(data.items || []);
-        setLogsPagination(data.pagination || { page: logParams.page, limit: logParams.limit, total_records: 0, total_pages: 0 });
+        setLogs(overlaid.items || []);
+        setLogsPagination(overlaid.pagination || basePagination);
         setCacheInfo({ fromCache, cachedAt });
       })
       .catch(() => {})
@@ -88,13 +93,26 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
     }
     setError('');
     setSaving(true);
+    const body = { label: draftTitle.trim(), text: draft };
     try {
-      await api.put(`/message-templates/${key}`, { label: draftTitle.trim(), text: draft });
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queueTemplateUpdate(key, body);
+      } else {
+        await api.put(`/message-templates/${key}`, body);
+      }
       setEditing(null);
       setSavedKey(key);
       setTimeout(() => setSavedKey(''), 2500);
       load();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueTemplateUpdate(key, body);
+        setEditing(null);
+        setSavedKey(key);
+        setTimeout(() => setSavedKey(''), 2500);
+        load();
+        return;
+      }
       setError(err.message || 'Failed to save template');
     } finally {
       setSaving(false);
@@ -103,9 +121,20 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
 
   async function executeConfirm(reason) {
     if (!confirmAction) return;
+    const offlineOnly = typeof navigator !== 'undefined' && !navigator.onLine;
     if (confirmAction.type === 'reset_template') {
       const t = confirmAction.template;
-      await api.delete(`/message-templates/${t.key}`, { reason });
+      if (offlineOnly) {
+        await queueTemplateReset(t.key, reason);
+      } else {
+        try {
+          await api.delete(`/message-templates/${t.key}`, { reason });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueTemplateReset(t.key, reason);
+          } else throw err;
+        }
+      }
       setBannerSuccess(`Template "${t.label}" was reset to default.`);
       setConfirmAction(null);
       load();
@@ -113,7 +142,17 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
     }
     if (confirmAction.type === 'delete_log') {
       const row = confirmAction.log;
-      await api.delete(`/message-logs/${row.id}`, { reason });
+      if (offlineOnly) {
+        await queueMessageLogDelete(row.id, reason);
+      } else {
+        try {
+          await api.delete(`/message-logs/${row.id}`, { reason });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueMessageLogDelete(row.id, reason);
+          } else throw err;
+        }
+      }
       setBannerSuccess(`Notification log for ${row.member_name} (${row.phone}) was deleted.`);
       setConfirmAction(null);
       loadLogs();

@@ -1,15 +1,29 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatDate } from '../utils/format';
 import ConfirmDialog from '../components/ConfirmDialog';
+import MemberFormModal from '../components/MemberFormModal';
+import PaymentModal from '../components/PaymentModal';
 import WhatsAppModal from '../components/WhatsAppModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
-import { applyOutboxToMemberLedger, getActiveOutboxEntries } from '../offline/overlay';
+import {
+  applyOutboxToMember,
+  applyOutboxToMemberLedger,
+  getActiveOutboxEntries,
+  getOfflineMember,
+} from '../offline/overlay';
+import {
+  isOfflineId,
+  queueMemberDelete,
+  queueMemberStatusChange,
+  queuePaymentReverse,
+  resolveSyncedMemberId,
+} from '../offline/sync';
 import { MembersIcon } from '../components/ThemeIcons';
 import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
@@ -45,6 +59,8 @@ export default function MemberLedger() {
   const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
   const [loadingLedger, setLoadingLedger] = useState(true);
   const [whatsAppPayment, setWhatsAppPayment] = useState(null);
+  const [editMemberModal, setEditMemberModal] = useState(false);
+  const [collectInstallment, setCollectInstallment] = useState(null);
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [deleteBlockedNotice, setDeleteBlockedNotice] = useState('');
@@ -52,25 +68,64 @@ export default function MemberLedger() {
 
   const queryStr = buildQuery();
 
-  const loadMember = useCallback(() => {
+  const loadMember = useCallback(async () => {
+    const activeOutbox = await getActiveOutboxEntries();
+    if (isOfflineId(id)) {
+      const syncedId = await resolveSyncedMemberId(id);
+      if (syncedId) {
+        navigate(`/members/${syncedId}/ledger`, { replace: true });
+        return;
+      }
+      const offMember = getOfflineMember(id, activeOutbox);
+      if (!offMember) {
+        setError('Offline customer not found or was deleted.');
+        setMember(null);
+        return;
+      }
+      setMember(offMember);
+      return;
+    }
     api
       .get(`/members/${id}`)
-      .then(setMember)
+      .then((data) => {
+        const overlaid = applyOutboxToMember(data, activeOutbox);
+        if (!overlaid) {
+          setError('Customer was deleted offline (pending sync).');
+          setMember(null);
+          return;
+        }
+        setMember(overlaid);
+      })
       .catch((err) => setError(err.message));
-  }, [id]);
+  }, [id, navigate]);
 
   useEffect(() => {
     loadMember();
   }, [loadMember]);
 
-  const loadLedger = useCallback(() => {
+  const loadLedger = useCallback(async () => {
     setLoadingLedger(true);
     setError('');
+    if (isOfflineId(id)) {
+      try {
+        const activeOutbox = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToMemberLedger(null, id, activeOutbox, filters, searchInput);
+        setTickets(overlaid.tickets || []);
+        setPayments(overlaid.payments?.items || []);
+        setPagination(overlaid.payments?.pagination || { page: 1, limit, total_records: 0, total_pages: 1 });
+        setCacheInfo({ fromCache: false, cachedAt: null });
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoadingLedger(false);
+      }
+      return;
+    }
     api
       .getWithMeta(`/members/${id}/ledger?${queryStr}`)
       .then(async ({ data, fromCache, cachedAt }) => {
         const activeOutbox = await getActiveOutboxEntries();
-        const overlaid = applyOutboxToMemberLedger(data, id, activeOutbox, filters, '');
+        const overlaid = applyOutboxToMemberLedger(data, id, activeOutbox, filters, searchInput);
         const payPage = overlaid.payments;
         if (payPage?.pagination?.total_pages > 0 && page > payPage.pagination.total_pages) {
           setPage(payPage.pagination.total_pages);
@@ -97,29 +152,98 @@ export default function MemberLedger() {
 
   async function executeConfirm(reason) {
     if (!confirmAction) return;
+    const offlineOnly = isOfflineId(member.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     if (confirmAction.type === 'delete_member') {
-      await api.delete(`/members/${member.id}`, { reason });
-      navigate('/members');
-      return;
+      if (offlineOnly) {
+        await queueMemberDelete(member, reason);
+        navigate('/members');
+        return;
+      }
+      try {
+        await api.delete(`/members/${member.id}`, { reason });
+        navigate('/members');
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 0) {
+          await queueMemberDelete(member, reason);
+          navigate('/members');
+          return;
+        }
+        throw err;
+      }
     }
     if (confirmAction.type === 'deactivate_member') {
-      await api.post(`/members/${member.id}/deactivate`, { reason });
-      setBannerSuccess(`Member "${member.name}" was deactivated.`);
-      setConfirmAction(null);
-      loadMember();
-      return;
+      if (offlineOnly) {
+        await queueMemberStatusChange(member, false, reason);
+        setBannerSuccess(`Member "${member.name}" was deactivated (queued for sync).`);
+        setConfirmAction(null);
+        loadMember();
+        return;
+      }
+      try {
+        await api.post(`/members/${member.id}/deactivate`, { reason });
+        setBannerSuccess(`Member "${member.name}" was deactivated.`);
+        setConfirmAction(null);
+        loadMember();
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 0) {
+          await queueMemberStatusChange(member, false, reason);
+          setBannerSuccess(`Member "${member.name}" was deactivated (queued for sync).`);
+          setConfirmAction(null);
+          loadMember();
+          return;
+        }
+        throw err;
+      }
     }
     if (confirmAction.type === 'activate_member') {
-      await api.post(`/members/${member.id}/activate`, { reason });
-      setBannerSuccess(`Member "${member.name}" was activated.`);
-      setConfirmAction(null);
-      loadMember();
-      return;
+      if (offlineOnly) {
+        await queueMemberStatusChange(member, true, reason);
+        setBannerSuccess(`Member "${member.name}" was activated (queued for sync).`);
+        setConfirmAction(null);
+        loadMember();
+        return;
+      }
+      try {
+        await api.post(`/members/${member.id}/activate`, { reason });
+        setBannerSuccess(`Member "${member.name}" was activated.`);
+        setConfirmAction(null);
+        loadMember();
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 0) {
+          await queueMemberStatusChange(member, true, reason);
+          setBannerSuccess(`Member "${member.name}" was activated (queued for sync).`);
+          setConfirmAction(null);
+          loadMember();
+          return;
+        }
+        throw err;
+      }
     }
     if (confirmAction.type === 'reverse_payment') {
       const p = confirmAction.payment;
-      await api.post(`/payments/${p.id}/reverse`, { reason });
-      setBannerSuccess(`Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) was reversed.`);
+      if (offlineOnly || isOfflineId(p.id)) {
+        const res = await queuePaymentReverse(p, reason);
+        setBannerSuccess(
+          res.deletedLocally
+            ? `Offline payment (${formatCurrency(p.amount)}) removed from queue.`
+            : `Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) reversed (queued for sync).`
+        );
+      } else {
+        try {
+          await api.post(`/payments/${p.id}/reverse`, { reason });
+          setBannerSuccess(`Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) was reversed.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queuePaymentReverse(p, reason);
+            setBannerSuccess(`Payment ${p.receipt_number || `#${p.id}`} (${formatCurrency(p.amount)}) reversed (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
       setConfirmAction(null);
       loadMember();
       loadLedger();
@@ -152,6 +276,13 @@ export default function MemberLedger() {
           </h2>
         </div>
         <div className="table-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setEditMemberModal(true)}
+          >
+            Edit Customer
+          </button>
           {isOwner && (
             member.can_delete ? (
               <button
@@ -244,12 +375,16 @@ export default function MemberLedger() {
                   <th>Monthly Payable</th>
                   <th>Total Due / Balance</th>
                   <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {tickets.map((t) => {
                   const extra = Number(t.winner_extra_monthly_amount || 0);
                   const payable = Number(t.current_monthly_payable ?? t.monthly_installment);
+                  const firstUnpaid = Array.isArray(t.installments)
+                    ? t.installments.find((i) => Number(i.due_amount) - Number(i.paid_amount) > 0.009)
+                    : null;
                   return (
                     <tr key={t.id}>
                       <td>{t.group_name} ({t.group_code})</td>
@@ -264,7 +399,37 @@ export default function MemberLedger() {
                           Bal: {formatCurrency(t.balance_due ?? 0)}
                         </div>
                       </td>
-                      <td><span className="badge">{t.status}</span></td>
+                      <td>
+                        <span className="badge">{t.status}</span>
+                        {t.is_offline && (
+                          <span className="badge badge-warning" style={{ marginLeft: 6, fontSize: 10 }}>
+                            Pending Sync
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        {Number(t.balance_due ?? 0) > 0.009 && firstUnpaid && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              setCollectInstallment({
+                                ...firstUnpaid,
+                                member_id: member.id,
+                                member_name: member.name,
+                                member_code: member.member_code,
+                                group_id: t.group_id,
+                                group_name: t.group_name,
+                                group_code: t.group_code,
+                                ticket_number: t.ticket_number,
+                                schedule: t.installments,
+                              })
+                            }
+                          >
+                            Collect
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -409,6 +574,35 @@ export default function MemberLedger() {
           memberId={member?.id}
           groupTicketId={whatsAppPayment.group_ticket_id || null}
           onClose={() => setWhatsAppPayment(null)}
+        />
+      )}
+
+      {editMemberModal && (
+        <MemberFormModal
+          member={member}
+          onClose={() => setEditMemberModal(false)}
+          onSaved={() => {
+            setEditMemberModal(false);
+            setBannerSuccess(`Customer "${member.name}" updated.`);
+            loadMember();
+          }}
+        />
+      )}
+
+      {collectInstallment && (
+        <PaymentModal
+          installment={collectInstallment}
+          onClose={() => setCollectInstallment(null)}
+          onSaved={(res) => {
+            setCollectInstallment(null);
+            setBannerSuccess(
+              res?.queued
+                ? `Payment of ${formatCurrency(res.amount)} queued offline.`
+                : `Payment of ${formatCurrency(res.batch_total ?? res.amount)} recorded.`
+            );
+            loadMember();
+            loadLedger();
+          }}
         />
       )}
 

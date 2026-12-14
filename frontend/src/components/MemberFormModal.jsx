@@ -3,7 +3,7 @@ import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { findLocalMemberByPhone } from '../offline/overlay';
-import { queueMember } from '../offline/sync';
+import { isOfflineId, queueMember, saveMemberOfflineEdit } from '../offline/sync';
 import {
   getFieldErrorMessage,
   handlePhonePaste,
@@ -46,8 +46,8 @@ export default function MemberFormModal({ member, onClose, onSaved, onSelectExis
       return null;
     }
 
-    const localMatch = await findLocalMemberByPhone(cleanPhone);
-    if (localMatch && (!isEditing || Number(localMatch.id) !== Number(member.id))) {
+    const localMatch = await findLocalMemberByPhone(cleanPhone, isEditing ? member.id : null);
+    if (localMatch && (!isEditing || String(localMatch.id) !== String(member.id))) {
       return localMatch;
     }
 
@@ -166,9 +166,23 @@ export default function MemberFormModal({ member, onClose, onSaved, onSelectExis
       }
 
       if (isEditing) {
-        const saved = await api.put(`/members/${member.id}`, payload);
-        onSaved(saved);
-        return;
+        if (isOfflineId(member.id) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          const saved = await saveMemberOfflineEdit(member, payload);
+          onSaved(saved);
+          return;
+        }
+        try {
+          const saved = await api.put(`/members/${member.id}`, payload);
+          onSaved(saved);
+          return;
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            const saved = await saveMemberOfflineEdit(member, payload);
+            onSaved(saved);
+            return;
+          }
+          throw err;
+        }
       }
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {

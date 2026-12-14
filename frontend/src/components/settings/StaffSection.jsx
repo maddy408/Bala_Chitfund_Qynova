@@ -1,5 +1,8 @@
 import { useEffect, useState, useCallback } from 'react';
-import { api } from '../../services/api';
+import { api, ApiError } from '../../services/api';
+import { getActiveOutboxEntries } from '../../offline/overlay';
+import { applyOutboxToUsers } from '../../offline/moduleOverlays';
+import { isOfflineId, queueStaffDelete, queueStaffStatusChange } from '../../offline/sync';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { MembersIcon, PlusIcon } from '../ThemeIcons';
@@ -52,21 +55,36 @@ export default function StaffSection() {
     setLoading(true);
     api
       .getWithMeta(`/users?${queryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
-          setPage(data.pagination.total_pages);
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const basePagination = data.pagination || { page, limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToUsers(
+          data.items || [],
+          basePagination,
+          activeOutbox,
+          filters,
+          searchInput
+        );
+        if (overlaid.pagination?.total_pages > 0 && page > overlaid.pagination.total_pages) {
+          setPage(overlaid.pagination.total_pages);
           return;
         }
-        setUsers(data.items || []);
-        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setUsers(overlaid.items || []);
+        setPagination(overlaid.pagination || basePagination);
         setCacheInfo({ fromCache, cachedAt });
         setError('');
       })
       .catch((err) => setError(err.message || 'Failed to load staff accounts'))
       .finally(() => setLoading(false));
-  }, [queryStr, page, limit, setPage]);
+  }, [queryStr, page, limit, setPage, filters, searchInput]);
 
   useEffect(load, [load]);
+
+  useEffect(() => {
+    const onSynced = () => load();
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [load]);
 
   async function handleToggleActive(staffMember) {
     const currentlyActive = Boolean(Number(staffMember.is_active));
@@ -81,16 +99,53 @@ export default function StaffSection() {
     const { type, staff } = confirmAction;
     setError('');
     setTogglingId(staff.id);
+    const offlineOnly = isOfflineId(staff.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
       if (type === 'delete') {
-        await api.delete(`/users/${staff.id}`, { reason });
-        setBannerSuccess(`User "${staff.name}" (${staff.username}) was deleted.`);
+        if (offlineOnly) {
+          await queueStaffDelete(staff, reason);
+          setBannerSuccess(`User "${staff.name}" (${staff.username}) deleted (queued for sync).`);
+        } else {
+          try {
+            await api.delete(`/users/${staff.id}`, { reason });
+            setBannerSuccess(`User "${staff.name}" (${staff.username}) was deleted.`);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 0) {
+              await queueStaffDelete(staff, reason);
+              setBannerSuccess(`User "${staff.name}" (${staff.username}) deleted (queued for sync).`);
+            } else throw err;
+          }
+        }
       } else if (type === 'deactivate') {
-        await api.post(`/users/${staff.id}/deactivate`, { reason });
-        setBannerSuccess(`User "${staff.name}" (${staff.username}) was deactivated.`);
+        if (offlineOnly) {
+          await queueStaffStatusChange(staff, false, reason);
+          setBannerSuccess(`User "${staff.name}" (${staff.username}) deactivated (queued for sync).`);
+        } else {
+          try {
+            await api.post(`/users/${staff.id}/deactivate`, { reason });
+            setBannerSuccess(`User "${staff.name}" (${staff.username}) was deactivated.`);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 0) {
+              await queueStaffStatusChange(staff, false, reason);
+              setBannerSuccess(`User "${staff.name}" (${staff.username}) deactivated (queued for sync).`);
+            } else throw err;
+          }
+        }
       } else if (type === 'activate') {
-        await api.post(`/users/${staff.id}/activate`, { reason });
-        setBannerSuccess(`User "${staff.name}" (${staff.username}) was activated.`);
+        if (offlineOnly) {
+          await queueStaffStatusChange(staff, true, reason);
+          setBannerSuccess(`User "${staff.name}" (${staff.username}) activated (queued for sync).`);
+        } else {
+          try {
+            await api.post(`/users/${staff.id}/activate`, { reason });
+            setBannerSuccess(`User "${staff.name}" (${staff.username}) was activated.`);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 0) {
+              await queueStaffStatusChange(staff, true, reason);
+              setBannerSuccess(`User "${staff.name}" (${staff.username}) activated (queued for sync).`);
+            } else throw err;
+          }
+        }
       }
       setConfirmAction(null);
       load();

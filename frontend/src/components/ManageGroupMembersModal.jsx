@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Modal from './Modal';
 import MemberFormModal from './MemberFormModal';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { filterMemberOptions } from '../utils/groupMembers';
+import { applyOutboxToGroupTickets, applyOutboxToMemberOptions, getActiveOutboxEntries } from '../offline/overlay';
+import { applyTicketMutationsToList } from '../offline/moduleOverlays';
+import { isOfflineId, queueTicketAllocation, queueTicketDelete, queueTicketReplace } from '../offline/sync';
 
 export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
   const [tickets, setTickets] = useState([]);
@@ -33,13 +36,17 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
     setLoading(true);
     setError('');
     try {
+      const activeOutbox = await getActiveOutboxEntries();
       const [allTickets, memberOpts] = await Promise.all([
-        api.get(`/groups/${group.id}/tickets/all`),
+        isOfflineId(group.id) ? Promise.resolve([]) : api.get(`/groups/${group.id}/tickets/all`),
         api.get('/members/options'),
       ]);
-      const ticketList = Array.isArray(allTickets) ? allTickets : (allTickets?.items || []);
-      setTickets(ticketList);
-      setMembers(Array.isArray(memberOpts) ? memberOpts : []);
+      const mergedMembers = applyOutboxToMemberOptions(Array.isArray(memberOpts) ? memberOpts : [], activeOutbox);
+      const baseList = Array.isArray(allTickets) ? allTickets : (allTickets?.items || []);
+      const mutated = applyTicketMutationsToList(baseList, { page: 1, limit: 1000, total_records: baseList.length }, group.id, activeOutbox);
+      const overlaid = applyOutboxToGroupTickets(mutated.items, mutated.pagination, group.id, activeOutbox, mergedMembers);
+      setTickets(overlaid.items || []);
+      setMembers(mergedMembers);
     } catch (err) {
       setError(err.message || 'Failed to load group members');
     } finally {
@@ -135,15 +142,53 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
     setError('');
     setNotice('');
     setBusy(true);
+    const payload = {
+      member_id: isOfflineId(member.id) ? member.id : Number(member.id),
+      ticket_number: Number(effectiveTicketNum),
+    };
+    const offlineOnly = isOfflineId(group.id) || isOfflineId(member.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
-      await api.post(`/groups/${group.id}/tickets`, {
-        member_id: Number(member.id),
-        ticket_number: Number(effectiveTicketNum),
-      });
+      if (offlineOnly) {
+        await queueTicketAllocation(group.id, payload, {
+          group_id: group.id,
+          group_name: group?.name || '',
+          group_code: group?.group_code || '',
+          chit_value: group?.chit_value || 0,
+          monthly_installment: group?.monthly_installment || 0,
+          duration_months: group?.duration_months || 0,
+          start_date: group?.start_date || '',
+          member_name: member.name,
+          member_phone: member.phone || '',
+          ticket_number: payload.ticket_number,
+        });
+        setAddSearch('');
+        setSelectedTicketNum('');
+        await notifyParentAndReload(`Assigned Ticket #${effectiveTicketNum} to ${member.name} (queued for sync).`);
+        return;
+      }
+      await api.post(`/groups/${group.id}/tickets`, payload);
       setAddSearch('');
       setSelectedTicketNum('');
       await notifyParentAndReload(`Assigned Ticket #${effectiveTicketNum} to ${member.name}.`);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueTicketAllocation(group.id, payload, {
+          group_id: group.id,
+          group_name: group?.name || '',
+          group_code: group?.group_code || '',
+          chit_value: group?.chit_value || 0,
+          monthly_installment: group?.monthly_installment || 0,
+          duration_months: group?.duration_months || 0,
+          start_date: group?.start_date || '',
+          member_name: member.name,
+          member_phone: member.phone || '',
+          ticket_number: payload.ticket_number,
+        });
+        setAddSearch('');
+        setSelectedTicketNum('');
+        await notifyParentAndReload(`Assigned Ticket #${effectiveTicketNum} to ${member.name} (queued for sync).`);
+        return;
+      }
       setError(err.message || 'Failed to assign member');
     } finally {
       setBusy(false);
@@ -156,7 +201,20 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
     setError('');
     setNotice('');
     setBusy(true);
+    const offlineOnly =
+      isOfflineId(group.id) ||
+      isOfflineId(ticket.id) ||
+      isOfflineId(selectedMember.id) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
+      if (offlineOnly) {
+        await queueTicketReplace(group.id, ticket, selectedMember);
+        setReplaceState(null);
+        await notifyParentAndReload(
+          `Ticket #${ticket.ticket_number} reassigned to ${selectedMember.name} (queued for sync).`
+        );
+        return;
+      }
       await api.post(`/groups/${group.id}/tickets/${ticket.id}/replace`, {
         member_id: Number(selectedMember.id),
       });
@@ -165,6 +223,14 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
         `Ticket #${ticket.ticket_number} reassigned to ${selectedMember.name}. Previous member history preserved.`
       );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueTicketReplace(group.id, ticket, selectedMember);
+        setReplaceState(null);
+        await notifyParentAndReload(
+          `Ticket #${ticket.ticket_number} reassigned to ${selectedMember.name} (queued for sync).`
+        );
+        return;
+      }
       setError(err.message || 'Failed to replace member');
     } finally {
       setBusy(false);
@@ -175,13 +241,30 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
     setError('');
     setNotice('');
     setBusy(true);
+    const offlineOnly = isOfflineId(group.id) || isOfflineId(ticket.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
+      if (offlineOnly) {
+        await queueTicketDelete(group.id, ticket);
+        setConfirmRemoveId(null);
+        await notifyParentAndReload(
+          `Removed Ticket #${ticket.ticket_number} (${ticket.member_name}) (queued for sync).`
+        );
+        return;
+      }
       await api.delete(`/groups/${group.id}/tickets/${ticket.id}`);
       setConfirmRemoveId(null);
       await notifyParentAndReload(
         `Removed Ticket #${ticket.ticket_number} (${ticket.member_name}).`
       );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueTicketDelete(group.id, ticket);
+        setConfirmRemoveId(null);
+        await notifyParentAndReload(
+          `Removed Ticket #${ticket.ticket_number} (${ticket.member_name}) (queued for sync).`
+        );
+        return;
+      }
       setError(err.message || 'Failed to remove ticket');
     } finally {
       setBusy(false);

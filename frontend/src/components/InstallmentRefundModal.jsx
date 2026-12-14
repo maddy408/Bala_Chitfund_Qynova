@@ -39,7 +39,10 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
         const overlaid = applyOutboxToInstallmentHistory(res, installment.id, outboxEntries);
         if (!active) return;
         const list = (overlaid.transactions || []).filter(
-          (tx) => !tx.is_offline && tx.payment_type === 'collection' && tx.status === 'completed' && Number(tx.refundable_amount) > 0
+          (tx) =>
+            tx.payment_type === 'collection' &&
+            tx.status !== 'cancelled' &&
+            Number(tx.refundable_amount ?? tx.amount) > 0
         );
         setRefundablePayments(list);
         if (list.length > 0) {

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { formatCurrency } from '../utils/format';
+import { isOfflineId, savePaymentOfflineEdit } from '../offline/sync';
+import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
 
 export default function PaymentEditModal({ installment, onClose, onSaved }) {
   const [loading, setLoading] = useState(true);
@@ -21,10 +23,12 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
     setLoading(true);
     api
       .get(`/installments/${installment.id}/history`)
-      .then((res) => {
+      .then(async (res) => {
         if (!active) return;
-        const list = (res.transactions || []).filter(
-          (tx) => tx.payment_type === 'collection' && tx.status === 'completed'
+        const activeOutbox = await getActiveOutboxEntries();
+        const overlaid = applyOutboxToInstallmentHistory(res, installment.id, activeOutbox);
+        const list = (overlaid.transactions || []).filter(
+          (tx) => tx.payment_type === 'collection' && tx.status !== 'cancelled'
         );
         setPayments(list);
         if (list.length > 0) {
@@ -85,15 +89,27 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
     }
 
     setSubmitting(true);
+    const payload = {
+      payment_mode: form.payment_mode,
+      payment_date: form.payment_date,
+      transaction_reference: form.transaction_reference.trim() || null,
+      reason: form.reason.trim(),
+    };
+    const offlineOnly = isOfflineId(selectedPayment.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
-      const updated = await api.put(`/payments/${selectedPayment.id}`, {
-        payment_mode: form.payment_mode,
-        payment_date: form.payment_date,
-        transaction_reference: form.transaction_reference.trim() || null,
-        reason: form.reason.trim(),
-      });
+      if (offlineOnly) {
+        const updated = await savePaymentOfflineEdit(selectedPayment, payload);
+        onSaved({ ...updated, queued: true });
+        return;
+      }
+      const updated = await api.put(`/payments/${selectedPayment.id}`, payload);
       onSaved(updated);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        const updated = await savePaymentOfflineEdit(selectedPayment, payload);
+        onSaved({ ...updated, queued: true });
+        return;
+      }
       setError(err.message || 'Failed to update payment details');
     } finally {
       setSubmitting(false);

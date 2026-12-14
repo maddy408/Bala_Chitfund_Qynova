@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Modal from '../Modal';
-import { api } from '../../services/api';
+import { api, ApiError } from '../../services/api';
+import { isOfflineId, queueStaffCreate, saveStaffOfflineEdit } from '../../offline/sync';
 import { getFieldErrorMessage } from '../../utils/validation';
 
 export default function StaffFormModal({ staff, isSelf = false, onClose, onSaved }) {
@@ -64,27 +65,42 @@ export default function StaffFormModal({ staff, isSelf = false, onClose, onSaved
 
     setErrors({});
     setSubmitting(true);
-    try {
-      if (isEdit) {
-        const payload = {
+    const editPayload = isEdit
+      ? {
           name: form.name.trim(),
           role: form.role,
           is_active: isSelf ? 1 : Number(form.is_active),
-        };
-        if (staff.email) payload.email = staff.email;
-        if (staff.phone) payload.phone = staff.phone;
-        if (form.password) payload.password = form.password;
-        await api.put(`/users/${staff.id}`, payload);
-      } else {
-        await api.post('/users', {
+          ...(staff.email ? { email: staff.email } : {}),
+          ...(staff.phone ? { phone: staff.phone } : {}),
+          ...(form.password ? { password: form.password } : {}),
+        }
+      : {
           name: form.name.trim(),
           username: form.username.trim(),
           password: form.password,
           role: form.role,
-        });
+        };
+    const offlineOnly = (isEdit && isOfflineId(staff.id)) || (typeof navigator !== 'undefined' && !navigator.onLine);
+    try {
+      if (offlineOnly) {
+        if (isEdit) await saveStaffOfflineEdit(staff, editPayload);
+        else await queueStaffCreate(editPayload);
+        onSaved();
+        return;
+      }
+      if (isEdit) {
+        await api.put(`/users/${staff.id}`, editPayload);
+      } else {
+        await api.post('/users', editPayload);
       }
       onSaved();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        if (isEdit) await saveStaffOfflineEdit(staff, editPayload);
+        else await queueStaffCreate(editPayload);
+        onSaved();
+        return;
+      }
       if (err.errors) setErrors(err.errors);
       setBannerError(err.message || 'Could not save staff account.');
     } finally {

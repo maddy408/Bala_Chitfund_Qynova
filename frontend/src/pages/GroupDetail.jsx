@@ -1,7 +1,25 @@
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import {
+  applyOutboxToGroupTickets,
+  applyOutboxToMemberOptions,
+  getActiveOutboxEntries,
+} from '../offline/overlay';
+import {
+  applyOutboxToGroup,
+  applyTicketMutationsToList,
+  getOfflineGroup,
+} from '../offline/moduleOverlays';
+import {
+  isOfflineId,
+  queueGroupDelete,
+  queueGroupStatusChange,
+  queueTicketAllocation,
+  queueTicketDelete,
+  resolveSyncedGroupId,
+} from '../offline/sync';
 import { formatCurrency, formatDate } from '../utils/format';
 import ConfirmDialog from '../components/ConfirmDialog';
 import GroupFormModal from '../components/GroupFormModal';
@@ -53,34 +71,109 @@ export default function GroupDetail() {
 
   const ticketQueryStr = ticketParams.buildQuery();
 
-  const loadGroupAndOptions = useCallback(() => {
+  const loadGroupAndOptions = useCallback(async () => {
+    const activeOutbox = await getActiveOutboxEntries();
+    if (isOfflineId(id)) {
+      const syncedId = await resolveSyncedGroupId(id);
+      if (syncedId) {
+        navigate(`/groups/${syncedId}`, { replace: true });
+        return;
+      }
+      const offGroup = getOfflineGroup(id, activeOutbox);
+      if (!offGroup) {
+        setError('Offline chit group not found or was deleted.');
+        setGroup(null);
+        return;
+      }
+      setGroup(offGroup);
+      api.get('/members/options').then((m) => setMembers(applyOutboxToMemberOptions(m, activeOutbox))).catch(() => {});
+      return;
+    }
     Promise.all([api.get(`/groups/${id}`), api.get('/members/options')])
       .then(([g, m]) => {
-        setGroup(g);
-        setMembers(m);
+        const overlaidGroup = applyOutboxToGroup(g, activeOutbox);
+        if (!overlaidGroup) {
+          setError('Chit group was deleted offline (pending sync).');
+          setGroup(null);
+          return;
+        }
+        setGroup(overlaidGroup);
+        setMembers(applyOutboxToMemberOptions(m, activeOutbox));
       })
       .catch((err) => setError(err.message));
-  }, [id]);
+  }, [id, navigate]);
 
-  const loadTickets = useCallback(() => {
+  const loadTickets = useCallback(async () => {
     setTicketsLoading(true);
+    const activeOutbox = await getActiveOutboxEntries();
+    if (isOfflineId(id)) {
+      const basePagination = { page: ticketParams.page, limit: ticketParams.limit, total_records: 0, total_pages: 0 };
+      const mutated = applyTicketMutationsToList([], basePagination, id, activeOutbox);
+      const overlaid = applyOutboxToGroupTickets(mutated.items, mutated.pagination, id, activeOutbox, members);
+      setTickets(overlaid.items || []);
+      setTicketsPagination(overlaid.pagination || basePagination);
+      setCacheInfo({ fromCache: false, cachedAt: null });
+      setTicketsLoading(false);
+      return;
+    }
     api
       .getWithMeta(`/groups/${id}/tickets?${ticketQueryStr}`)
       .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && ticketParams.page > data.pagination.total_pages) {
-          ticketParams.setPage(data.pagination.total_pages);
+        const basePagination = data.pagination || { page: ticketParams.page, limit: ticketParams.limit, total_records: 0, total_pages: 0 };
+        const mutated = applyTicketMutationsToList(data.items || [], basePagination, id, activeOutbox);
+        const overlaid = applyOutboxToGroupTickets(mutated.items, mutated.pagination, id, activeOutbox, members);
+        if (overlaid.pagination?.total_pages > 0 && ticketParams.page > overlaid.pagination.total_pages) {
+          ticketParams.setPage(overlaid.pagination.total_pages);
           return;
         }
-        setTickets(data.items || []);
-        setTicketsPagination(data.pagination || { page: ticketParams.page, limit: ticketParams.limit, total_records: 0, total_pages: 0 });
+        setTickets(overlaid.items || []);
+        setTicketsPagination(overlaid.pagination || basePagination);
         setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
       .finally(() => setTicketsLoading(false));
-  }, [id, ticketQueryStr, ticketParams.page, ticketParams.limit, ticketParams.setPage]);
+  }, [id, ticketQueryStr, ticketParams.page, ticketParams.limit, ticketParams.setPage, members]);
 
   const loadTicketInstallments = useCallback((ticketId, pageNum, limitNum) => {
     if (!ticketId) return;
+    if (isOfflineId(ticketId) || isOfflineId(id)) {
+      const ticketObj = tickets.find((t) => String(t.id) === String(ticketId));
+      const duration = Math.max(1, Number(group?.duration_months || 1));
+      const monthly = Number(group?.monthly_installment || 0);
+      const startDate = group?.start_date || new Date().toISOString().slice(0, 10);
+      const allInsts = [];
+      for (let i = 1; i <= duration; i++) {
+        const d = new Date(startDate);
+        if (!Number.isNaN(d.getTime())) d.setMonth(d.getMonth() + (i - 1));
+        let instId = `offline-inst-${ticketId}-${i}`;
+        if (ticketObj?.offline_uuid) {
+          if (String(ticketId).startsWith('offline-ticket-grp-')) {
+            instId = `offline-inst-grp-${ticketObj.offline_uuid}-${ticketObj.ticket_number}-${i}`;
+          } else if (String(ticketId) === `offline-ticket-${ticketObj.offline_uuid}`) {
+            instId = `offline-inst-${ticketObj.offline_uuid}-${i}`;
+          } else {
+            instId = `offline-inst-${ticketObj.offline_uuid}-${ticketObj.ticket_number}-${i}`;
+          }
+        }
+        allInsts.push({
+          id: instId,
+          group_ticket_id: ticketId,
+          installment_number: i,
+          due_date: Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10),
+          due_amount: monthly,
+          paid_amount: 0,
+          status: 'pending',
+        });
+      }
+      const totalPages = Math.max(1, Math.ceil(allInsts.length / limitNum));
+      const start = (pageNum - 1) * limitNum;
+      setInstState({
+        items: allInsts.slice(start, start + limitNum),
+        pagination: { page: pageNum, limit: limitNum, total_records: allInsts.length, total_pages: totalPages },
+        loading: false,
+      });
+      return;
+    }
     setInstState((prev) => ({ ...prev, loading: true }));
     api
       .get(`/groups/${id}/installments?group_ticket_id=${ticketId}&page=${pageNum}&limit=${limitNum}`)
@@ -95,10 +188,20 @@ export default function GroupDetail() {
         setError(err.message);
         setInstState((prev) => ({ ...prev, loading: false }));
       });
-  }, [id]);
+  }, [id, group, tickets]);
 
-  useEffect(loadGroupAndOptions, [loadGroupAndOptions]);
-  useEffect(loadTickets, [loadTickets]);
+  useEffect(() => {
+    loadGroupAndOptions();
+    const onSynced = () => {
+      loadGroupAndOptions();
+      loadTickets();
+    };
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [loadGroupAndOptions, loadTickets]);
+  useEffect(() => {
+    loadTickets();
+  }, [loadTickets]);
   useEffect(() => {
     if (expandedTicket) {
       loadTicketInstallments(expandedTicket, instPage, instLimit);
@@ -109,12 +212,42 @@ export default function GroupDetail() {
     e.preventDefault();
     setAllocateError('');
     setAllocating(true);
+    const selectedMember = members.find((m) => String(m.id) === String(allocateForm.member_id));
+    const ticketMeta = {
+      group_id: Number(id),
+      group_name: group?.name || '',
+      group_code: group?.group_code || '',
+      chit_value: group?.chit_value || 0,
+      monthly_installment: group?.monthly_installment || 0,
+      duration_months: group?.duration_months || 0,
+      start_date: group?.start_date || '',
+      member_name: selectedMember?.name || '',
+      member_phone: selectedMember?.phone || '',
+      ticket_number: allocateForm.ticket_number || (Number(group?.allocated_tickets || 0) + 1),
+    };
+    const offlineOnly = isOfflineId(id) || isOfflineId(allocateForm.member_id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
+      if (offlineOnly) {
+        await queueTicketAllocation(id, allocateForm, ticketMeta);
+        setAllocateForm({ member_id: '', ticket_number: '' });
+        setBannerSuccess('Ticket allocation queued offline for sync.');
+        loadGroupAndOptions();
+        loadTickets();
+        return;
+      }
       await api.post(`/groups/${id}/tickets`, allocateForm);
       setAllocateForm({ member_id: '', ticket_number: '' });
       loadGroupAndOptions();
       loadTickets();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueTicketAllocation(id, allocateForm, ticketMeta);
+        setAllocateForm({ member_id: '', ticket_number: '' });
+        setBannerSuccess('Ticket allocation queued offline for sync.');
+        loadGroupAndOptions();
+        loadTickets();
+        return;
+      }
       setAllocateError(err.message);
     } finally {
       setAllocating(false);
@@ -132,22 +265,65 @@ export default function GroupDetail() {
 
   async function executeConfirm(reason) {
     if (!confirmAction) return;
+    const offlineOnly = isOfflineId(id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     if (confirmAction.type === 'delete_group') {
-      await api.delete(`/groups/${id}`, { reason });
-      navigate('/groups');
-      return;
+      if (offlineOnly) {
+        await queueGroupDelete(group, reason);
+        navigate('/groups');
+        return;
+      }
+      try {
+        await api.delete(`/groups/${id}`, { reason });
+        navigate('/groups');
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 0) {
+          await queueGroupDelete(group, reason);
+          navigate('/groups');
+          return;
+        }
+        throw err;
+      }
     }
     if (confirmAction.type === 'cancel_group') {
-      await api.post(`/groups/${id}/cancel`, { reason });
-      setBannerSuccess(`Chit group "${group.name}" was cancelled.`);
+      if (offlineOnly) {
+        await queueGroupStatusChange(group, 'cancel', reason);
+        setBannerSuccess(`Chit group "${group.name}" cancelled (queued for sync).`);
+      } else {
+        try {
+          await api.post(`/groups/${id}/cancel`, { reason });
+          setBannerSuccess(`Chit group "${group.name}" was cancelled.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueGroupStatusChange(group, 'cancel', reason);
+            setBannerSuccess(`Chit group "${group.name}" cancelled (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
       setConfirmAction(null);
       loadGroupAndOptions();
       loadTickets();
       return;
     }
     if (confirmAction.type === 'restore_group') {
-      await api.post(`/groups/${id}/restore`, { reason });
-      setBannerSuccess(`Chit group "${group.name}" was restored to active.`);
+      if (offlineOnly) {
+        await queueGroupStatusChange(group, 'restore', reason);
+        setBannerSuccess(`Chit group "${group.name}" restored (queued for sync).`);
+      } else {
+        try {
+          await api.post(`/groups/${id}/restore`, { reason });
+          setBannerSuccess(`Chit group "${group.name}" was restored to active.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueGroupStatusChange(group, 'restore', reason);
+            setBannerSuccess(`Chit group "${group.name}" restored (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
       setConfirmAction(null);
       loadGroupAndOptions();
       loadTickets();
@@ -155,12 +331,35 @@ export default function GroupDetail() {
     }
     if (confirmAction.type === 'delete_ticket') {
       const t = confirmAction.ticket;
-      await api.delete(`/groups/${id}/tickets/${t.id}`, { reason });
-      if (expandedTicket === t.id) setExpandedTicket(null);
-      setBannerSuccess(`Ticket #${t.ticket_number} (${t.member_name}) was removed.`);
-      setConfirmAction(null);
-      loadGroupAndOptions();
-      loadTickets();
+      if (offlineOnly || isOfflineId(t.id)) {
+        await queueTicketDelete(id, t, reason);
+        if (expandedTicket === t.id) setExpandedTicket(null);
+        setBannerSuccess(`Ticket #${t.ticket_number} (${t.member_name}) removed (queued for sync).`);
+        setConfirmAction(null);
+        loadGroupAndOptions();
+        loadTickets();
+        return;
+      }
+      try {
+        await api.delete(`/groups/${id}/tickets/${t.id}`, { reason });
+        if (expandedTicket === t.id) setExpandedTicket(null);
+        setBannerSuccess(`Ticket #${t.ticket_number} (${t.member_name}) was removed.`);
+        setConfirmAction(null);
+        loadGroupAndOptions();
+        loadTickets();
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 0) {
+          await queueTicketDelete(id, t, reason);
+          if (expandedTicket === t.id) setExpandedTicket(null);
+          setBannerSuccess(`Ticket #${t.ticket_number} (${t.member_name}) removed (queued for sync).`);
+          setConfirmAction(null);
+          loadGroupAndOptions();
+          loadTickets();
+          return;
+        }
+        throw err;
+      }
     }
   }
 

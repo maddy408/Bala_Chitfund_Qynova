@@ -2,8 +2,16 @@ import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
+import { getActiveOutboxEntries } from '../offline/overlay';
+import { applyOutboxToGroupOptions, applyOutboxToPrizePayments } from '../offline/moduleOverlays';
+import {
+  isOfflineId,
+  queuePaymentReverse,
+  queuePrizeApprove,
+  queuePrizeRevokeApproval,
+} from '../offline/sync';
 import DisburseModal from '../components/DisburseModal';
 import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -68,7 +76,9 @@ export default function PrizePayments() {
   const queryStr = buildQuery();
 
   useEffect(() => {
-    api.get('/groups/options').then(setGroups).catch(() => {});
+    Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
+      .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
+      .catch(() => {});
   }, []);
 
   const load = useCallback(() => {
@@ -76,28 +86,56 @@ export default function PrizePayments() {
     setError('');
     api
       .getWithMeta(`/prize-payments?${queryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
-          setPage(data.pagination.total_pages);
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const basePagination = data.pagination || { page, limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToPrizePayments(
+          data.items || [],
+          basePagination,
+          activeOutbox,
+          filters,
+          searchInput
+        );
+        if (overlaid.pagination?.total_pages > 0 && page > overlaid.pagination.total_pages) {
+          setPage(overlaid.pagination.total_pages);
           return;
         }
-        setRows(data.items || []);
-        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setRows(overlaid.items || []);
+        setPagination(overlaid.pagination || basePagination);
         setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [queryStr, page, limit, setPage]);
+  }, [queryStr, page, limit, setPage, filters, searchInput]);
 
   useEffect(load, [load]);
+
+  useEffect(() => {
+    const onSynced = () => load();
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [load]);
 
   async function handleApprove(row) {
     setActionError('');
     setBusyId(row.id);
+    const offlineOnly = isOfflineId(row.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
+      if (offlineOnly) {
+        await queuePrizeApprove(row.id, { group_name: row.group_name, winning_member_name: row.winning_member_name });
+        setBannerSuccess(`Prize approved for ${row.winning_member_name} (queued for sync).`);
+        load();
+        return;
+      }
       await api.post(`/prize-payments/${row.id}/approve`);
       load();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queuePrizeApprove(row.id, { group_name: row.group_name, winning_member_name: row.winning_member_name });
+        setBannerSuccess(`Prize approved for ${row.winning_member_name} (queued for sync).`);
+        load();
+        return;
+      }
       setActionError(err.message);
     } finally {
       setBusyId(null);
@@ -107,15 +145,44 @@ export default function PrizePayments() {
   async function executeConfirm(reason) {
     if (!confirmAction) return;
     const { type, row, payment } = confirmAction;
+    const offlineOnly = isOfflineId(row.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     if (type === 'revoke_approval') {
-      await api.post(`/prize-payments/${row.id}/revoke-approval`, { reason });
-      setBannerSuccess(`Prize approval for ${row.winning_member_name} (${row.group_name} #${row.winning_ticket_number}) was revoked.`);
+      if (offlineOnly) {
+        await queuePrizeRevokeApproval(row.id, reason, { group_name: row.group_name });
+        setBannerSuccess(`Prize approval for ${row.winning_member_name} revoked (queued for sync).`);
+      } else {
+        try {
+          await api.post(`/prize-payments/${row.id}/revoke-approval`, { reason });
+          setBannerSuccess(`Prize approval for ${row.winning_member_name} (${row.group_name} #${row.winning_ticket_number}) was revoked.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queuePrizeRevokeApproval(row.id, reason, { group_name: row.group_name });
+            setBannerSuccess(`Prize approval for ${row.winning_member_name} revoked (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
     } else if (type === 'reverse_disbursement') {
       const targetPaymentId = payment?.id ?? row.payment_id;
       const targetReceipt = payment?.receipt_number ?? row.receipt_number ?? '';
       const targetAmount = payment?.amount ?? row.last_paid_amount ?? row.paid_amount ?? row.prize_amount;
-      await api.post(`/payments/${targetPaymentId}/reverse`, { reason });
-      setBannerSuccess(`Prize disbursement ${targetReceipt} (${formatCurrency(targetAmount)}) was reversed.`);
+      if (offlineOnly || isOfflineId(targetPaymentId)) {
+        await queuePaymentReverse({ id: targetPaymentId, receipt_number: targetReceipt, amount: targetAmount, payment_type: 'prize' }, reason);
+        setBannerSuccess(`Prize disbursement ${targetReceipt} (${formatCurrency(targetAmount)}) reversed (queued for sync).`);
+      } else {
+        try {
+          await api.post(`/payments/${targetPaymentId}/reverse`, { reason });
+          setBannerSuccess(`Prize disbursement ${targetReceipt} (${formatCurrency(targetAmount)}) was reversed.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queuePaymentReverse({ id: targetPaymentId, receipt_number: targetReceipt, amount: targetAmount, payment_type: 'prize' }, reason);
+            setBannerSuccess(`Prize disbursement ${targetReceipt} (${formatCurrency(targetAmount)}) reversed (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
     }
     setConfirmAction(null);
     load();

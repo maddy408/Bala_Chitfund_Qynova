@@ -1,9 +1,12 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
+import { getActiveOutboxEntries } from '../offline/overlay';
+import { applyOutboxToAuctions, applyOutboxToGroupOptions } from '../offline/moduleOverlays';
+import { isOfflineId, queueAuctionCancel, queueAuctionDelete } from '../offline/sync';
 import ScheduleAuctionModal from '../components/ScheduleAuctionModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import WhatsAppModal from '../components/WhatsAppModal';
@@ -62,7 +65,9 @@ export default function Auctions() {
   const queryStr = buildQuery();
 
   const refreshGroups = useCallback(() => {
-    api.get('/groups/options').then(setGroups).catch(() => {});
+    Promise.all([api.get('/groups/options'), getActiveOutboxEntries()])
+      .then(([g, activeOutbox]) => setGroups(applyOutboxToGroupOptions(g, activeOutbox)))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -74,31 +79,82 @@ export default function Auctions() {
     setError('');
     api
       .getWithMeta(`/auctions?${queryStr}`)
-      .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && page > data.pagination.total_pages) {
-          setPage(data.pagination.total_pages);
+      .then(async ({ data, fromCache, cachedAt }) => {
+        const activeOutbox = await getActiveOutboxEntries();
+        const basePagination = data.pagination || { page, limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToAuctions(
+          data.items || [],
+          basePagination,
+          activeOutbox,
+          filters,
+          searchInput
+        );
+        if (overlaid.pagination?.total_pages > 0 && page > overlaid.pagination.total_pages) {
+          setPage(overlaid.pagination.total_pages);
           return;
         }
-        setAuctions(data.items || []);
-        setPagination(data.pagination || { page, limit, total_records: 0, total_pages: 0 });
+        setAuctions(overlaid.items || []);
+        setPagination(overlaid.pagination || basePagination);
         setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [queryStr, page, limit, setPage]);
+  }, [queryStr, page, limit, setPage, filters, searchInput]);
 
   useEffect(load, [load]);
+
+  useEffect(() => {
+    const onSynced = () => {
+      load();
+      refreshGroups();
+    };
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [load, refreshGroups]);
 
   async function executeAuctionAction(reason) {
     if (!confirmAction) return;
     const { type, auction } = confirmAction;
     const monthNum = getAuctionMonthNumber(auction);
+    const offlineOnly = isOfflineId(auction.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     if (type === 'delete') {
-      await api.delete(`/auctions/${auction.id}`, { reason });
-      setBannerSuccess(`Scheduled auction (${auction.group_name} Month #${monthNum}) was deleted.`);
+      if (offlineOnly) {
+        const res = await queueAuctionDelete(auction, reason);
+        setBannerSuccess(
+          res.deletedLocally
+            ? `Scheduled auction (${auction.group_name} Month #${monthNum}) removed from offline queue.`
+            : `Scheduled auction (${auction.group_name} Month #${monthNum}) deleted (queued for sync).`
+        );
+      } else {
+        try {
+          await api.delete(`/auctions/${auction.id}`, { reason });
+          setBannerSuccess(`Scheduled auction (${auction.group_name} Month #${monthNum}) was deleted.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueAuctionDelete(auction, reason);
+            setBannerSuccess(`Scheduled auction (${auction.group_name} Month #${monthNum}) deleted (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
     } else if (type === 'cancel') {
-      await api.post(`/auctions/${auction.id}/cancel`, { reason });
-      setBannerSuccess(`Auction (${auction.group_name} Month #${monthNum}) was cancelled.`);
+      if (offlineOnly) {
+        await queueAuctionCancel(auction, reason);
+        setBannerSuccess(`Auction (${auction.group_name} Month #${monthNum}) cancelled (queued for sync).`);
+      } else {
+        try {
+          await api.post(`/auctions/${auction.id}/cancel`, { reason });
+          setBannerSuccess(`Auction (${auction.group_name} Month #${monthNum}) was cancelled.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueAuctionCancel(auction, reason);
+            setBannerSuccess(`Auction (${auction.group_name} Month #${monthNum}) cancelled (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
     }
     setConfirmAction(null);
     load();

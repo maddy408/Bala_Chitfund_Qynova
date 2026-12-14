@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Modal from './Modal';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
+import { isOfflineId, queueAuction, saveAuctionOfflineEdit } from '../offline/sync';
 
 function parseAmountField(raw, label, required) {
   const trimmed = String(raw ?? '').trim();
@@ -84,18 +85,46 @@ export default function ScheduleAuctionModal({ groups, auction = null, onClose, 
     }
 
     setSubmitting(true);
+    const payload = {
+      ...form,
+      min_starting_amount: minRes.value,
+      max_starting_amount: maxRes.value,
+      expected_discount_amount: expectedRes.value,
+    };
+    const selectedGroup = groups.find((g) => String(g.id) === String(form.group_id));
+    const queueOffline = async () => {
+      if (isEdit) {
+        const saved = await saveAuctionOfflineEdit(auction, payload);
+        onSaved(saved);
+      } else {
+        const entry = await queueAuction(payload, {
+          group_name: selectedGroup?.name || '',
+          group_code: selectedGroup?.group_code || '',
+          chit_value: selectedGroup?.chit_value || 0,
+          ticket_count: selectedGroup?.ticket_count || 0,
+          group_start_date: selectedGroup?.start_date || '',
+        });
+        onSaved({ ...payload, id: `offline-auction-${entry.uuid}`, is_offline: true, has_pending_sync: true });
+      }
+    };
+    const offlineOnly =
+      (isEdit && isOfflineId(auction.id)) ||
+      isOfflineId(form.group_id) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
-      const payload = {
-        ...form,
-        min_starting_amount: minRes.value,
-        max_starting_amount: maxRes.value,
-        expected_discount_amount: expectedRes.value,
-      };
+      if (offlineOnly) {
+        await queueOffline();
+        return;
+      }
       const saved = isEdit
         ? await api.put(`/auctions/${auction.id}`, payload)
         : await api.post('/auctions', payload);
       onSaved(saved);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueOffline();
+        return;
+      }
       const firstFieldErr = err.errors ? Object.values(err.errors).flat()[0] : null;
       setError(firstFieldErr || err.message);
     } finally {

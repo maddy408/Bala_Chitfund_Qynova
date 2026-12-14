@@ -5,6 +5,7 @@ import { useCompanySettings } from '../../context/CompanySettingsContext';
 import { LanguageToggle, useLanguage } from '../../context/LanguageContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { subscribeOutboxState, syncOutbox } from '../../offline/sync';
+import { warmOfflineCache } from '../../offline/warmup';
 import {
   BrandPeopleIcon,
   HomeIcon,
@@ -64,8 +65,15 @@ export default function AppLayout() {
     const unsubscribe = subscribeOutboxState(({ pendingCount, failedCount }) => {
       setOutboxState({ pendingCount, failedCount });
     });
-    if (isOnline) syncOutbox();
-    return unsubscribe;
+    if (isOnline) {
+      syncOutbox().then(() => warmOfflineCache());
+    }
+    const onSynced = () => warmOfflineCache();
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('chitfund:outbox-synced', onSynced);
+    };
   }, [isOnline]);
 
   useEffect(() => {

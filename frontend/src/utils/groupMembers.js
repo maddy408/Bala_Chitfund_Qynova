@@ -23,9 +23,12 @@ export function buildTicketAssignmentsPayload(selected) {
   const assignments = [];
   for (const item of selected) {
     const qty = Math.max(0, Number(item.quantity) || 0);
+    const mid = typeof item.member.id === 'string' && item.member.id.startsWith('offline-')
+      ? item.member.id
+      : Number(item.member.id);
     for (let i = 0; i < qty; i++) {
       assignments.push({
-        member_id: Number(item.member.id),
+        member_id: mid,
         ticket_number: nextTicket++,
       });
     }
@@ -47,7 +50,8 @@ export function validateGroupMemberAssignments(selected, totalTickets) {
 
   const seenMembers = new Set();
   for (const item of selected) {
-    const memberId = Number(item.member?.id);
+    const rawId = item.member?.id;
+    const memberId = rawId !== undefined && rawId !== null ? String(rawId) : '';
     if (!memberId) {
       return 'Invalid member selection found.';
     }

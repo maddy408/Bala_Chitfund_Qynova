@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
-import { api } from '../../services/api';
+import { api, ApiError } from '../../services/api';
+import { getActiveOutboxEntries } from '../../offline/overlay';
+import { applyOutboxToSettings } from '../../offline/moduleOverlays';
+import { queueSettingsUpdate } from '../../offline/sync';
 import { BuildingIcon } from '../ThemeIcons';
 import SectionCard from './SectionCard';
 import { useLanguage } from '../../context/LanguageContext';
@@ -22,9 +25,8 @@ export default function CompanySettingsSection() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api
-      .get('/settings')
-      .then(setForm)
+    Promise.all([api.get('/settings'), getActiveOutboxEntries()])
+      .then(([data, activeOutbox]) => setForm(applyOutboxToSettings(data, activeOutbox)))
       .catch((err) => setBannerError(err.message || t('companySettings.loadFailed')));
   }, []);
 
@@ -80,10 +82,22 @@ export default function CompanySettingsSection() {
     setErrors({});
     setSaving(true);
     try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await queueSettingsUpdate(payload);
+        setSaved(true);
+        setTimeout(() => setSaved(false), 3000);
+        return;
+      }
       await api.put('/settings', payload);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueSettingsUpdate(payload);
+        setSaved(true);
+        setTimeout(() => setSaved(false), 3000);
+        return;
+      }
       if (err.errors) setErrors(err.errors);
       setBannerError(err.message || t('companySettings.saveFailed'));
     } finally {

@@ -18,13 +18,24 @@ export default function Bootstrap() {
     try {
       const statusRes = await fetch(`${API_URL}/license/status`).then((r) => r.json());
       if (!statusRes.data.activated) {
+        localStorage.removeItem('chitfund_bootstrap_ready');
         setStage('license');
         return;
       }
       const setupRes = await fetch(`${API_URL}/setup/status`).then((r) => r.json());
-      setStage(setupRes.data.needs_owner_setup ? 'owner-setup' : 'ready');
+      if (setupRes.data.needs_owner_setup) {
+        localStorage.removeItem('chitfund_bootstrap_ready');
+        setStage('owner-setup');
+      } else {
+        localStorage.setItem('chitfund_bootstrap_ready', '1');
+        setStage('ready');
+      }
     } catch {
-      setError(true);
+      if (localStorage.getItem('chitfund_bootstrap_ready') === '1') {
+        setStage('ready');
+      } else {
+        setError(true);
+      }
     }
   }
 

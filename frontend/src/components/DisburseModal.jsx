@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import Modal from './Modal';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { formatCurrency } from '../utils/format';
+import { isOfflineId, queuePrizeDisburse } from '../offline/sync';
 
 function createClientUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -49,14 +50,30 @@ export default function DisburseModal({ row, onClose, onSaved }) {
     if (submitting || amountError) return;
     setError('');
     setSubmitting(true);
+    const payload = {
+      ...form,
+      amount: roundedAmount,
+      client_uuid: clientUuidRef.current,
+    };
+    const meta = {
+      group_name: row.group_name,
+      winning_member_name: row.winning_member_name,
+    };
+    const offlineOnly = isOfflineId(row.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
-      const payment = await api.post(`/prize-payments/${row.id}/disburse`, {
-        ...form,
-        amount: roundedAmount,
-        client_uuid: clientUuidRef.current,
-      });
+      if (offlineOnly) {
+        const entry = await queuePrizeDisburse(row.id, payload, meta);
+        onSaved({ ...payload, id: `offline-disb-${entry.uuid}`, queued: true });
+        return;
+      }
+      const payment = await api.post(`/prize-payments/${row.id}/disburse`, payload);
       onSaved(payment);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        const entry = await queuePrizeDisburse(row.id, payload, meta);
+        onSaved({ ...payload, id: `offline-disb-${entry.uuid}`, queued: true });
+        return;
+      }
       setError(err.message);
     } finally {
       setSubmitting(false);

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
-import { queuePayment } from '../offline/sync';
+import { queuePayment, isOfflineId } from '../offline/sync';
 
 function formatMonthLabel(dateStr) {
   if (!dateStr) return '-';
@@ -28,8 +28,14 @@ function makeClientUuid() {
 export default function PaymentModal({ installment, onClose, onSaved }) {
   const defaultRemaining = Math.max(0, Number(installment.due_amount) - Number(installment.paid_amount));
   const [clientUuid] = useState(makeClientUuid);
-  const [schedule, setSchedule] = useState([installment]);
-  const [loadingSchedule, setLoadingSchedule] = useState(true);
+  const [schedule, setSchedule] = useState(
+    Array.isArray(installment.schedule) && installment.schedule.length > 0
+      ? installment.schedule
+      : [installment]
+  );
+  const [loadingSchedule, setLoadingSchedule] = useState(
+    !(Array.isArray(installment.schedule) && installment.schedule.length > 0) && !isOfflineId(installment.group_ticket_id)
+  );
   const [selectedMap, setSelectedMap] = useState({
     [installment.id]: defaultRemaining.toFixed(2),
   });
@@ -42,6 +48,15 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (Array.isArray(installment.schedule) && installment.schedule.length > 0) {
+      setSchedule(installment.schedule);
+      setLoadingSchedule(false);
+      return undefined;
+    }
+    if (isOfflineId(installment.group_ticket_id)) {
+      setLoadingSchedule(false);
+      return undefined;
+    }
     let active = true;
     setLoadingSchedule(true);
     api
@@ -130,6 +145,38 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
     }
 
     setSubmitting(true);
+
+    const hasOfflineInst = allocations.some((item) => isOfflineId(item.installment.id));
+    if (hasOfflineInst || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      let lastEntry = null;
+      for (const item of allocations) {
+        const body = {
+          ...form,
+          amount: Number(item.amount).toFixed(2),
+          installment_id: item.installment.id,
+        };
+        lastEntry = await queuePayment(body, {
+          member_id: installment.member_id ?? null,
+          group_ticket_id: installment.group_ticket_id ?? null,
+          group_id: installment.group_id ?? null,
+          member_name: installment.member_name,
+          member_code: installment.member_code,
+          group_name: installment.group_name,
+          group_code: installment.group_code,
+          ticket_number: installment.ticket_number,
+          installment_number: item.installment.installment_number,
+          due_date: item.installment.due_date,
+          amount: Number(item.amount).toFixed(2),
+        });
+      }
+      setSubmitting(false);
+      onSaved({
+        queued: true,
+        amount: totalAmount.toFixed(2),
+        offline_uuid: lastEntry?.uuid,
+      });
+      return;
+    }
 
     try {
       if (allocations.length === 1) {

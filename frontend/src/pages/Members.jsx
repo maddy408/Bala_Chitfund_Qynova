@@ -1,9 +1,10 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { applyOutboxToMembers, getActiveOutboxEntries } from '../offline/overlay';
+import { isOfflineId, queueMemberDelete, queueMemberStatusChange } from '../offline/sync';
 import MemberFormModal from '../components/MemberFormModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
@@ -104,7 +105,7 @@ export default function Members() {
 
   function handleSaved(saved) {
     setModalMember(undefined);
-    if (saved?.is_offline) {
+    if (saved?.is_offline || saved?.has_pending_sync) {
       setBannerSuccess(t('members.offlineSaved', { name: saved.name }));
     }
     load();
@@ -113,17 +114,69 @@ export default function Members() {
   async function executeMemberAction(reason) {
     if (!confirmAction) return;
     const { type, member } = confirmAction;
+    const offlineOnly = isOfflineId(member.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
+
     if (type === 'delete') {
-      await api.delete(`/members/${member.id}`, { reason });
-      setBannerSuccess(t('members.deletedSuccess', { name: member.name, code: member.member_code }));
-      setDeleteBlockedNotice(null);
+      if (offlineOnly) {
+        const res = await queueMemberDelete(member, reason);
+        setBannerSuccess(
+          res.deletedLocally
+            ? `Customer "${member.name}" removed from offline queue.`
+            : `${t('members.deletedSuccess', { name: member.name, code: member.member_code })} (Queued for sync)`
+        );
+        setDeleteBlockedNotice(null);
+      } else {
+        try {
+          await api.delete(`/members/${member.id}`, { reason });
+          setBannerSuccess(t('members.deletedSuccess', { name: member.name, code: member.member_code }));
+          setDeleteBlockedNotice(null);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueMemberDelete(member, reason);
+            setBannerSuccess(`${t('members.deletedSuccess', { name: member.name, code: member.member_code })} (Queued for sync)`);
+            setDeleteBlockedNotice(null);
+          } else {
+            throw err;
+          }
+        }
+      }
     } else if (type === 'deactivate') {
-      await api.post(`/members/${member.id}/deactivate`, { reason });
-      setBannerSuccess(t('members.deactivatedSuccess', { name: member.name, code: member.member_code }));
-      setDeleteBlockedNotice(null);
+      if (offlineOnly) {
+        await queueMemberStatusChange(member, false, reason);
+        setBannerSuccess(`${t('members.deactivatedSuccess', { name: member.name, code: member.member_code })} (Queued for sync)`);
+        setDeleteBlockedNotice(null);
+      } else {
+        try {
+          await api.post(`/members/${member.id}/deactivate`, { reason });
+          setBannerSuccess(t('members.deactivatedSuccess', { name: member.name, code: member.member_code }));
+          setDeleteBlockedNotice(null);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueMemberStatusChange(member, false, reason);
+            setBannerSuccess(`${t('members.deactivatedSuccess', { name: member.name, code: member.member_code })} (Queued for sync)`);
+            setDeleteBlockedNotice(null);
+          } else {
+            throw err;
+          }
+        }
+      }
     } else if (type === 'activate') {
-      await api.post(`/members/${member.id}/activate`, { reason });
-      setBannerSuccess(t('members.activatedSuccess', { name: member.name, code: member.member_code }));
+      if (offlineOnly) {
+        await queueMemberStatusChange(member, true, reason);
+        setBannerSuccess(`${t('members.activatedSuccess', { name: member.name, code: member.member_code })} (Queued for sync)`);
+      } else {
+        try {
+          await api.post(`/members/${member.id}/activate`, { reason });
+          setBannerSuccess(t('members.activatedSuccess', { name: member.name, code: member.member_code }));
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueMemberStatusChange(member, true, reason);
+            setBannerSuccess(`${t('members.activatedSuccess', { name: member.name, code: member.member_code })} (Queued for sync)`);
+          } else {
+            throw err;
+          }
+        }
+      }
     }
     setConfirmAction(null);
     load();
@@ -226,13 +279,11 @@ export default function Members() {
                   return (
                     <tr
                       key={m.id}
-                      className={m.is_offline ? '' : 'clickable-row'}
-                      tabIndex={m.is_offline ? undefined : 0}
-                      onClick={() => {
-                        if (!m.is_offline) navigate(`/members/${m.id}/ledger`);
-                      }}
+                      className="clickable-row"
+                      tabIndex={0}
+                      onClick={() => navigate(`/members/${m.id}/ledger`)}
                       onKeyDown={(e) => {
-                        if (!m.is_offline && (e.key === 'Enter' || e.key === ' ')) {
+                        if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           navigate(`/members/${m.id}/ledger`);
                         }
@@ -243,7 +294,14 @@ export default function Members() {
                         {m.is_offline ? (
                           <span className="badge badge-warning">{t('common.pendingSync')}</span>
                         ) : (
-                          m.member_code
+                          <>
+                            {m.member_code}
+                            {m.has_pending_sync && (
+                              <span className="badge badge-warning" style={{ marginLeft: 6, fontSize: 10 }}>
+                                {t('common.pendingSync')}
+                              </span>
+                            )}
+                          </>
                         )}
                       </td>
                       <td>{m.name}</td>
@@ -255,7 +313,6 @@ export default function Members() {
                         </span>
                       </td>
                       <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                        {!m.is_offline && (
                           <div className="row-actions">
                             <button
                               type="button"
@@ -337,7 +394,6 @@ export default function Members() {
                             <ChevronRightIcon />
                           </span>
                           </div>
-                        )}
                       </td>
                     </tr>
                   );

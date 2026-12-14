@@ -3,7 +3,9 @@ import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
 import ManageGroupMembersModal from './ManageGroupMembersModal';
 import MemberFormModal from './MemberFormModal';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
+import { applyOutboxToMemberOptions, getActiveOutboxEntries } from '../offline/overlay';
+import { isOfflineId, queueGroup, saveGroupOfflineEdit } from '../offline/sync';
 import {
   buildTicketAssignmentsPayload,
   filterMemberOptions,
@@ -64,10 +66,9 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
     if (isEdit) return;
     let active = true;
     setLoadingMembers(true);
-    api
-      .get('/members/options')
-      .then((opts) => {
-        if (active) setMembers(Array.isArray(opts) ? opts : []);
+    Promise.all([api.get('/members/options'), getActiveOutboxEntries()])
+      .then(([opts, activeOutbox]) => {
+        if (active) setMembers(applyOutboxToMemberOptions(Array.isArray(opts) ? opts : [], activeOutbox));
       })
       .catch((err) => {
         if (active) setBannerError(err.message || 'Failed to load members');
@@ -111,7 +112,7 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
   const selectedQuantityById = useMemo(() => {
     const map = new Map();
     for (const item of selected) {
-      map.set(Number(item.member.id), item.quantity);
+      map.set(String(item.member.id), item.quantity);
     }
     return map;
   }, [selected]);
@@ -273,19 +274,57 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
 
   async function performSave() {
     setSubmitting(true);
+    const payload = isEdit
+      ? form
+      : {
+          ...form,
+          assignments: buildTicketAssignmentsPayload(selected),
+        };
+    const queueOffline = async () => {
+      if (isEdit) {
+        const saved = await saveGroupOfflineEdit(group, payload);
+        setConfirmFinancialSave(false);
+        onSaved(saved);
+      } else {
+        const entry = await queueGroup(payload, {
+          assigned_members: selected.map((s) => ({
+            id: s.member.id,
+            name: s.member.name,
+            phone: s.member.phone || '',
+            member_code: s.member.member_code || 'PENDING',
+          })),
+        });
+        setConfirmFinancialSave(false);
+        onSaved({
+          ...payload,
+          id: `offline-group-${entry.uuid}`,
+          group_code: 'PENDING',
+          is_offline: true,
+          has_pending_sync: true,
+        });
+      }
+    };
+
+    const offlineOnly =
+      (isEdit && isOfflineId(group.id)) ||
+      (!isEdit && selected.some((s) => isOfflineId(s.member.id))) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
+
     try {
-      const payload = isEdit
-        ? form
-        : {
-            ...form,
-            assignments: buildTicketAssignmentsPayload(selected),
-          };
+      if (offlineOnly) {
+        await queueOffline();
+        return;
+      }
       const saved = isEdit
         ? await api.put(`/groups/${group.id}`, payload)
         : await api.post('/groups', payload);
       setConfirmFinancialSave(false);
       onSaved(saved);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueOffline();
+        return;
+      }
       setConfirmFinancialSave(false);
       if (err.errors) setErrors(err.errors);
       setBannerError(err.message || 'Failed to save chit group');

@@ -1,9 +1,24 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/format';
+import { getActiveOutboxEntries } from '../offline/overlay';
+import {
+  applyOutboxToAuction,
+  applyOutboxToAuctionBids,
+  getOfflineAuction,
+} from '../offline/moduleOverlays';
+import {
+  isOfflineId,
+  queueAuctionBid,
+  queueAuctionBidDelete,
+  queueAuctionCancel,
+  queueAuctionDelete,
+  queueAuctionFinalize,
+  resolveSyncedAuctionId,
+} from '../offline/sync';
 import Modal from '../components/Modal';
 import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -78,27 +93,67 @@ export default function AuctionDetail() {
   const bidsQueryStr = bidsParams.buildQuery();
   const divQueryStr = divParams.buildQuery();
 
-  const loadAuction = useCallback(() => {
+  const loadAuction = useCallback(async () => {
+    const activeOutbox = await getActiveOutboxEntries();
+    if (isOfflineId(id)) {
+      const syncedId = await resolveSyncedAuctionId(id);
+      if (syncedId) {
+        navigate(`/auctions/${syncedId}`, { replace: true });
+        return;
+      }
+      const offAuction = getOfflineAuction(id, activeOutbox);
+      if (!offAuction) {
+        setError('Offline auction not found or was deleted.');
+        setAuction(null);
+        return;
+      }
+      if (!offAuction.eligible_tickets && offAuction.group_id && !isOfflineId(offAuction.group_id)) {
+        try {
+          const tks = await api.get(`/groups/${offAuction.group_id}/tickets/all`);
+          offAuction.eligible_tickets = (Array.isArray(tks) ? tks : tks?.items || []).filter((t) => t.status === 'active');
+        } catch {
+          offAuction.eligible_tickets = [];
+        }
+      }
+      setAuction(offAuction);
+      return;
+    }
     api
       .getWithMeta(`/auctions/${id}`)
       .then(({ data, fromCache, cachedAt }) => {
-        setAuction(data);
+        const overlaid = applyOutboxToAuction(data, activeOutbox);
+        if (!overlaid) {
+          setError('Auction was deleted offline (pending sync).');
+          setAuction(null);
+          return;
+        }
+        setAuction(overlaid);
         if (fromCache) setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message));
-  }, [id]);
+  }, [id, navigate]);
 
-  const loadBids = useCallback(() => {
+  const loadBids = useCallback(async () => {
     setBidsLoading(true);
+    const activeOutbox = await getActiveOutboxEntries();
+    if (isOfflineId(id)) {
+      const overlaid = applyOutboxToAuctionBids([], { page: bidsParams.page, limit: bidsParams.limit, total_records: 0, total_pages: 0 }, id, activeOutbox);
+      setBids(overlaid.items || []);
+      setBidsPagination(overlaid.pagination);
+      setBidsLoading(false);
+      return;
+    }
     api
       .getWithMeta(`/auctions/${id}/bids?${bidsQueryStr}`)
       .then(({ data, fromCache, cachedAt }) => {
-        if (data.pagination?.total_pages > 0 && bidsParams.page > data.pagination.total_pages) {
-          bidsParams.setPage(data.pagination.total_pages);
+        const basePagination = data.pagination || { page: bidsParams.page, limit: bidsParams.limit, total_records: 0, total_pages: 0 };
+        const overlaid = applyOutboxToAuctionBids(data.items || [], basePagination, id, activeOutbox);
+        if (overlaid.pagination?.total_pages > 0 && bidsParams.page > overlaid.pagination.total_pages) {
+          bidsParams.setPage(overlaid.pagination.total_pages);
           return;
         }
-        setBids(data.items || []);
-        setBidsPagination(data.pagination || { page: bidsParams.page, limit: bidsParams.limit, total_records: 0, total_pages: 0 });
+        setBids(overlaid.items || []);
+        setBidsPagination(overlaid.pagination || basePagination);
         if (fromCache) setCacheInfo({ fromCache, cachedAt });
       })
       .catch((err) => setError(err.message))
@@ -106,6 +161,11 @@ export default function AuctionDetail() {
   }, [id, bidsQueryStr, bidsParams.page, bidsParams.limit, bidsParams.setPage]);
 
   const loadDividends = useCallback(() => {
+    if (isOfflineId(id)) {
+      setDividends([]);
+      setDivLoading(false);
+      return;
+    }
     setDivLoading(true);
     api
       .getWithMeta(`/auctions/${id}/dividends?${divQueryStr}`)
@@ -122,8 +182,18 @@ export default function AuctionDetail() {
       .finally(() => setDivLoading(false));
   }, [id, divQueryStr, divParams.page, divParams.limit, divParams.setPage]);
 
-  useEffect(loadAuction, [loadAuction]);
-  useEffect(loadBids, [loadBids]);
+  useEffect(() => {
+    loadAuction();
+    const onSynced = () => {
+      loadAuction();
+      loadBids();
+    };
+    window.addEventListener('chitfund:outbox-synced', onSynced);
+    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+  }, [loadAuction, loadBids]);
+  useEffect(() => {
+    loadBids();
+  }, [loadBids]);
   useEffect(() => {
     if (auction && auction.status !== 'scheduled') {
       loadDividends();
@@ -134,12 +204,34 @@ export default function AuctionDetail() {
     e.preventDefault();
     setBidError('');
     setBusy(true);
+    const ticketObj = (auction?.eligible_tickets || []).find((t) => String(t.id) === String(bidForm.group_ticket_id));
+    const bidMeta = {
+      ticket_number: ticketObj?.ticket_number || '',
+      member_id: ticketObj?.member_id || null,
+      member_name: ticketObj?.member_name || 'Member',
+      member_phone: ticketObj?.member_phone || '',
+    };
+    const offlineOnly = isOfflineId(id) || isOfflineId(bidForm.group_ticket_id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
+      if (offlineOnly) {
+        await queueAuctionBid(id, bidForm, bidMeta);
+        setBidForm({ group_ticket_id: '', bid_amount: '' });
+        loadAuction();
+        loadBids();
+        return;
+      }
       await api.post(`/auctions/${id}/bids`, bidForm);
       setBidForm({ group_ticket_id: '', bid_amount: '' });
       loadAuction();
       loadBids();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueAuctionBid(id, bidForm, bidMeta);
+        setBidForm({ group_ticket_id: '', bid_amount: '' });
+        loadAuction();
+        loadBids();
+        return;
+      }
       setBidError(err.message);
     } finally {
       setBusy(false);
@@ -156,12 +248,36 @@ export default function AuctionDetail() {
     if (!selectedWinner) return;
     setFinalizeError('');
     setBusy(true);
+    const winningBid = bids.find((b) => String(b.id) === String(selectedWinner));
+    const discountAmt = Number(winningBid?.bid_amount || 0);
+    const chitVal = Number(auction?.chit_value || 0);
+    const ticketCount = Math.max(1, Number(auction?.ticket_count || 1));
+    const prizeAmt = Math.max(0, chitVal - discountAmt);
+    const divPerTicket = Math.round((discountAmt / ticketCount) * 100) / 100;
+    const finMeta = {
+      winning_ticket_id: winningBid?.group_ticket_id ?? null,
+      winning_ticket_number: winningBid?.ticket_number ?? null,
+      winning_member_id: winningBid?.member_id ?? null,
+      winning_member_name: winningBid?.member_name || 'Winner',
+      winning_member_phone: winningBid?.member_phone || '',
+      discount_amount: discountAmt,
+      prize_amount: prizeAmt,
+      dividend_per_ticket: divPerTicket,
+    };
+    const offlineOnly = isOfflineId(id) || isOfflineId(selectedWinner) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
+      if (offlineOnly) {
+        await queueAuctionFinalize(id, isOfflineId(selectedWinner) ? selectedWinner : Number(selectedWinner), finMeta);
+        setShowFinalizeConfirm(false);
+        setBannerSuccess('Auction finalized offline (queued for sync).');
+        loadAuction();
+        loadBids();
+        return;
+      }
       const finalized = await api.post(`/auctions/${id}/finalize`, { winning_bid_id: Number(selectedWinner) });
       setShowFinalizeConfirm(false);
       loadAuction();
       loadBids();
-      const winningBid = bids.find((b) => String(b.id) === String(selectedWinner));
       setWhatsAppCtx({
         templateKey: 'auction_winner',
         context: { auction_id: Number(id) },
@@ -169,6 +285,14 @@ export default function AuctionDetail() {
         groupTicketId: finalized?.winning_ticket_id || winningBid?.group_ticket_id || null,
       });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueAuctionFinalize(id, isOfflineId(selectedWinner) ? selectedWinner : Number(selectedWinner), finMeta);
+        setShowFinalizeConfirm(false);
+        setBannerSuccess('Auction finalized offline (queued for sync).');
+        loadAuction();
+        loadBids();
+        return;
+      }
       setFinalizeError(err.message);
       setShowFinalizeConfirm(false);
     } finally {
@@ -178,14 +302,43 @@ export default function AuctionDetail() {
 
   async function executeConfirm(reason) {
     if (!confirmAction) return;
+    const offlineOnly = isOfflineId(id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     if (confirmAction.type === 'delete_auction') {
-      await api.delete(`/auctions/${id}`, { reason });
-      navigate('/auctions');
-      return;
+      if (offlineOnly) {
+        await queueAuctionDelete(auction, reason);
+        navigate('/auctions');
+        return;
+      }
+      try {
+        await api.delete(`/auctions/${id}`, { reason });
+        navigate('/auctions');
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 0) {
+          await queueAuctionDelete(auction, reason);
+          navigate('/auctions');
+          return;
+        }
+        throw err;
+      }
     }
     if (confirmAction.type === 'cancel_auction') {
-      await api.post(`/auctions/${id}/cancel`, { reason });
-      setBannerSuccess('Auction was cancelled.');
+      if (offlineOnly) {
+        await queueAuctionCancel(auction, reason);
+        setBannerSuccess('Auction cancelled (queued for sync).');
+      } else {
+        try {
+          await api.post(`/auctions/${id}/cancel`, { reason });
+          setBannerSuccess('Auction was cancelled.');
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueAuctionCancel(auction, reason);
+            setBannerSuccess('Auction cancelled (queued for sync).');
+          } else {
+            throw err;
+          }
+        }
+      }
       setConfirmAction(null);
       loadAuction();
       loadBids();
@@ -193,9 +346,25 @@ export default function AuctionDetail() {
     }
     if (confirmAction.type === 'delete_bid') {
       const b = confirmAction.bid;
-      await api.delete(`/auctions/${id}/bids/${b.id}`, { reason });
-      if (selectedWinner === String(b.id)) setSelectedWinner('');
-      setBannerSuccess(`Bid of ${formatCurrency(b.bid_amount)} on Ticket #${b.ticket_number} was removed.`);
+      if (offlineOnly || isOfflineId(b.id)) {
+        await queueAuctionBidDelete(id, b, reason);
+        if (selectedWinner === String(b.id)) setSelectedWinner('');
+        setBannerSuccess(`Bid of ${formatCurrency(b.bid_amount)} on Ticket #${b.ticket_number} removed (queued for sync).`);
+      } else {
+        try {
+          await api.delete(`/auctions/${id}/bids/${b.id}`, { reason });
+          if (selectedWinner === String(b.id)) setSelectedWinner('');
+          setBannerSuccess(`Bid of ${formatCurrency(b.bid_amount)} on Ticket #${b.ticket_number} was removed.`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 0) {
+            await queueAuctionBidDelete(id, b, reason);
+            if (selectedWinner === String(b.id)) setSelectedWinner('');
+            setBannerSuccess(`Bid of ${formatCurrency(b.bid_amount)} on Ticket #${b.ticket_number} removed (queued for sync).`);
+          } else {
+            throw err;
+          }
+        }
+      }
       setConfirmAction(null);
       loadAuction();
       loadBids();

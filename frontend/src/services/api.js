@@ -1,4 +1,5 @@
-import { cacheClear, cacheGetEntry, cachePut } from '../offline/db';
+import { cacheGetEntry, cachePut } from '../offline/db';
+import { resolveOfflineGet } from '../offline/localQuery';
 import { API_URL } from '../config.js';
 import { getCurrentLang, translate } from '../context/LanguageContext';
 
@@ -40,6 +41,12 @@ async function request(path, { method = 'GET', body, withMeta = false } = {}) {
           ? { data: cached.data, fromCache: true, cachedAt: cached.cachedAt }
           : cached.data;
       }
+      const synthesized = await resolveOfflineGet(path);
+      if (synthesized !== null) {
+        return withMeta
+          ? { data: synthesized.data, fromCache: true, cachedAt: synthesized.cachedAt }
+          : synthesized.data;
+      }
       throw new ApiError(
         translate(getCurrentLang(), 'validation.offlineReadError'),
         0,
@@ -65,7 +72,6 @@ async function request(path, { method = 'GET', body, withMeta = false } = {}) {
   if (method === 'GET') {
     cachePut(path, payload.data);
   } else {
-    await cacheClear();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('chitfund:data-changed', { detail: { method, path } }));
     }
