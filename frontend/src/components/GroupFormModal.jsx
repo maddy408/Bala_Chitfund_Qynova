@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
 import ManageGroupMembersModal from './ManageGroupMembersModal';
 import MemberFormModal from './MemberFormModal';
+import MemberSearchInput from './MemberSearchInput';
 import { api, ApiError } from '../services/api';
 import { applyOutboxToMemberOptions, getActiveOutboxEntries } from '../offline/overlay';
 import { applyOutboxToGroup } from '../offline/moduleOverlays';
 import { isOfflineId, queueGroup, saveGroupOfflineEdit } from '../offline/sync';
 import {
   buildTicketAssignmentsPayload,
-  filterMemberOptions,
   getTotalAssignedTickets,
   validateGroupMemberAssignments,
 } from '../utils/groupMembers';
@@ -61,7 +61,6 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
   const [memberSearch, setMemberSearch] = useState('');
   const [selected, setSelected] = useState([]); // [{ member, quantity }]
   const [showNewMember, setShowNewMember] = useState(false);
-  const searchWrapRef = useRef(null);
 
   useEffect(() => {
     if (isEdit) return;
@@ -81,17 +80,6 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
       active = false;
     };
   }, [isEdit]);
-
-  useEffect(() => {
-    if (!memberSearch) return;
-    function handleOutsideClick(e) {
-      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target)) {
-        setMemberSearch('');
-      }
-    }
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [memberSearch]);
 
   useEffect(() => {
     setLiveGroup(group);
@@ -122,11 +110,6 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
     }
     return map;
   }, [selected]);
-
-  const filteredMembers = useMemo(
-    () => filterMemberOptions(members, memberSearch),
-    [members, memberSearch]
-  );
 
   function clearFieldErrors(...fields) {
     setErrors((prev) => {
@@ -677,59 +660,23 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
                     </div>
                   </div>
 
-                  <div className="member-search-row" ref={searchWrapRef}>
-                    <div className="member-search-input-wrap">
-                      <input
-                        type="text"
-                        aria-label="Search members"
-                        placeholder="Search member by name, phone or code..."
-                        value={memberSearch}
-                        onChange={(e) => setMemberSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.stopPropagation();
-                            setMemberSearch('');
-                          }
-                        }}
-                      />
-
-                      {memberSearch.trim().length > 0 && (
-                        <div className="member-search-dropdown" role="listbox">
-                          {loadingMembers ? (
-                            <div className="member-search-empty">Loading members...</div>
-                          ) : filteredMembers.length === 0 ? (
-                            <div className="member-search-empty">
-                              No matching members found. Use &ldquo;+ Create Member&rdquo;.
-                            </div>
-                          ) : (
-                            filteredMembers.slice(0, 8).map((m) => {
-                              const currentQty = selectedQuantityById.get(String(m.id)) || 0;
-                              const atLimit = totalTickets > 0 && assignedTickets >= totalTickets;
-                              return (
-                                <button
-                                  key={m.id}
-                                  type="button"
-                                  className="member-search-option"
-                                  disabled={atLimit}
-                                  onClick={() => addMember(m)}
-                                >
-                                  <div className="member-search-option-info">
-                                    <span className="member-search-option-name">
-                                      {m.name}{' '}
-                                      <span className="assign-member-code">({m.member_code})</span>
-                                    </span>
-                                    <span className="member-search-option-meta">{m.phone}</span>
-                                  </div>
-                                  <span className="member-search-option-action">
-                                    {currentQty > 0 ? `+1 (${currentQty})` : '+ Add'}
-                                  </span>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-                    </div>
+                  <div className="member-search-row">
+                    <MemberSearchInput
+                      members={members}
+                      value={memberSearch}
+                      onChange={setMemberSearch}
+                      onSelect={addMember}
+                      loading={loadingMembers}
+                      ariaLabel="Search members"
+                      placeholder="Search member by name, phone or code..."
+                      emptyText='No matching members found. Use "+ Create Member".'
+                      emptyAllText='No active members available. Use "+ Create Member".'
+                      isOptionDisabled={() => totalTickets > 0 && assignedTickets >= totalTickets}
+                      renderAction={(m) => {
+                        const currentQty = selectedQuantityById.get(String(m.id)) || 0;
+                        return currentQty > 0 ? `+1 (${currentQty})` : '+ Add';
+                      }}
+                    />
 
                     <button
                       type="button"

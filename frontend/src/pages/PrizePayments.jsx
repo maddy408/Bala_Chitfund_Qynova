@@ -9,8 +9,6 @@ import { applyOutboxToGroupOptions, applyOutboxToPrizePayments } from '../offlin
 import {
   isOfflineId,
   queuePaymentReverse,
-  queuePrizeApprove,
-  queuePrizeRevokeApproval,
 } from '../offline/sync';
 import DisburseModal from '../components/DisburseModal';
 import WhatsAppModal from '../components/WhatsAppModal';
@@ -20,17 +18,17 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GiftIcon } from '../components/ThemeIcons';
-import { BanknoteIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon, XCircleIcon } from '../components/ActionIcons';
+import { BanknoteIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 const STATUS_LABEL_KEY = {
-  pending_approval: 'prizes.pendingApproval',
+  pending_approval: 'prizes.approvedPending',
   approved_pending_disbursement: 'prizes.approvedPending',
   partially_paid: 'prizes.partiallyPaid',
   disbursed: 'prizes.fullyPaid',
 };
 
 const STATUS_BADGE = {
-  pending_approval: 'badge badge-neutral',
+  pending_approval: 'badge badge-warning',
   approved_pending_disbursement: 'badge badge-warning',
   partially_paid: 'badge badge-warning',
   disbursed: 'badge badge-success',
@@ -67,11 +65,10 @@ export default function PrizePayments() {
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
-  const [busyId, setBusyId] = useState(null);
   const [disburseRow, setDisburseRow] = useState(null);
   const [notifyContext, setNotifyContext] = useState(null);
   const [expandedRows, setExpandedRows] = useState({});
-  const [confirmAction, setConfirmAction] = useState(null); // { type: 'revoke_approval'|'reverse_disbursement', row, payment? }
+  const [confirmAction, setConfirmAction] = useState(null); // { type: 'reverse_disbursement', row, payment? }
 
   const queryStr = buildQuery();
 
@@ -122,54 +119,11 @@ export default function PrizePayments() {
     return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
   }, [load]);
 
-  async function handleApprove(row) {
-    setActionError('');
-    setBusyId(row.id);
-    const offlineOnly = isOfflineId(row.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
-    try {
-      if (offlineOnly) {
-        await queuePrizeApprove(row.id, { group_name: row.group_name, winning_member_name: row.winning_member_name });
-        setBannerSuccess(`Prize approved for ${row.winning_member_name} (queued for sync).`);
-        load();
-        return;
-      }
-      await api.post(`/prize-payments/${row.id}/approve`);
-      load();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 0) {
-        await queuePrizeApprove(row.id, { group_name: row.group_name, winning_member_name: row.winning_member_name });
-        setBannerSuccess(`Prize approved for ${row.winning_member_name} (queued for sync).`);
-        load();
-        return;
-      }
-      setActionError(err.message);
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   async function executeConfirm(reason) {
     if (!confirmAction) return;
     const { type, row, payment } = confirmAction;
     const offlineOnly = isOfflineId(row.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
-    if (type === 'revoke_approval') {
-      if (offlineOnly) {
-        await queuePrizeRevokeApproval(row.id, reason, { group_name: row.group_name });
-        setBannerSuccess(`Prize approval for ${row.winning_member_name} revoked (queued for sync).`);
-      } else {
-        try {
-          await api.post(`/prize-payments/${row.id}/revoke-approval`, { reason });
-          setBannerSuccess(`Prize approval for ${row.winning_member_name} (${row.group_name} #${row.winning_ticket_number}) was revoked.`);
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 0) {
-            await queuePrizeRevokeApproval(row.id, reason, { group_name: row.group_name });
-            setBannerSuccess(`Prize approval for ${row.winning_member_name} revoked (queued for sync).`);
-          } else {
-            throw err;
-          }
-        }
-      }
-    } else if (type === 'reverse_disbursement') {
+    if (type === 'reverse_disbursement') {
       const targetPaymentId = payment?.id ?? row.payment_id;
       const targetReceipt = payment?.receipt_number ?? row.receipt_number ?? '';
       const targetAmount = payment?.amount ?? row.last_paid_amount ?? row.paid_amount ?? row.prize_amount;
@@ -236,7 +190,6 @@ export default function PrizePayments() {
             <label>{t('common.status')}</label>
             <select value={filters.workflow_status} onChange={(e) => setFilter('workflow_status', e.target.value)}>
               <option value="">{t('common.all')}</option>
-              <option value="pending_approval">{t('prizes.pendingApproval')}</option>
               <option value="approved_pending_disbursement">{t('prizes.approvedPending')}</option>
               <option value="partially_paid">{t('prizes.partiallyPaid')}</option>
               <option value="disbursed">{t('prizes.fullyPaid')}</option>
@@ -320,25 +273,19 @@ export default function PrizePayments() {
                           )}
                         </td>
                         <td>
-                          {r.workflow_status === 'pending_approval' && (
-                            user.role === 'owner' ? (
-                              <button className="btn" disabled={busyId === r.id} onClick={() => handleApprove(r)}>
-                                Approve
-                              </button>
-                            ) : (
-                              <span style={{ color: 'var(--color-muted)', fontSize: 13 }}>Needs owner</span>
-                            )
-                          )}
-                          {(r.workflow_status === 'approved_pending_disbursement' || r.workflow_status === 'partially_paid') && (
+                          {(r.workflow_status === 'pending_approval' ||
+                            r.workflow_status === 'approved_pending_disbursement' ||
+                            r.workflow_status === 'partially_paid') && (
                             <div className="row-actions">
                               <button
                                 type="button"
-                                className="icon-btn"
-                                title={r.workflow_status === 'partially_paid' ? 'Disburse Remaining / Partial Prize' : 'Disburse Prize'}
-                                aria-label="Disburse Prize"
+                                className="btn btn-sm"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                title={r.workflow_status === 'partially_paid' ? 'Record Remaining / Partial Settlement' : 'Record Settlement'}
                                 onClick={() => setDisburseRow(r)}
                               >
                                 <BanknoteIcon />
+                                <span>Settlement</span>
                               </button>
                               {r.payment_id && (
                                 <>
@@ -361,17 +308,6 @@ export default function PrizePayments() {
                                     <WhatsAppLogoIcon />
                                   </button>
                                 </>
-                              )}
-                              {r.workflow_status === 'approved_pending_disbursement' && user.role === 'owner' && (
-                                <button
-                                  type="button"
-                                  className="icon-btn icon-btn-danger"
-                                  title="Revoke Approval"
-                                  aria-label="Revoke Approval"
-                                  onClick={() => setConfirmAction({ type: 'revoke_approval', row: r })}
-                                >
-                                  <XCircleIcon />
-                                </button>
                               )}
                             </div>
                           )}
@@ -528,14 +464,10 @@ export default function PrizePayments() {
 
       {confirmAction && (
         <ConfirmDialog
-          title={confirmAction.type === 'revoke_approval' ? 'Revoke Prize Approval' : 'Reverse Prize Disbursement'}
-          message={
-            confirmAction.type === 'revoke_approval'
-              ? `Revoke owner approval for ${confirmAction.row.winning_member_name} (${confirmAction.row.group_name} #${confirmAction.row.winning_ticket_number}, ${formatCurrency(confirmAction.row.prize_amount)})?`
-              : `Reverse prize disbursement ${confirmAction.payment?.receipt_number || confirmAction.row.receipt_number || ''} of ${formatCurrency(confirmAction.payment?.amount ?? confirmAction.row.last_paid_amount ?? confirmAction.row.paid_amount ?? confirmAction.row.prize_amount)} for ${confirmAction.row.winning_member_name}? The payment will be marked cancelled and the remaining prize balance will be updated.`
-          }
-          confirmLabel={confirmAction.type === 'revoke_approval' ? 'Revoke Approval' : 'Reverse Disbursement'}
-          requireReason={confirmAction.type === 'reverse_disbursement'}
+          title="Reverse Prize Settlement"
+          message={`Reverse prize settlement ${confirmAction.payment?.receipt_number || confirmAction.row.receipt_number || ''} of ${formatCurrency(confirmAction.payment?.amount ?? confirmAction.row.last_paid_amount ?? confirmAction.row.paid_amount ?? confirmAction.row.prize_amount)} for ${confirmAction.row.winning_member_name}? The payment will be marked cancelled and the remaining prize balance will be updated.`}
+          confirmLabel="Reverse Settlement"
+          requireReason
           onConfirm={executeConfirm}
           onClose={() => setConfirmAction(null)}
         />

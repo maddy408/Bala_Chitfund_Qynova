@@ -67,6 +67,20 @@ class AuctionService
         $auction['eligible_tickets'] = $this->tickets->activeTicketsForGroup((int) $auction['group_id']);
         $auction['dividends'] = $this->dividends->forAuction($id);
 
+        if ($auction['status'] === 'completed' && !empty($auction['winning_ticket_id'])) {
+            $prizeRow = $this->auctions->findPrizeWorkflowRow($id);
+            if ($prizeRow) {
+                $enriched = (new PrizePaymentService($this->auctions))->enrichWorkflowRow($prizeRow);
+                $auction['paid_amount'] = $enriched['paid_amount'];
+                $auction['remaining_balance'] = $enriched['remaining_balance'];
+                $auction['workflow_status'] = $enriched['workflow_status'];
+                $auction['payment_status_label'] = $enriched['payment_status_label'];
+                $auction['prize_payments'] = $enriched['payments'];
+                $auction['prize_payment_id'] = $enriched['payment_id'] ?? null;
+                $auction['prize_receipt_number'] = $enriched['receipt_number'] ?? null;
+            }
+        }
+
         return $auction;
     }
 
@@ -281,13 +295,19 @@ class AuctionService
     }
 
     /**
-     * Finalizes an auction: picks the winning bid, distributes the ENTIRE discount
-     * equally across every ticket in the group (including the winner's own ticket),
+     * Confirms/finalizes an auction: picks the winning bid or eligible ticket,
+     * auto-approves the selected winner, distributes the ENTIRE discount equally
+     * across every ticket in the group (including the winner's own ticket),
      * and permanently excludes the winning ticket from future auctions in this group.
-     * No commission is deducted. Once finalized, results are frozen (see note below).
+     * Payment settlement remains a separate operation.
      */
-    public function finalize(int $auctionId, int $winningBidId, ?int $userId): array
-    {
+    public function finalize(
+        int $auctionId,
+        int $winningBidId,
+        ?int $userId,
+        ?int $winningTicketId = null,
+        ?float $discountOverride = null
+    ): array {
         $auction = $this->auctions->find($auctionId);
         if (!$auction) {
             throw new InvalidArgumentException('Auction not found');
@@ -299,17 +319,63 @@ class AuctionService
             throw new InvalidArgumentException('This auction has already been finalized or cancelled');
         }
 
-        $winningBid = $this->bids->find($winningBidId);
-        if (!$winningBid || (int) $winningBid['auction_id'] !== $auctionId) {
-            throw new InvalidArgumentException('Selected bid does not belong to this auction');
+        $winningBid = null;
+        $winningTicket = null;
+        $discountAmount = 0.0;
+
+        if ($winningBidId > 0) {
+            $winningBid = $this->bids->find($winningBidId);
+            if (!$winningBid || (int) $winningBid['auction_id'] !== $auctionId) {
+                throw new InvalidArgumentException('Selected bid does not belong to this auction');
+            }
+            $winningTicket = $this->tickets->find((int) $winningBid['group_ticket_id']);
+            $discountAmount = (float) $winningBid['bid_amount'];
+        } elseif ($winningTicketId !== null && $winningTicketId > 0) {
+            $winningTicket = $this->tickets->find($winningTicketId);
+            if (!$winningTicket || (int) $winningTicket['group_id'] !== (int) $auction['group_id']) {
+                throw new InvalidArgumentException('Selected ticket does not belong to this group');
+            }
+
+            $existingForTicket = array_values(array_filter(
+                $this->bids->forAuction($auctionId),
+                fn (array $b) => (int) $b['group_ticket_id'] === $winningTicketId
+            ));
+
+            if ($discountOverride !== null) {
+                $parsedDiscount = $this->parseAmount($discountOverride, 'Bid / Discount amount', true);
+                if ($parsedDiscount <= 0 || $parsedDiscount >= (float) $auction['chit_value']) {
+                    throw new InvalidArgumentException('Bid amount must be greater than zero and less than the chit value');
+                }
+                $minBid = $auction['min_starting_amount'] !== null ? (float) $auction['min_starting_amount'] : null;
+                $maxBid = $auction['max_starting_amount'] !== null ? (float) $auction['max_starting_amount'] : null;
+                if ($minBid !== null && $parsedDiscount < $minBid) {
+                    throw new InvalidArgumentException("Bid amount cannot be less than the minimum auction bid ({$minBid})");
+                }
+                if ($maxBid !== null && $maxBid > 0 && $parsedDiscount > $maxBid) {
+                    throw new InvalidArgumentException("Bid amount cannot exceed the maximum auction bid ({$maxBid})");
+                }
+                $discountAmount = $parsedDiscount;
+                foreach ($existingForTicket as $b) {
+                    if (abs((float) $b['bid_amount'] - $discountAmount) < 0.005) {
+                        $winningBidId = (int) $b['id'];
+                        break;
+                    }
+                }
+            } elseif (!empty($existingForTicket)) {
+                $winningBid = $existingForTicket[0]; // forAuction orders by bid_amount DESC
+                $winningBidId = (int) $winningBid['id'];
+                $discountAmount = (float) $winningBid['bid_amount'];
+            } else {
+                throw new InvalidArgumentException('Please enter a bid/discount amount or select a recorded bid for the winning ticket');
+            }
+        } else {
+            throw new InvalidArgumentException('Please select a winning chit member/ticket or bid to confirm the auction');
         }
 
-        $winningTicket = $this->tickets->find((int) $winningBid['group_ticket_id']);
         if (!$winningTicket || $winningTicket['status'] !== 'active') {
             throw new InvalidArgumentException('Winning ticket is not eligible (already won a previous auction)');
         }
 
-        $discountAmount = (float) $winningBid['bid_amount'];
         $ticketCount = (int) $auction['ticket_count'];
         $allTickets = $this->tickets->forGroup((int) $auction['group_id']);
         if ($ticketCount <= 0 || empty($allTickets)) {
@@ -336,6 +402,14 @@ class AuctionService
                 throw new InvalidArgumentException('This auction has already been finalized or cancelled');
             }
 
+            if ($winningBidId <= 0) {
+                $winningBidId = $this->bids->create([
+                    'auction_id' => $auctionId,
+                    'group_ticket_id' => (int) $winningTicket['id'],
+                    'bid_amount' => $discountAmount,
+                ], $userId);
+            }
+
             $this->bids->markWinner($pdo, $winningBidId);
 
             $this->auctions->finalize($pdo, $auctionId, [
@@ -344,7 +418,7 @@ class AuctionService
                 'dividend_per_ticket' => $dividendPerTicket,
                 'prize_amount' => $prizeAmount,
                 'winner_extra_monthly_amount' => $winnerExtraAmount,
-            ], (int) $userId);
+            ], $userId);
 
             $this->tickets->markWon($pdo, $winningTicket['id'], $auctionId);
 

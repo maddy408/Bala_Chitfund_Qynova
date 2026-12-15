@@ -25,6 +25,7 @@ import {
   resolveSyncedAuctionId,
 } from '../offline/sync';
 import Modal from '../components/Modal';
+import DisburseModal from '../components/DisburseModal';
 import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
@@ -32,7 +33,7 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
-import { TrashIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
+import { BanknoteIcon, TrashIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 function formatAuctionMonth(auction) {
   if (auction?.auction_month_label) return auction.auction_month_label;
@@ -91,8 +92,11 @@ export default function AuctionDetail() {
   const [bidError, setBidError] = useState('');
   const [finalizeError, setFinalizeError] = useState('');
   const [selectedWinner, setSelectedWinner] = useState('');
+  const [confirmTicketId, setConfirmTicketId] = useState('');
+  const [confirmDiscount, setConfirmDiscount] = useState('');
   const [busy, setBusy] = useState(false);
   const [showFinalizeConfirm, setShowFinalizeConfirm] = useState(false);
+  const [showSettleModal, setShowSettleModal] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete_auction'|'cancel_auction'|'delete_bid', bid? }
 
   const bidsQueryStr = bidsParams.buildQuery();
@@ -288,56 +292,93 @@ export default function AuctionDetail() {
   }
 
   function handleFinalize() {
-    if (!selectedWinner) return;
     setFinalizeError('');
+    if (selectedWinner) {
+      const b = bids.find((x) => String(x.id) === String(selectedWinner));
+      setConfirmTicketId(b ? String(b.group_ticket_id) : '');
+      setConfirmDiscount(b ? String(b.bid_amount) : '');
+    } else if (bids.length > 0) {
+      const topBid = bids[0];
+      setSelectedWinner(String(topBid.id));
+      setConfirmTicketId(String(topBid.group_ticket_id));
+      setConfirmDiscount(String(topBid.bid_amount));
+    } else {
+      setSelectedWinner('');
+      setConfirmTicketId('');
+      setConfirmDiscount('');
+    }
     setShowFinalizeConfirm(true);
   }
 
   async function confirmFinalize() {
-    if (!selectedWinner) return;
+    const winningBid = selectedWinner ? bids.find((b) => String(b.id) === String(selectedWinner)) : null;
+    const targetTicketId = winningBid ? winningBid.group_ticket_id : confirmTicketId;
+    if (!winningBid && !targetTicketId) {
+      setFinalizeError('Please select a winning chit member/ticket.');
+      return;
+    }
+
+    const ticketObj = (auction?.eligible_tickets || []).find((t) => String(t.id) === String(targetTicketId));
+    const discountAmt = winningBid ? Number(winningBid.bid_amount || 0) : Number(confirmDiscount || 0);
+    if (!winningBid && (!Number.isFinite(discountAmt) || discountAmt <= 0)) {
+      setFinalizeError('Please enter a valid bid / discount amount greater than zero.');
+      return;
+    }
+
     setFinalizeError('');
     setBusy(true);
-    const winningBid = bids.find((b) => String(b.id) === String(selectedWinner));
-    const discountAmt = Number(winningBid?.bid_amount || 0);
     const chitVal = Number(auction?.chit_value || 0);
     const ticketCount = Math.max(1, Number(auction?.ticket_count || 1));
     const prizeAmt = Math.max(0, chitVal - discountAmt);
     const divPerTicket = Math.round((discountAmt / ticketCount) * 100) / 100;
     const finMeta = {
-      winning_ticket_id: winningBid?.group_ticket_id ?? null,
-      winning_ticket_number: winningBid?.ticket_number ?? null,
-      winning_member_id: winningBid?.member_id ?? null,
-      winning_member_name: winningBid?.member_name || 'Winner',
-      winning_member_phone: winningBid?.member_phone || '',
+      winning_ticket_id: targetTicketId ?? null,
+      winning_ticket_number: winningBid?.ticket_number ?? ticketObj?.ticket_number ?? null,
+      winning_member_id: winningBid?.member_id ?? ticketObj?.member_id ?? null,
+      winning_member_name: winningBid?.member_name || ticketObj?.member_name || 'Winner',
+      winning_member_phone: winningBid?.member_phone || ticketObj?.member_phone || '',
       discount_amount: discountAmt,
       prize_amount: prizeAmt,
       dividend_per_ticket: divPerTicket,
     };
-    const offlineOnly = isOfflineId(id) || isOfflineId(selectedWinner) || (typeof navigator !== 'undefined' && !navigator.onLine);
+
+    const payload = winningBid
+      ? { winning_bid_id: isOfflineId(selectedWinner) ? selectedWinner : Number(selectedWinner) }
+      : {
+          winning_ticket_id: isOfflineId(targetTicketId) ? targetTicketId : Number(targetTicketId),
+          discount_amount: discountAmt,
+        };
+
+    const offlineOnly =
+      isOfflineId(id) ||
+      (winningBid && isOfflineId(selectedWinner)) ||
+      (!winningBid && isOfflineId(targetTicketId)) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
       if (offlineOnly) {
-        await queueAuctionFinalize(id, isOfflineId(selectedWinner) ? selectedWinner : Number(selectedWinner), finMeta);
+        await queueAuctionFinalize(id, payload, finMeta);
         setShowFinalizeConfirm(false);
-        setBannerSuccess('Auction finalized offline (queued for sync).');
+        setBannerSuccess('Auction confirmed & winner auto-approved offline (queued for sync). Payment remains unpaid until settled.');
         loadAuction();
         loadBids();
         return;
       }
-      const finalized = await api.post(`/auctions/${id}/finalize`, { winning_bid_id: Number(selectedWinner) });
+      const finalized = await api.post(`/auctions/${id}/finalize`, payload);
       setShowFinalizeConfirm(false);
+      setBannerSuccess('Auction confirmed and winner automatically approved. Record settlement when prize is paid.');
       loadAuction();
       loadBids();
       setWhatsAppCtx({
         templateKey: 'auction_winner',
         context: { auction_id: Number(id) },
-        memberId: finalized?.winning_member_id || winningBid?.member_id || null,
-        groupTicketId: finalized?.winning_ticket_id || winningBid?.group_ticket_id || null,
+        memberId: finalized?.winning_member_id || finMeta.winning_member_id || null,
+        groupTicketId: finalized?.winning_ticket_id || finMeta.winning_ticket_id || null,
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 0) {
-        await queueAuctionFinalize(id, isOfflineId(selectedWinner) ? selectedWinner : Number(selectedWinner), finMeta);
+        await queueAuctionFinalize(id, payload, finMeta);
         setShowFinalizeConfirm(false);
-        setBannerSuccess('Auction finalized offline (queued for sync).');
+        setBannerSuccess('Auction confirmed & winner auto-approved offline (queued for sync). Payment remains unpaid until settled.');
         loadAuction();
         loadBids();
         return;
@@ -424,7 +465,22 @@ export default function AuctionDetail() {
   if (!auction) return <div className="empty-state">Loading...</div>;
 
   const isScheduled = auction.status === 'scheduled';
+  const eligibleTickets = Array.isArray(auction.eligible_tickets) ? auction.eligible_tickets : [];
   const selectedBid = bids.find((b) => String(b.id) === String(selectedWinner)) || null;
+  const selectedEligibleTicket = eligibleTickets.find((t) => String(t.id) === String(confirmTicketId)) || null;
+  const modalDiscount = selectedBid ? Number(selectedBid.bid_amount || 0) : Number(confirmDiscount || 0);
+  const modalChitVal = Number(auction.chit_value || 0);
+  const modalTicketCount = Math.max(1, Number(auction.ticket_count || 1));
+  const modalPrize = Number.isFinite(modalDiscount) && modalDiscount > 0 ? Math.max(0, modalChitVal - modalDiscount) : null;
+  const modalDividend = Number.isFinite(modalDiscount) && modalDiscount > 0 ? Math.round((modalDiscount / modalTicketCount) * 100) / 100 : null;
+  const paidAmount = Number(auction.paid_amount ?? 0);
+  const prizeAmountNum = Number(auction.prize_amount ?? 0);
+  const remainingBalance = Number(auction.remaining_balance ?? Math.max(0, prizeAmountNum - paidAmount));
+  const settlementStatusLabel =
+    auction.payment_status_label ||
+    (paidAmount > 0 && remainingBalance <= 0 ? 'Fully Paid' : paidAmount > 0 ? 'Partially Paid' : 'Unpaid');
+  const settlementBadgeClass =
+    remainingBalance <= 0 && paidAmount > 0 ? 'badge badge-success' : 'badge badge-warning';
   const normalMonthlyDue = Number(auction.monthly_installment || 0);
   const applicableExtra = Number(auction.applicable_winner_extra_amount || 0);
   const newMonthlyPayable = normalMonthlyDue + applicableExtra;
@@ -549,9 +605,55 @@ export default function AuctionDetail() {
             <span>Winner:</span>
             <strong>{auction.winning_member_name}</strong>
             <span className="badge badge-success">Ticket #{auction.winning_ticket_number}</span>
+            <span className={settlementBadgeClass}>Payment: {settlementStatusLabel}</span>
+            {remainingBalance > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                onClick={() => setShowSettleModal(true)}
+              >
+                <BanknoteIcon />
+                <span>Settlement</span>
+              </button>
+            )}
           </div>
         )}
       </div>
+
+      {auction.status === 'completed' && auction.winning_member_name && (
+        <div className="card card-subtle" style={{ marginBottom: 16, padding: '12px 16px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, fontSize: 13.5 }}>
+            <div>
+              <span style={{ color: 'var(--color-muted)' }}>Winner Approval: </span>
+              <span className="badge badge-success">Auto-Approved</span>
+            </div>
+            <div>
+              <span style={{ color: 'var(--color-muted)' }}>Prize Settlement: </span>
+              <span className={settlementBadgeClass}>{settlementStatusLabel}</span>
+            </div>
+            <div>
+              <span style={{ color: 'var(--color-muted)' }}>Paid: </span>
+              <strong>{formatCurrency(paidAmount)}</strong>
+            </div>
+            <div>
+              <span style={{ color: 'var(--color-muted)' }}>Remaining: </span>
+              <strong>{formatCurrency(remainingBalance)}</strong>
+            </div>
+          </div>
+          {remainingBalance > 0 && (
+            <button
+              type="button"
+              className="btn"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              onClick={() => setShowSettleModal(true)}
+            >
+              <BanknoteIcon />
+              <span>{paidAmount > 0 ? 'Record Partial / Final Settlement' : 'Record Settlement'}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="grid-2 auction-detail-grid">
         <div className="card auction-table-card">
@@ -645,11 +747,11 @@ export default function AuctionDetail() {
             compact
           />
 
-          {isScheduled && bids.length > 0 && (
+          {isScheduled && (bids.length > 0 || eligibleTickets.length > 0) && (
             <div style={{ marginTop: 12 }}>
               {finalizeError && <div className="banner-error">{finalizeError}</div>}
-              <button className="btn" disabled={!selectedWinner || busy} onClick={handleFinalize}>
-                Finalize Auction
+              <button className="btn" disabled={busy} onClick={handleFinalize}>
+                Confirm Auction &amp; Select Winner
               </button>
             </div>
           )}
@@ -783,19 +885,92 @@ export default function AuctionDetail() {
         />
       )}
 
-      {showFinalizeConfirm && selectedBid && (
+      {showFinalizeConfirm && (
         <Modal
-          title="Confirm Auction Finalization"
+          title="Confirm Auction & Select Winner"
           onClose={() => !busy && setShowFinalizeConfirm(false)}
-          width={520}
+          width={540}
         >
           <div className="modal-form compact-form">
             <div className="form-fields">
+              {finalizeError && <div className="banner-error">{finalizeError}</div>}
+
+              {bids.length > 0 && (
+                <div className="field">
+                  <label>Select Winning Bid</label>
+                  <select
+                    value={selectedWinner}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedWinner(val);
+                      if (val) {
+                        const b = bids.find((x) => String(x.id) === String(val));
+                        if (b) {
+                          setConfirmTicketId(String(b.group_ticket_id));
+                          setConfirmDiscount(String(b.bid_amount));
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">-- Or choose an eligible ticket below --</option>
+                    {bids.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        Ticket #{b.ticket_number} — {b.member_name} (Bid: {formatCurrency(b.bid_amount)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {!selectedWinner && (
+                <div className="form-grid form-grid-2">
+                  <div className="field">
+                    <label>Winning Chit Member / Ticket *</label>
+                    <select
+                      value={confirmTicketId}
+                      onChange={(e) => setConfirmTicketId(e.target.value)}
+                    >
+                      <option value="">Select eligible member/ticket...</option>
+                      {eligibleTickets.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          Ticket #{t.ticket_number} — {t.member_name || 'Member'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Bid / Discount Amount (₹) *</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={confirmDiscount}
+                      onChange={(e) => setConfirmDiscount(e.target.value)}
+                      placeholder="Enter winning discount"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="card card-subtle" style={{ padding: 14 }}>
                 <div style={{ display: 'grid', gap: 10 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                     <span style={{ color: 'var(--color-muted)' }}>Winner</span>
-                    <strong>{selectedBid.member_name} (Ticket #{selectedBid.ticket_number})</strong>
+                    <strong>
+                      {selectedBid
+                        ? `${selectedBid.member_name} (Ticket #${selectedBid.ticket_number})`
+                        : selectedEligibleTicket
+                          ? `${selectedEligibleTicket.member_name || 'Member'} (Ticket #${selectedEligibleTicket.ticket_number})`
+                          : 'Not selected'}
+                    </strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                    <span style={{ color: 'var(--color-muted)' }}>Prize Amount</span>
+                    <strong>{modalPrize != null ? formatCurrency(modalPrize) : '-'}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                    <span style={{ color: 'var(--color-muted)' }}>Dividend Per Ticket</span>
+                    <strong>{modalDividend != null ? formatCurrency(modalDividend) : '-'}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                     <span style={{ color: 'var(--color-muted)' }}>Normal Monthly Due</span>
@@ -823,7 +998,7 @@ export default function AuctionDetail() {
               </div>
 
               <div style={{ fontSize: 13, color: 'var(--color-muted)' }}>
-                Finalizing is permanent — Ticket #{selectedBid.ticket_number} will be excluded from future auctions in this group, dividends will be locked in, and the extra amount will apply only to its future unpaid installments (Month #{Number(auction.installment_number) + 1} onwards until group completion).
+                Confirming will permanently record the winner, auto-approve them for prize settlement, lock in dividends, and exclude the winning ticket from future auctions. Payment status will remain <strong>Unpaid</strong> until you record a Settlement.
               </div>
             </div>
 
@@ -840,13 +1015,50 @@ export default function AuctionDetail() {
                 type="button"
                 className="btn"
                 onClick={confirmFinalize}
-                disabled={busy}
+                disabled={busy || (!selectedBid && (!confirmTicketId || !(Number(confirmDiscount) > 0)))}
               >
-                {busy ? 'Finalizing...' : 'Confirm & Finalize'}
+                {busy ? 'Confirming...' : 'Confirm & Approve Winner'}
               </button>
             </div>
           </div>
         </Modal>
+      )}
+
+      {showSettleModal && auction.status === 'completed' && (
+        <DisburseModal
+          row={{
+            id: auction.id,
+            group_id: auction.group_id,
+            group_name: auction.group_name,
+            group_code: auction.group_code,
+            winning_ticket_number: auction.winning_ticket_number,
+            winning_member_name: auction.winning_member_name,
+            winning_member_phone: auction.winning_member_phone,
+            prize_amount: auction.prize_amount,
+            computed_prize: auction.prize_amount,
+            paid_amount: paidAmount,
+          }}
+          onClose={() => setShowSettleModal(false)}
+          onSaved={(payment) => {
+            setShowSettleModal(false);
+            setBannerSuccess(
+              payment?.queued
+                ? 'Prize settlement queued for sync.'
+                : payment?.is_fully_paid
+                  ? 'Prize settlement recorded. Payment status is now Fully Paid.'
+                  : 'Partial prize settlement recorded.'
+            );
+            loadAuction();
+            if (!payment?.queued) {
+              setWhatsAppCtx({
+                templateKey: payment?.is_fully_paid ? 'prize_notification' : 'prize_partial_notification',
+                context: { auction_id: Number(id), payment_id: payment?.id ?? null },
+                memberId: auction.winning_member_id || null,
+                groupTicketId: auction.winning_ticket_id || null,
+              });
+            }
+          }}
+        />
       )}
 
       {confirmAction && (

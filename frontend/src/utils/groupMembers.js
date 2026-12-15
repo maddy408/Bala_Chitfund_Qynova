@@ -4,9 +4,10 @@
  */
 
 export function filterMemberOptions(members, query) {
+  const list = Array.isArray(members) ? members : [];
   const q = String(query || '').trim().toLowerCase();
-  if (!q) return [];
-  return members.filter(
+  if (!q) return list;
+  return list.filter(
     (m) =>
       (m.name || '').toLowerCase().includes(q) ||
       (m.phone || '').toLowerCase().includes(q) ||

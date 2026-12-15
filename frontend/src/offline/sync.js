@@ -518,6 +518,7 @@ function resolveEntryForSync(entry, idMap) {
     if (body.installment_id) body.installment_id = resolveEntityId(body.installment_id, idMap.installments, 'ticket allocation');
     if (body.payment_id) body.payment_id = resolveEntityId(body.payment_id, idMap.payments, 'payment');
     if (body.winning_bid_id) body.winning_bid_id = resolveEntityId(body.winning_bid_id, idMap.bids, 'bid submission');
+    if (body.winning_ticket_id) body.winning_ticket_id = resolveEntityId(body.winning_ticket_id, idMap.tickets, 'ticket allocation');
     if (Array.isArray(body.assignments)) {
       body.assignments = body.assignments.map((a) => ({
         ...a,

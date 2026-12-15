@@ -260,8 +260,9 @@ class AuctionRepository
         Database::connection()->prepare($sql)->execute($params);
     }
 
-    public function finalize(PDO $pdo, int $auctionId, array $data, int $userId): void
+    public function finalize(PDO $pdo, int $auctionId, array $data, ?int $userId): void
     {
+        $actorId = ($userId !== null && $userId > 0) ? $userId : null;
         $stmt = $pdo->prepare(
             "UPDATE auctions SET
                 winning_ticket_id = :winning_ticket_id,
@@ -269,6 +270,8 @@ class AuctionRepository
                 dividend_per_ticket = :dividend_per_ticket,
                 prize_amount = :prize_amount,
                 winner_extra_monthly_amount = :winner_extra_monthly_amount,
+                prize_approved_at = NOW(),
+                prize_approved_by = :prize_approved_by,
                 status = 'completed',
                 finalized_at = NOW(),
                 finalized_by = :finalized_by,
@@ -281,7 +284,8 @@ class AuctionRepository
             'dividend_per_ticket' => $data['dividend_per_ticket'],
             'prize_amount' => $data['prize_amount'],
             'winner_extra_monthly_amount' => $data['winner_extra_monthly_amount'] ?? 0.0,
-            'finalized_by' => $userId,
+            'prize_approved_by' => $actorId,
+            'finalized_by' => $actorId,
             'id' => $auctionId,
         ]);
     }
@@ -312,8 +316,8 @@ class AuctionRepository
         } elseif ($workflowStatus === 'partially_paid') {
             $where[] = 'COALESCE(ps.total_paid, 0) > 0 AND ROUND(a.prize_amount - COALESCE(ps.total_paid, 0), 2) > 0';
             $needsPaymentJoinForCount = true;
-        } elseif ($workflowStatus === 'approved_pending_disbursement') {
-            $where[] = 'COALESCE(ps.total_paid, 0) <= 0 AND a.prize_approved_at IS NOT NULL';
+        } elseif ($workflowStatus === 'approved_pending_disbursement' || $workflowStatus === 'unpaid' || $workflowStatus === 'pending_settlement') {
+            $where[] = 'COALESCE(ps.total_paid, 0) <= 0';
             $needsPaymentJoinForCount = true;
         } elseif ($workflowStatus === 'pending_approval') {
             $where[] = 'COALESCE(ps.total_paid, 0) <= 0 AND a.prize_approved_at IS NULL';

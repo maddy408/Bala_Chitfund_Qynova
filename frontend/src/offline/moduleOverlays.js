@@ -311,8 +311,8 @@ function buildAuctionOutboxState(entries) {
       if (aid) {
         finalizedByAuction.set(aid, {
           status: 'completed',
-          winning_bid_id: entry.body?.winning_bid_id,
-          winning_ticket_id: entry.meta?.winning_ticket_id ?? null,
+          winning_bid_id: entry.body?.winning_bid_id ?? null,
+          winning_ticket_id: entry.meta?.winning_ticket_id ?? entry.body?.winning_ticket_id ?? null,
           winning_ticket_number: entry.meta?.winning_ticket_number ?? null,
           winning_member_id: entry.meta?.winning_member_id ?? null,
           winning_member_name: entry.meta?.winning_member_name || 'Winner',
@@ -320,6 +320,12 @@ function buildAuctionOutboxState(entries) {
           discount_amount: Number(entry.meta?.discount_amount || 0),
           prize_amount: Number(entry.meta?.prize_amount || 0),
           dividend_per_ticket: Number(entry.meta?.dividend_per_ticket || 0),
+          prize_approved_at: entry.created_at,
+          paid_amount: 0,
+          remaining_balance: Number(entry.meta?.prize_amount || 0),
+          workflow_status: 'approved_pending_disbursement',
+          payment_status_label: 'Unpaid',
+          prize_payments: [],
           finalized_at: entry.created_at,
           has_pending_sync: true,
         });
@@ -374,12 +380,57 @@ export function applyOutboxToAuction(auction, entries) {
   const upd = state.updates.get(id);
   const fin = state.finalizedByAuction.get(id);
   const status = fin ? 'completed' : state.cancelledIds.has(id) ? 'cancelled' : auction.status;
-  return {
+
+  const extraDisbs = [];
+  const reversedPaymentIds = new Set();
+  for (const e of entries || []) {
+    if (e.kind === 'prize_disburse' && String(e.meta?.auction_id || '') === id) {
+      extraDisbs.push({
+        id: `offline-disb-${e.uuid}`,
+        is_offline: true,
+        receipt_number: `PENDING-${String(e.uuid).slice(0, 8).toUpperCase()}`,
+        amount: Number(e.body?.amount || 0),
+        payment_mode: e.body?.payment_mode || 'bank_transfer',
+        payment_date: e.body?.payment_date || '',
+        transaction_reference: e.body?.transaction_reference || '',
+        verification_notes: e.body?.verification_notes || '',
+        status: 'pending_sync',
+      });
+    } else if (e.kind === 'payment_reverse') {
+      reversedPaymentIds.add(String(e.meta?.payment_id || ''));
+    }
+  }
+
+  const base = {
     ...auction,
     ...(upd || {}),
     ...(fin || {}),
     status,
-    has_pending_sync: Boolean(auction.has_pending_sync || upd || fin || state.cancelledIds.has(id)),
+  };
+
+  if (status === 'completed') {
+    const existingPayments = (base.prize_payments || []).filter((p) => !reversedPaymentIds.has(String(p.id)));
+    const reversedSum = (base.prize_payments || [])
+      .filter((p) => reversedPaymentIds.has(String(p.id)))
+      .reduce((s, p) => s + Number(p.amount || 0), 0);
+    const extraSum = extraDisbs.reduce((s, p) => s + Number(p.amount || 0), 0);
+    const prizeAmt = Number(base.prize_amount || 0);
+    const paid = Math.max(0, round2(Number(base.paid_amount || 0) - reversedSum + extraSum));
+    const remaining = Math.max(0, round2(prizeAmt - paid));
+    const wf = paid <= 0 ? 'approved_pending_disbursement' : remaining <= 0 ? 'disbursed' : 'partially_paid';
+    const label = wf === 'disbursed' ? 'Fully Paid' : wf === 'partially_paid' ? 'Partially Paid' : 'Unpaid';
+    base.paid_amount = paid;
+    base.remaining_balance = remaining;
+    base.workflow_status = wf;
+    base.payment_status_label = label;
+    base.prize_payments = [...existingPayments, ...extraDisbs];
+  }
+
+  return {
+    ...base,
+    has_pending_sync: Boolean(
+      auction.has_pending_sync || upd || fin || state.cancelledIds.has(id) || extraDisbs.length > 0
+    ),
   };
 }
 
@@ -529,8 +580,11 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
         prize_amount: fin.prize_amount,
         paid_amount: 0,
         remaining_balance: fin.prize_amount,
-        workflow_status: 'pending_approval',
+        prize_approved_at: fin.finalized_at,
+        workflow_status: 'approved_pending_disbursement',
+        payment_status_label: 'Unpaid',
         finalized_at: fin.finalized_at,
+        payments: [],
         disbursements: [],
       });
     }
@@ -538,16 +592,17 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
 
   const transformRow = (row) => {
     const aid = String(row.id);
-    let wf = row.workflow_status;
+    let wf = row.workflow_status === 'pending_approval' ? 'approved_pending_disbursement' : row.workflow_status;
     if (approvedSet.has(aid) && wf === 'pending_approval') {
       wf = 'approved_pending_disbursement';
     }
     if (revokedSet.has(aid)) {
-      wf = 'pending_approval';
+      wf = 'approved_pending_disbursement';
     }
-    const existingDisbs = (row.disbursements || []).filter((d) => !reversedPaymentIds.has(String(d.id)));
+    const basePayments = row.payments || row.disbursements || [];
+    const existingDisbs = basePayments.filter((d) => !reversedPaymentIds.has(String(d.id)));
     const extraDisbs = disbursementsByAuction.get(aid) || [];
-    const reversedExistingSum = (row.disbursements || [])
+    const reversedExistingSum = basePayments
       .filter((d) => reversedPaymentIds.has(String(d.id)))
       .reduce((s, d) => s + Number(d.amount || 0), 0);
     const extraSum = extraDisbs.reduce((s, d) => s + Number(d.amount || 0), 0);
@@ -563,12 +618,15 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
         wf = 'partially_paid';
       }
     }
+    const paymentStatusLabel = wf === 'disbursed' ? 'Fully Paid' : wf === 'partially_paid' ? 'Partially Paid' : 'Unpaid';
     const changed = approvedSet.has(aid) || revokedSet.has(aid) || extraDisbs.length > 0 || reversedExistingSum > 0;
     return {
       ...row,
       workflow_status: wf,
+      payment_status_label: paymentStatusLabel,
       paid_amount: paid,
       remaining_balance: remaining,
+      payments: [...existingDisbs, ...extraDisbs],
       disbursements: [...extraDisbs, ...existingDisbs],
       has_pending_sync: Boolean(row.has_pending_sync || changed),
     };

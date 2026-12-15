@@ -148,20 +148,34 @@ class AuctionController extends Controller
     public function finalize(Request $request): void
     {
         $data = $this->validate($request->body, [
-            'winning_bid_id' => 'required|integer',
+            'winning_bid_id' => 'integer',
+            'winning_ticket_id' => 'integer',
+            'discount_amount' => 'numeric',
+            'bid_amount' => 'numeric',
         ]);
+
+        $winningBidId = isset($data['winning_bid_id']) && $data['winning_bid_id'] !== '' ? (int) $data['winning_bid_id'] : 0;
+        $winningTicketId = isset($data['winning_ticket_id']) && $data['winning_ticket_id'] !== '' ? (int) $data['winning_ticket_id'] : null;
+        $rawDiscount = $data['discount_amount'] ?? ($data['bid_amount'] ?? null);
+        $discountAmount = ($rawDiscount !== null && $rawDiscount !== '') ? (float) $rawDiscount : null;
+
+        if ($winningBidId <= 0 && ($winningTicketId === null || $winningTicketId <= 0)) {
+            Response::error('Please select a winning chit member/ticket or bid to confirm the auction', 422);
+        }
 
         try {
             $auction = $this->service->finalize(
                 (int) $request->params['id'],
-                (int) $data['winning_bid_id'],
-                $request->user['user_id'] ?? null
+                $winningBidId,
+                $request->user['user_id'] ?? null,
+                $winningTicketId,
+                $discountAmount
             );
         } catch (InvalidArgumentException $e) {
             Response::error($e->getMessage(), 422);
         }
 
-        Response::success($auction, 'Auction finalized');
+        Response::success($auction, 'Auction confirmed and winner approved');
     }
 
     public function destroy(Request $request): void

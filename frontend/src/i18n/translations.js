@@ -302,8 +302,8 @@ export const translations = {
     },
     prizes: {
       title: 'Prize Payments',
-      pendingApproval: 'Pending Owner Approval',
-      approvedPending: 'Pending',
+      pendingApproval: 'Unpaid',
+      approvedPending: 'Unpaid',
       partiallyPaid: 'Partially Paid',
       fullyPaid: 'Fully Paid',
       approve: 'Approve',
@@ -787,7 +787,7 @@ export const translations = {
     },
     prizes: {
       title: 'பரிசு தொகை',
-      pendingApproval: 'உரிமையாளர் ஒப்புதல் நிலுவை',
+      pendingApproval: 'வழங்க நிலுவை',
       approvedPending: 'வழங்க நிலுவை',
       partiallyPaid: 'பகுதி வழங்கப்பட்டது',
       fullyPaid: 'முழுவதும் வழங்கப்பட்டது',

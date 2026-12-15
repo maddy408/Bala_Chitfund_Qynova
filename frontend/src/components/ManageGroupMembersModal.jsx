@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import MemberFormModal from './MemberFormModal';
+import MemberSearchInput from './MemberSearchInput';
 import { api, ApiError } from '../services/api';
-import { filterMemberOptions } from '../utils/groupMembers';
 import { applyOutboxToGroupTickets, applyOutboxToMemberOptions, getActiveOutboxEntries } from '../offline/overlay';
 import { applyTicketMutationsToList } from '../offline/moduleOverlays';
 import { isOfflineId, queueTicketAllocation, queueTicketDelete, queueTicketReplace } from '../offline/sync';
@@ -19,7 +19,6 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
   const [addSearch, setAddSearch] = useState('');
   const [selectedTicketNum, setSelectedTicketNum] = useState('');
   const [showNewMember, setShowNewMember] = useState(false);
-  const addSearchRef = useRef(null);
 
   // Filter current group tickets
   const [listFilter, setListFilter] = useState('');
@@ -58,17 +57,6 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    if (!addSearch) return;
-    function handleOutside(e) {
-      if (addSearchRef.current && !addSearchRef.current.contains(e.target)) {
-        setAddSearch('');
-      }
-    }
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [addSearch]);
-
   const takenNumbers = useMemo(
     () => new Set(tickets.map((t) => Number(t.ticket_number))),
     [tickets]
@@ -102,16 +90,10 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
     return map;
   }, [tickets]);
 
-  const addCandidates = useMemo(
-    () => filterMemberOptions(members, addSearch),
-    [members, addSearch]
-  );
-
-  const replaceCandidates = useMemo(() => {
+  const replacePool = useMemo(() => {
     if (!replaceState) return [];
     const currentId = String(replaceState.ticket.member_id);
-    const list = filterMemberOptions(members, replaceState.search);
-    return list.filter((m) => String(m.id) !== currentId);
+    return members.filter((m) => String(m.id) !== currentId);
   }, [members, replaceState]);
 
   const filteredTickets = useMemo(() => {
@@ -330,60 +312,28 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
             </div>
 
             {/* Add / Assign Member Row */}
-            <div className="manage-add-row" ref={addSearchRef}>
-              <div className="member-search-input-wrap">
-                <input
-                  type="text"
-                  aria-label="Search members to add"
-                  placeholder={
-                    availableNumbers.length === 0
-                      ? 'All tickets are allocated'
-                      : 'Search member by name, phone or code to assign...'
-                  }
-                  value={addSearch}
-                  onChange={(e) => setAddSearch(e.target.value)}
-                  disabled={busy || availableNumbers.length === 0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.stopPropagation();
-                      setAddSearch('');
-                    }
-                  }}
-                />
-                {addSearch.trim().length > 0 && availableNumbers.length > 0 && (
-                  <div className="member-search-dropdown" role="listbox">
-                    {addCandidates.length === 0 ? (
-                      <div className="member-search-empty">
-                        No matching members found. Use &ldquo;+ Create Member&rdquo;.
-                      </div>
-                    ) : (
-                      addCandidates.slice(0, 8).map((m) => {
-                        const held = ticketCountByMember.get(String(m.id)) || 0;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            className="member-search-option"
-                            disabled={busy}
-                            onClick={() => handleAssignMember(m)}
-                          >
-                            <div className="member-search-option-info">
-                              <span className="member-search-option-name">
-                                {m.name}{' '}
-                                <span className="assign-member-code">({m.member_code})</span>
-                              </span>
-                              <span className="member-search-option-meta">{m.phone}</span>
-                            </div>
-                            <span className="member-search-option-action">
-                              {held > 0 ? `+ Assign (${held} held)` : `+ Ticket #${effectiveTicketNum}`}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
+            <div className="manage-add-row">
+              <MemberSearchInput
+                members={members}
+                value={addSearch}
+                onChange={setAddSearch}
+                onSelect={handleAssignMember}
+                loading={loading}
+                disabled={busy || availableNumbers.length === 0}
+                ariaLabel="Search members to add"
+                placeholder={
+                  availableNumbers.length === 0
+                    ? 'All tickets are allocated'
+                    : 'Search member by name, phone or code to assign...'
+                }
+                emptyText='No matching members found. Use "+ Create Member".'
+                emptyAllText='No active members available. Use "+ Create Member".'
+                isOptionDisabled={() => busy}
+                renderAction={(m) => {
+                  const held = ticketCountByMember.get(String(m.id)) || 0;
+                  return held > 0 ? `+ Assign (${held} held)` : `+ Ticket #${effectiveTicketNum}`;
+                }}
+              />
 
               {availableNumbers.length > 0 && (
                 <select
@@ -432,54 +382,32 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
                   Previous member&apos;s payments and ledger history remain preserved. Winner status is never transferred.
                 </div>
                 <div className="manage-replace-controls">
-                  <div className="member-search-input-wrap">
-                    <input
-                      type="text"
-                      aria-label="Search replacement member"
-                      placeholder="Search replacement member by name, phone or code..."
-                      value={replaceState.search}
-                      onChange={(e) =>
-                        setReplaceState((prev) => ({
-                          ...prev,
-                          search: e.target.value,
-                          selectedMember: null,
-                        }))
-                      }
-                      disabled={busy}
-                      autoFocus
-                    />
-                    {replaceState.search.trim().length > 0 && !replaceState.selectedMember && (
-                      <div className="member-search-dropdown" role="listbox">
-                        {replaceCandidates.length === 0 ? (
-                          <div className="member-search-empty">No matching active members found.</div>
-                        ) : (
-                          replaceCandidates.slice(0, 6).map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              className="member-search-option"
-                              onClick={() =>
-                                setReplaceState((prev) => ({
-                                  ...prev,
-                                  search: `${m.name} (${m.member_code})`,
-                                  selectedMember: m,
-                                }))
-                              }
-                            >
-                              <div className="member-search-option-info">
-                                <span className="member-search-option-name">
-                                  {m.name}{' '}
-                                  <span className="assign-member-code">({m.member_code})</span>
-                                </span>
-                                <span className="member-search-option-meta">{m.phone}</span>
-                              </div>
-                              <span className="member-search-option-action">Select</span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  <MemberSearchInput
+                    members={replacePool}
+                    value={replaceState.search}
+                    onChange={(nextSearch) =>
+                      setReplaceState((prev) => ({
+                        ...prev,
+                        search: nextSearch,
+                        selectedMember: null,
+                      }))
+                    }
+                    onSelect={(m) =>
+                      setReplaceState((prev) => ({
+                        ...prev,
+                        search: `${m.name} (${m.member_code})`,
+                        selectedMember: m,
+                      }))
+                    }
+                    loading={loading}
+                    disabled={busy}
+                    autoFocus
+                    ariaLabel="Search replacement member"
+                    placeholder="Search replacement member by name, phone or code..."
+                    emptyText="No matching active members found."
+                    emptyAllText="No other active members available."
+                    renderAction={() => 'Select'}
+                  />
                   <button
                     type="button"
                     className="btn btn-sm"

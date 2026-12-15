@@ -16,6 +16,13 @@ class PrizePaymentService
     ) {
     }
 
+    public function enrichWorkflowRow(array $row): array
+    {
+        $enriched = $this->addWorkflowStatus($row);
+        $rows = $this->attachPayments([$enriched]);
+        return $rows[0];
+    }
+
     private function addWorkflowStatus(array $row): array
     {
         $computedPrize = round((float) $row['prize_amount'], 2);
@@ -29,13 +36,12 @@ class PrizePaymentService
         $row['workflow_status'] = match (true) {
             $paidAmount > 0 && $remainingBalance <= 0 => 'disbursed',
             $paidAmount > 0 && $remainingBalance > 0 => 'partially_paid',
-            $row['prize_approved_at'] !== null => 'approved_pending_disbursement',
-            default => 'pending_approval',
+            default => 'approved_pending_disbursement',
         };
         $row['payment_status_label'] = match ($row['workflow_status']) {
             'disbursed' => 'Fully Paid',
             'partially_paid' => 'Partially Paid',
-            default => 'Pending',
+            default => 'Unpaid',
         };
 
         return $row;
@@ -106,7 +112,7 @@ class PrizePaymentService
             throw new InvalidArgumentException('Auction must be finalized before prize approval');
         }
         if ($auction['prize_approved_at']) {
-            throw new InvalidArgumentException('Prize payment has already been approved for this auction');
+            return $this->findWorkflowRow($auctionId);
         }
 
         $this->auctions->approvePrize($auctionId, $userId);
@@ -157,10 +163,7 @@ class PrizePaymentService
             throw new InvalidArgumentException('Auction must be finalized before disbursement');
         }
         if (($auction['group_status'] ?? 'active') === 'cancelled') {
-            throw new InvalidArgumentException('Cannot disburse prize for a cancelled chit group');
-        }
-        if (!$auction['prize_approved_at']) {
-            throw new InvalidArgumentException('Owner approval is required before disbursing the prize');
+            throw new InvalidArgumentException('Cannot settle prize for a cancelled chit group');
         }
 
         $winningTicket = Database::connection()->prepare(
@@ -182,10 +185,7 @@ class PrizePaymentService
             $lockStmt->execute(['id' => $auctionId]);
             $lockedAuction = $lockStmt->fetch();
             if (!$lockedAuction || $lockedAuction['status'] !== 'completed') {
-                throw new InvalidArgumentException('Auction must be finalized before disbursement');
-            }
-            if (!$lockedAuction['prize_approved_at']) {
-                throw new InvalidArgumentException('Owner approval is required before disbursing the prize');
+                throw new InvalidArgumentException('Auction must be finalized before settlement');
             }
 
             $sumStmt = $pdo->prepare(
@@ -230,8 +230,8 @@ class PrizePaymentService
             $pdo->prepare(
                 'UPDATE payments SET verified_by = :verified_by, verified_at = :verified_at, verification_notes = :notes, documents_json = :docs WHERE id = :id'
             )->execute([
-                'verified_by' => $auction['prize_approved_by'],
-                'verified_at' => $auction['prize_approved_at'],
+                'verified_by' => $auction['prize_approved_by'] ?? $userId,
+                'verified_at' => $auction['prize_approved_at'] ?? date('Y-m-d H:i:s'),
                 'notes' => $data['verification_notes'] ?? null,
                 'docs' => isset($data['documents']) ? json_encode($data['documents']) : null,
                 'id' => $paymentId,

@@ -374,12 +374,23 @@ export async function queueAuctionBidDelete(auctionId, bid, reason = '', notifyF
   return { deletedLocally: false, queued: true };
 }
 
-export async function queueAuctionFinalize(auctionId, winningBidId, meta = null, notifyFn = null) {
+export async function queueAuctionFinalize(auctionId, target, meta = null, notifyFn = null) {
+  const body =
+    target && typeof target === 'object'
+      ? {
+          ...(target.winning_bid_id ? { winning_bid_id: target.winning_bid_id } : {}),
+          ...(target.winning_ticket_id ? { winning_ticket_id: target.winning_ticket_id } : {}),
+          ...(target.discount_amount !== undefined && target.discount_amount !== null && target.discount_amount !== ''
+            ? { discount_amount: Number(target.discount_amount) }
+            : {}),
+        }
+      : { winning_bid_id: target };
+
   const entry = makeEntry({
     kind: 'auction_finalize',
     method: 'POST',
     endpoint: `/auctions/${auctionId}/finalize`,
-    body: { winning_bid_id: winningBidId },
+    body,
     meta: { ...(meta || {}), auction_id: auctionId },
   });
   await outboxAdd(entry);

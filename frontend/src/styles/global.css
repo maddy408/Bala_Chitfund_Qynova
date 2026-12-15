@@ -4379,12 +4379,21 @@ tbody tr.clickable-row:hover .row-chevron {
   top: calc(100% + 4px);
   left: 0;
   right: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-x: hidden;
   background: #FFFFFF;
   border: 1px solid var(--color-border-strong);
   border-radius: 8px;
   box-shadow: var(--shadow-lg);
-  z-index: 30;
-  overflow: hidden;
+  z-index: 1000;
+}
+
+.member-search-dropdown-portal {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 1000;
 }
 
 .member-search-option {
@@ -4406,7 +4415,8 @@ tbody tr.clickable-row:hover .row-chevron {
   border-bottom: none;
 }
 
-.member-search-option:hover:not(:disabled) {
+.member-search-option:hover:not(:disabled),
+.member-search-option.is-active:not(:disabled) {
   background: #F4F0FF;
 }
 

@@ -82,7 +82,7 @@ export default function DisburseModal({ row, onClose, onSaved }) {
   }
 
   return (
-    <Modal title="Disburse Prize Payment" onClose={onClose} width={560}>
+    <Modal title="Settle Prize Payment" onClose={onClose} width={560}>
       <div className="card card-subtle form-summary-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
         <div>
           <div><strong>{row.winning_member_name}</strong> ({row.winning_member_phone})</div>
@@ -189,7 +189,7 @@ export default function DisburseModal({ row, onClose, onSaved }) {
             Cancel
           </button>
           <button className="btn" type="submit" disabled={submitting || Boolean(amountError) || remainingBalance <= 0}>
-            {submitting ? 'Recording...' : 'Confirm Disbursement'}
+            {submitting ? 'Recording...' : 'Confirm Settlement'}
           </button>
         </div>
       </form>
