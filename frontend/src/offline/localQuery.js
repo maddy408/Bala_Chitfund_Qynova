@@ -1,4 +1,5 @@
 import { cacheGetAllByPrefix, cacheGetEntry } from './db.js';
+import { applyOutboxToDueInstallments, applyOutboxToMembers, getActiveOutboxEntries } from './overlay.js';
 
 function parsePath(path) {
   const [pathname, qs = ''] = String(path || '').split('?');
@@ -77,6 +78,68 @@ function paginateItems(items, params, defaultLimit = 10) {
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+export async function findOfflineInstallmentById(installmentId) {
+  if (installmentId === undefined || installmentId === null || installmentId === '') return null;
+  const targetId = String(installmentId);
+
+  const dueRows = await cacheGetAllByPrefix('/installments/due');
+  const groupInstRows = (await cacheGetAllByPrefix('/groups/')).filter((r) => /^\/groups\/\d+\/installments/.test(r.key));
+  const groupListRows = await cacheGetAllByPrefix('/groups?');
+  const groupOpt = await cacheGetEntry('/groups/options');
+  const { items: groupList } = collectCachedItems([...groupListRows, ...(groupOpt ? [groupOpt] : [])]);
+  const groupMap = new Map(groupList.map((g) => [String(g.id), g]));
+
+  const enrichedGroupInstRows = groupInstRows.map((r) => {
+    const m = r.key.match(/^\/groups\/(\d+)\/installments/);
+    const gid = m ? m[1] : null;
+    const grp = gid ? groupMap.get(gid) : null;
+    const list = Array.isArray(r.data) ? r.data : Array.isArray(r.data?.items) ? r.data.items : [];
+    return {
+      ...r,
+      data: list.map((inst) => ({
+        ...inst,
+        group_id: inst.group_id ?? (gid ? Number(gid) : null),
+        group_name: inst.group_name || grp?.name || '',
+        group_code: inst.group_code || grp?.group_code || '',
+        group_status: inst.group_status || grp?.status || '',
+      })),
+    };
+  });
+
+  const { items: cachedInsts, cachedAt } = collectCachedItems([...dueRows, ...enrichedGroupInstRows]);
+  const activeOutbox = await getActiveOutboxEntries();
+  const overlaid = applyOutboxToDueInstallments(cachedInsts, null, { page: 1, limit: Math.max(100, cachedInsts.length + 50), total_records: cachedInsts.length, total_pages: 1 }, activeOutbox, {});
+  const found = (overlaid.items || []).find((inst) => String(inst.id) === targetId);
+  if (!found) return null;
+
+  if (!found.member_phone && found.member_id) {
+    const memberRows = await cacheGetAllByPrefix('/members?');
+    const memberOpt = await cacheGetEntry('/members/options');
+    const directMember = await cacheGetEntry(`/members/${found.member_id}`);
+    const combined = [
+      ...(directMember ? [{ data: [directMember.data], cachedAt: directMember.cachedAt }] : []),
+      ...memberRows,
+      ...(memberOpt ? [memberOpt] : []),
+    ];
+    const { items: cachedMembers } = collectCachedItems(combined);
+    const overlaidMembers = applyOutboxToMembers(cachedMembers, null, activeOutbox, '', 'all');
+    const member = (overlaidMembers.items || []).find((m) => String(m.id) === String(found.member_id));
+    if (member) {
+      return {
+        data: {
+          ...found,
+          member_name: found.member_name || member.name || 'Member',
+          member_phone: member.phone || '',
+          member_code: found.member_code || member.member_code || '',
+        },
+        cachedAt,
+      };
+    }
+  }
+
+  return { data: found, cachedAt };
 }
 
 export async function resolveOfflineGet(path) {
@@ -378,6 +441,11 @@ export async function resolveOfflineGet(path) {
       },
       cachedAt: instCachedAt,
     };
+  }
+
+  const singleInstMatch = pathname.match(/^\/installments\/(offline-inst-[a-zA-Z0-9-]+|\d+)$/);
+  if (singleInstMatch) {
+    return findOfflineInstallmentById(singleInstMatch[1]);
   }
 
   if (pathname === '/installments/due') {

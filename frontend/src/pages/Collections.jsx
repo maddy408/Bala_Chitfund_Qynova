@@ -15,6 +15,14 @@ import {
   getActiveOutboxEntries,
 } from '../offline/overlay';
 import { applyOutboxToGroupOptions } from '../offline/moduleOverlays';
+import {
+  clearSentReminders,
+  findReminderForInstallment,
+  markReminderOpened,
+  markReminderSent,
+  removeReminderFromQueue,
+  subscribeReminderQueue,
+} from '../offline/reminderQueue';
 import PaymentModal from '../components/PaymentModal';
 import InstallmentHistoryModal from '../components/InstallmentHistoryModal';
 import InstallmentRefundModal from '../components/InstallmentRefundModal';
@@ -151,6 +159,25 @@ export default function Collections() {
   const [lastRefund, setLastRefund] = useState(null);
   const [whatsAppCtx, setWhatsAppCtx] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null);
+  const [reminderQueue, setReminderQueue] = useState([]);
+  const [copiedReminderUuid, setCopiedReminderUuid] = useState(null);
+  const [busyReminderUuid, setBusyReminderUuid] = useState(null);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+
+  useEffect(() => subscribeReminderQueue(setReminderQueue), []);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const dueQueryStr = dueParams.buildQuery();
   const payQueryStr = payParams.buildQuery();
@@ -318,29 +345,26 @@ export default function Collections() {
     setSelectedInstallment(null);
     setLastReceipt(payment);
     loadAll();
-    if (!payment.queued) {
-      if (meta?.isPartial && inst) {
-        setWhatsAppCtx({
-          templateKey: 'partial_payment_reminder',
-          context: { installment_id: payment.installment_id || inst.id },
-          memberId: inst.member_id,
-          groupTicketId: inst.group_ticket_id,
-        });
-      } else if (!meta && inst && Number(inst.due_amount) - Number(inst.paid_amount) - Number(payment.amount) > 0.009) {
-        setWhatsAppCtx({
-          templateKey: 'partial_payment_reminder',
-          context: { installment_id: payment.installment_id || inst.id },
-          memberId: inst.member_id,
-          groupTicketId: inst.group_ticket_id,
-        });
-      } else if (payment.id) {
-        setWhatsAppCtx({
-          templateKey: 'payment_confirmation',
-          context: { payment_id: payment.id },
-          memberId: payment.member_id || inst?.member_id,
-          groupTicketId: payment.group_ticket_id || inst?.group_ticket_id,
-        });
-      }
+    const paidAfter = inst ? Number(inst.paid_amount || 0) + Number(payment.amount || 0) : 0;
+    const isPartialAfter = Boolean(
+      inst && (meta?.isPartial || (!meta && Number(inst.due_amount || 0) - paidAfter > 0.009))
+    );
+    if (isPartialAfter && inst) {
+      const updatedInst = payment.queued
+        ? {
+            ...inst,
+            paid_amount: Math.round((paidAfter + Number.EPSILON) * 100) / 100,
+            status: 'partial',
+            has_pending_sync: true,
+          }
+        : inst;
+      setWhatsAppCtx({
+        templateKey: 'partial_payment_reminder',
+        context: { installment_id: payment.installment_id || inst.id },
+        memberId: inst.member_id,
+        groupTicketId: inst.group_ticket_id,
+        installment: updatedInst,
+      });
     }
   }
 
@@ -375,17 +399,52 @@ export default function Collections() {
   }
 
   function openReminderWhatsApp(i) {
+    const templateKey =
+      i.status === 'partial'
+        ? 'partial_payment_reminder'
+        : i.status === 'overdue'
+          ? 'overdue_reminder'
+          : 'due_reminder';
+    const existingQueued = findReminderForInstallment(reminderQueue, i.id, templateKey);
     setWhatsAppCtx({
-      templateKey:
-        i.status === 'partial'
-          ? 'partial_payment_reminder'
-          : i.status === 'overdue'
-            ? 'overdue_reminder'
-            : 'due_reminder',
+      templateKey,
       context: { installment_id: i.id },
       memberId: i.member_id,
       groupTicketId: i.group_ticket_id,
+      installment: i,
+      queuedReminder: existingQueued && existingQueued.status !== 'sent' ? existingQueued : null,
     });
+  }
+
+  async function handleQueueCopy(reminder) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(reminder.message_text || '');
+      }
+      setCopiedReminderUuid(reminder.uuid);
+      setTimeout(() => setCopiedReminderUuid(null), 2000);
+    } catch {
+      setError('Failed to copy reminder message.');
+    }
+  }
+
+  async function handleQueueOpenWhatsApp(reminder) {
+    if (!isOnline || !reminder?.wa_link) return;
+    window.open(reminder.wa_link, '_blank');
+    await markReminderOpened(reminder.uuid);
+  }
+
+  async function handleQueueMarkSent(reminder) {
+    if (!isOnline || reminder.status === 'sent') return;
+    setBusyReminderUuid(reminder.uuid);
+    setError('');
+    try {
+      await markReminderSent(reminder.uuid);
+    } catch (err) {
+      setError(err?.message || 'Failed to mark reminder as sent.');
+    } finally {
+      setBusyReminderUuid(null);
+    }
   }
 
   const groupOptions = useMemo(
@@ -640,6 +699,7 @@ export default function Collections() {
                       const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
                       const isPaid = i.status === 'paid' || rem <= 0;
                       const instMonth = formatInstallmentMonth(i.due_date);
+                      const rowReminder = findReminderForInstallment(reminderQueue, i.id);
                       return (
                         <tr key={i.id}>
                           <td>{(duePagination.page - 1) * duePagination.limit + idx + 1}</td>
@@ -678,6 +738,22 @@ export default function Collections() {
                             <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
                               {statusLabel(i.status, isPaid)}
                             </span>
+                            {rowReminder && (
+                              <div style={{ marginTop: 4 }}>
+                                <span
+                                  className={`badge ${
+                                    rowReminder.status === 'sent'
+                                      ? 'badge-success'
+                                      : rowReminder.status === 'opened'
+                                        ? 'badge-neutral'
+                                        : 'badge-warning'
+                                  }`}
+                                  style={{ fontSize: 10.5 }}
+                                >
+                                  WA: {rowReminder.status === 'sent' ? 'Sent' : rowReminder.status === 'opened' ? 'Opened' : 'Pending'}
+                                </span>
+                              </div>
+                            )}
                           </td>
                           <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                             <div className="row-actions">
@@ -742,6 +818,7 @@ export default function Collections() {
                   const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
                   const isPaid = i.status === 'paid' || rem <= 0;
                   const instMonth = formatInstallmentMonth(i.due_date);
+                  const rowReminder = findReminderForInstallment(reminderQueue, i.id);
                   return (
                     <div key={i.id} className="collection-mobile-card">
                       <div className="collection-mobile-top">
@@ -751,9 +828,25 @@ export default function Collections() {
                             {i.member_code ? `${i.member_code}${i.member_phone ? ` · ${i.member_phone}` : ''}` : i.member_phone}
                           </div>
                         </div>
-                        <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
-                          {statusLabel(i.status, isPaid)}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+                          <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
+                            {statusLabel(i.status, isPaid)}
+                          </span>
+                          {rowReminder && (
+                            <span
+                              className={`badge ${
+                                rowReminder.status === 'sent'
+                                  ? 'badge-success'
+                                  : rowReminder.status === 'opened'
+                                    ? 'badge-neutral'
+                                    : 'badge-warning'
+                              }`}
+                              style={{ fontSize: 10.5 }}
+                            >
+                              WA: {rowReminder.status === 'sent' ? 'Sent' : rowReminder.status === 'opened' ? 'Opened' : 'Pending'}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="collection-mobile-meta">
                         <span>{i.group_name}{i.group_code ? ` (${i.group_code})` : ''} #{i.ticket_number}</span>
@@ -840,6 +933,134 @@ export default function Collections() {
             onLimitChange={dueParams.setLimit}
             disabled={dueLoading}
           />
+
+          {reminderQueue.length > 0 && (
+            <div className="card" style={{ marginTop: 16 }}>
+              <div className="collections-card-top" style={{ marginBottom: 12 }}>
+                <div className="collections-card-title">
+                  <h3>Offline WhatsApp Reminder Queue</h3>
+                  <span className="collections-count-pill">
+                    {reminderQueue.filter((r) => r.status === 'pending').length} Pending ·{' '}
+                    {reminderQueue.filter((r) => r.status === 'opened').length} Opened ·{' '}
+                    {reminderQueue.filter((r) => r.status === 'sent').length} Sent
+                  </span>
+                </div>
+                {reminderQueue.some((r) => r.status === 'sent') && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => clearSentReminders()}
+                  >
+                    Clear Sent
+                  </button>
+                )}
+              </div>
+              {!isOnline && (
+                <div className="banner-warning" style={{ marginBottom: 12 }}>
+                  Offline mode: Copy reminder messages now or open them in WhatsApp once reconnected.
+                </div>
+              )}
+              <div className="table-wrap">
+                <table className="collections-table">
+                  <thead>
+                    <tr>
+                      <th>Member</th>
+                      <th>Installment</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reminderQueue.map((r) => (
+                      <tr key={r.uuid}>
+                        <td>
+                          <div className="collections-member-name">{r.member_name}</div>
+                          <div className="collections-member-sub">{r.phone || '-'}</div>
+                        </td>
+                        <td>
+                          <div className="collections-member-name">
+                            {r.group_name ? `${r.group_name} #${r.ticket_number}` : `Inst #${r.installment_number}`}
+                          </div>
+                          <div className="collections-member-sub">
+                            Inst #{r.installment_number}
+                            {r.amount_due !== null && r.amount_due !== undefined ? ` · ${formatCurrency(r.amount_due)}` : ''}
+                          </div>
+                        </td>
+                        <td>{r.template_title || r.template_key}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              r.status === 'sent'
+                                ? 'badge-success'
+                                : r.status === 'opened'
+                                  ? 'badge-neutral'
+                                  : 'badge-warning'
+                            }`}
+                          >
+                            {r.status === 'sent' ? 'Sent' : r.status === 'opened' ? 'Opened' : 'Pending'}
+                          </span>
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => handleQueueCopy(r)}
+                            >
+                              {copiedReminderUuid === r.uuid ? 'Copied!' : 'Copy'}
+                            </button>
+                            {isOnline && r.status !== 'sent' && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => handleQueueOpenWhatsApp(r)}
+                                disabled={!r.wa_link || busyReminderUuid === r.uuid}
+                              >
+                                Open WhatsApp
+                              </button>
+                            )}
+                            {isOnline && r.status !== 'sent' && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleQueueMarkSent(r)}
+                                disabled={busyReminderUuid === r.uuid}
+                              >
+                                Mark as Sent
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                setWhatsAppCtx({
+                                  templateKey: r.template_key,
+                                  context: { installment_id: r.installment_id },
+                                  memberId: r.member_id,
+                                  groupTicketId: r.group_ticket_id,
+                                  queuedReminder: r,
+                                })
+                              }
+                            >
+                              Preview
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger-outline btn-sm"
+                              onClick={() => removeReminderFromQueue(r.uuid)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1000,25 +1221,6 @@ export default function Collections() {
                               <PrinterIcon />
                             </Link>
 
-                            {!p.is_offline && p.status === 'completed' && p.payment_type === 'collection' && (
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                title="Send WhatsApp Confirmation"
-                                aria-label={`Send WhatsApp confirmation to ${p.member_name}`}
-                                onClick={() =>
-                                  setWhatsAppCtx({
-                                    templateKey: 'payment_confirmation',
-                                    context: { payment_id: p.id },
-                                    memberId: p.member_id,
-                                    groupTicketId: p.group_ticket_id,
-                                  })
-                                }
-                              >
-                                <WhatsAppLogoIcon />
-                              </button>
-                            )}
-
                             {!p.is_offline && isOwner && p.status === 'completed' && p.payment_type !== 'refund' && (
                               <button
                                 type="button"
@@ -1082,24 +1284,6 @@ export default function Collections() {
                         >
                           <PrinterIcon />
                         </Link>
-                        {!p.is_offline && p.status === 'completed' && p.payment_type === 'collection' && (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Send WhatsApp Confirmation"
-                            aria-label={`Send WhatsApp confirmation to ${p.member_name}`}
-                            onClick={() =>
-                              setWhatsAppCtx({
-                                templateKey: 'payment_confirmation',
-                                context: { payment_id: p.id },
-                                memberId: p.member_id,
-                                groupTicketId: p.group_ticket_id,
-                              })
-                            }
-                          >
-                            <WhatsAppLogoIcon />
-                          </button>
-                        )}
                         {!p.is_offline && isOwner && p.status === 'completed' && p.payment_type !== 'refund' && (
                           <button
                             type="button"
@@ -1192,6 +1376,8 @@ export default function Collections() {
           context={whatsAppCtx.context}
           memberId={whatsAppCtx.memberId}
           groupTicketId={whatsAppCtx.groupTicketId}
+          installment={whatsAppCtx.installment || null}
+          queuedReminder={whatsAppCtx.queuedReminder || null}
           onClose={() => setWhatsAppCtx(null)}
         />
       )}

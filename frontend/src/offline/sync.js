@@ -70,6 +70,16 @@ export async function resolveSyncedAuctionId(offlineId) {
   return map.auctions[String(offlineId)] ?? null;
 }
 
+export async function resolveSyncedTicketId(offlineId) {
+  const map = await loadIdMap();
+  return map.tickets[String(offlineId)] ?? null;
+}
+
+export async function resolveSyncedInstallmentId(offlineId) {
+  const map = await loadIdMap();
+  return map.installments[String(offlineId)] ?? null;
+}
+
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
