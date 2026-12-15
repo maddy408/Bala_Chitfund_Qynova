@@ -507,6 +507,7 @@ function resolveEntryForSync(entry, idMap) {
   endpoint = endpoint.replace(/\/auctions\/(offline-auction-[a-zA-Z0-9-]+)/g, (_, offId) => `/auctions/${resolveEntityId(offId, idMap.auctions, 'auction creation')}`);
   endpoint = endpoint.replace(/\/prize-payments\/(offline-auction-[a-zA-Z0-9-]+)/g, (_, offId) => `/prize-payments/${resolveEntityId(offId, idMap.auctions, 'auction creation')}`);
   endpoint = endpoint.replace(/\/bids\/(offline-bid-[a-zA-Z0-9-]+)/g, (_, offId) => `/bids/${resolveEntityId(offId, idMap.bids, 'bid submission')}`);
+  endpoint = endpoint.replace(/\/interested-members\/(offline-ticket-[a-zA-Z0-9-]+)/g, (_, offId) => `/interested-members/${resolveEntityId(offId, idMap.tickets, 'ticket allocation')}`);
   endpoint = endpoint.replace(/\/payments\/(offline-[a-zA-Z0-9-]+)/g, (_, offId) => `/payments/${resolveEntityId(offId, idMap.payments, 'payment')}`);
   endpoint = endpoint.replace(/\/users\/(offline-user-[a-zA-Z0-9-]+)/g, (_, offId) => `/users/${resolveEntityId(offId, idMap.users, 'staff creation')}`);
 
@@ -519,6 +520,16 @@ function resolveEntryForSync(entry, idMap) {
     if (body.payment_id) body.payment_id = resolveEntityId(body.payment_id, idMap.payments, 'payment');
     if (body.winning_bid_id) body.winning_bid_id = resolveEntityId(body.winning_bid_id, idMap.bids, 'bid submission');
     if (body.winning_ticket_id) body.winning_ticket_id = resolveEntityId(body.winning_ticket_id, idMap.tickets, 'ticket allocation');
+    if (Array.isArray(body.interested_ticket_ids)) {
+      body.interested_ticket_ids = body.interested_ticket_ids.map((tid) =>
+        isOfflineId(tid) ? resolveEntityId(tid, idMap.tickets, 'ticket allocation') : tid
+      );
+    }
+    if (Array.isArray(body.group_ticket_ids)) {
+      body.group_ticket_ids = body.group_ticket_ids.map((tid) =>
+        isOfflineId(tid) ? resolveEntityId(tid, idMap.tickets, 'ticket allocation') : tid
+      );
+    }
     if (Array.isArray(body.assignments)) {
       body.assignments = body.assignments.map((a) => ({
         ...a,
@@ -727,6 +738,8 @@ export const queueAuctionDelete = (auction, reason) => mq.queueAuctionDelete(auc
 export const queueAuctionBid = (auctionId, body, meta) => mq.queueAuctionBid(auctionId, body, meta, notify);
 export const queueAuctionBidDelete = (auctionId, bid, reason) => mq.queueAuctionBidDelete(auctionId, bid, reason, notify);
 export const queueAuctionFinalize = (auctionId, winningBidId, meta) => mq.queueAuctionFinalize(auctionId, winningBidId, meta, notify);
+export const queueAuctionInterestedAdd = (auctionId, ticketIds, metaItems) => mq.queueAuctionInterestedAdd(auctionId, ticketIds, metaItems, notify);
+export const queueAuctionInterestedRemove = (auctionId, ticketId) => mq.queueAuctionInterestedRemove(auctionId, ticketId, notify);
 export const savePaymentOfflineEdit = (payment, body) => mq.savePaymentOfflineEdit(payment, body, notify);
 export const queuePaymentReverse = (payment, reason) => mq.queuePaymentReverse(payment, reason, notify);
 export const queuePrizeApprove = (auctionId, meta) => mq.queuePrizeApprove(auctionId, meta, notify);

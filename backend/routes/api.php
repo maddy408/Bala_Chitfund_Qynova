@@ -14,6 +14,7 @@ use App\Controllers\SettingsController;
 use App\Controllers\MessageTemplateController;
 use App\Controllers\UserController;
 use App\Controllers\BackupController;
+use App\Controllers\BankAccountController;
 use App\Controllers\LicenseController;
 use App\Controllers\SetupController;
 use App\Core\Router;
@@ -99,6 +100,8 @@ $router->delete('/api/auctions/{id}', [AuctionController::class, 'destroy'], [$l
 $router->post('/api/auctions/{id}/cancel', [AuctionController::class, 'cancel'], [$license, $auth, $ownerOnly]);
 $router->post('/api/auctions/{id}/bids', [AuctionController::class, 'addBid'], [$license, $auth]);
 $router->delete('/api/auctions/{id}/bids/{bidId}', [AuctionController::class, 'destroyBid'], [$license, $auth, $ownerOnly]);
+$router->post('/api/auctions/{id}/interested-members', [AuctionController::class, 'addInterestedMembers'], [$license, $auth]);
+$router->delete('/api/auctions/{id}/interested-members/{ticketId}', [AuctionController::class, 'removeInterestedMember'], [$license, $auth]);
 $router->post('/api/auctions/{id}/finalize', [AuctionController::class, 'finalize'], [$license, $auth]);
 
 // ---- Prize Payments ----
@@ -130,6 +133,14 @@ $router->put('/api/users/{id}', [UserController::class, 'update'], [$license, $a
 $router->post('/api/users/{id}/deactivate', [UserController::class, 'deactivate'], [$license, $auth, $ownerOnly]);
 $router->post('/api/users/{id}/activate', [UserController::class, 'activate'], [$license, $auth, $ownerOnly]);
 $router->delete('/api/users/{id}', [UserController::class, 'destroy'], [$license, $auth, $ownerOnly]);
+
+// ---- Bank Accounts ----
+$router->get('/api/bank-accounts', [BankAccountController::class, 'index'], [$license, $auth, $ownerOnly]);
+$router->get('/api/bank-accounts/options', [BankAccountController::class, 'options'], [$license, $auth]);
+$router->post('/api/bank-accounts', [BankAccountController::class, 'store'], [$license, $auth, $ownerOnly]);
+$router->put('/api/bank-accounts/{id}', [BankAccountController::class, 'update'], [$license, $auth, $ownerOnly]);
+$router->post('/api/bank-accounts/{id}/deactivate', [BankAccountController::class, 'deactivate'], [$license, $auth, $ownerOnly]);
+$router->post('/api/bank-accounts/{id}/activate', [BankAccountController::class, 'activate'], [$license, $auth, $ownerOnly]);
 
 // ---- Backup & Restore (owner only) ----
 $router->get('/api/backups', [BackupController::class, 'index'], [$license, $auth, $ownerOnly]);

@@ -226,7 +226,13 @@ class InstallmentRepository
                 $where[] = "(i.status = 'paid' OR (i.status IN ('pending', 'partial', 'overdue') AND i.paid_amount < i.due_amount))";
             }
         } else {
-            $where[] = 'i.due_date <= CURDATE()';
+            $toDate = trim((string) ($filters['to_date'] ?? ''));
+            if ($toDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $toDate)) {
+                $where[] = 'i.due_date <= :to_date';
+                $params['to_date'] = $toDate;
+            } else {
+                $where[] = 'i.due_date <= CURDATE()';
+            }
             $where[] = 'i.paid_amount < i.due_amount';
             if (in_array($status, ['pending', 'partial', 'overdue'], true)) {
                 $where[] = 'i.status = :status';

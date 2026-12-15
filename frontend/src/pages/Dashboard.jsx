@@ -6,6 +6,7 @@ import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { applyOutboxToDashboard, getActiveOutboxEntries } from '../offline/overlay';
 import { ChevronRightIcon } from '../components/ActionIcons';
+import CollectionSummarySection from '../components/CollectionSummarySection';
 import {
   BarChartIcon,
   CalendarIcon,
@@ -107,6 +108,8 @@ export default function Dashboard() {
         />
       </div>
 
+      <CollectionSummarySection />
+
       <div className="stat-grid dashboard-overview-grid">
         <StatCard
           label={t('dashboard.chitGroups')}
@@ -139,7 +142,7 @@ export default function Dashboard() {
       </div>
 
       <div className="grid-2">
-        <div className="card card-section">
+        <div className={summary.upcoming_auctions.length === 0 ? 'card card-section upcoming-auctions-empty' : 'card card-section'}>
           <div className="card-header-bar">
             <div className="card-header-bar-title">
               <GavelIcon size={18} />

@@ -4,6 +4,7 @@ import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { isOfflineId, queueRefund } from '../offline/sync';
 import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
+import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
 
 function makeClientUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -20,10 +21,12 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
   const [form, setForm] = useState({
     amount: '',
     payment_mode: 'cash',
+    bank_account_id: '',
     payment_date: new Date().toISOString().slice(0, 10),
     transaction_reference: '',
     reason: '',
   });
+  const { accounts: bankAccounts, defaultAccount } = useBankAccountOptions();
   const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -62,6 +65,10 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
             ...f,
             amount: Number(list[0].refundable_amount).toFixed(2),
             payment_mode: list[0].payment_mode || 'cash',
+            bank_account_id:
+              list[0].payment_mode && list[0].payment_mode !== 'cash'
+                ? (list[0].bank_account_id ? String(list[0].bank_account_id) : f.bank_account_id)
+                : '',
           }));
         }
       })
@@ -91,6 +98,10 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
         ...f,
         amount: Number(found.refundable_amount).toFixed(2),
         payment_mode: found.payment_mode || f.payment_mode,
+        bank_account_id:
+          found.payment_mode && found.payment_mode !== 'cash'
+            ? (found.bank_account_id ? String(found.bank_account_id) : f.bank_account_id)
+            : '',
       }));
     }
     setConfirming(false);
@@ -118,6 +129,10 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
       setError('Refund date is required.');
       return;
     }
+    if (form.payment_mode === 'bank_transfer' && !form.bank_account_id) {
+      setError('Please select a bank account for Bank Transfer refunds.');
+      return;
+    }
     if (!form.reason.trim()) {
       setError('A refund reason is required.');
       return;
@@ -129,10 +144,14 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
   async function handleConfirmRefund() {
     setError('');
     setSubmitting(true);
+    const selectedBank = form.payment_mode !== 'cash' && form.bank_account_id
+      ? bankAccounts.find((a) => String(a.id) === String(form.bank_account_id))
+      : null;
     const body = {
       payment_id: isOfflineId(selectedPayment.id) ? selectedPayment.id : Number(selectedPayment.id),
       amount: Number(form.amount).toFixed(2),
       payment_mode: form.payment_mode,
+      bank_account_id: form.payment_mode === 'cash' ? null : (form.bank_account_id ? Number(form.bank_account_id) : null),
       payment_date: form.payment_date,
       transaction_reference: form.transaction_reference.trim() || null,
       reason: form.reason.trim(),
@@ -152,6 +171,8 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
       installment_number: installment.installment_number,
       due_date: installment.due_date,
       refund_of_receipt_number: selectedPayment.receipt_number || null,
+      bank_name: selectedBank?.bank_name || null,
+      bank_account_number: selectedBank?.account_number || null,
     };
     const offlineOnly =
       isOfflineId(installment.id) ||
@@ -275,7 +296,17 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
                 <label>Refund Method</label>
                 <select
                   value={form.payment_mode}
-                  onChange={(e) => setForm((f) => ({ ...f, payment_mode: e.target.value }))}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setForm((f) => ({
+                      ...f,
+                      payment_mode: nextMode,
+                      bank_account_id:
+                        nextMode === 'cash'
+                          ? ''
+                          : f.bank_account_id || (defaultAccount ? String(defaultAccount.id) : ''),
+                    }));
+                  }}
                 >
                   <option value="cash">Cash</option>
                   <option value="upi">UPI</option>
@@ -293,8 +324,16 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
                 />
               </div>
 
+              <BankAccountSelect
+                id="refund-bank-account"
+                accounts={bankAccounts}
+                paymentMode={form.payment_mode}
+                value={form.bank_account_id}
+                onChange={(val) => setForm((f) => ({ ...f, bank_account_id: val }))}
+              />
+
               <div className="field">
-                <label>Reference (Optional)</label>
+                <label>UTR / Reference (Optional)</label>
                 <input
                   placeholder="UTR / Cheque / Ref #"
                   value={form.transaction_reference}

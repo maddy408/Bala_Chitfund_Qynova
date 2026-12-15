@@ -324,6 +324,21 @@ class AuctionRepository
             $needsPaymentJoinForCount = true;
         }
 
+        $fromDate = trim((string) ($filters['from_date'] ?? ''));
+        $toDate = trim((string) ($filters['to_date'] ?? ''));
+        if ($fromDate !== '' || $toDate !== '') {
+            $dateConds = ["dp.auction_id = a.id", "dp.payment_type = 'prize'", "dp.status = 'completed'"];
+            if ($fromDate !== '') {
+                $dateConds[] = 'dp.payment_date >= :from_date';
+                $params['from_date'] = $fromDate;
+            }
+            if ($toDate !== '') {
+                $dateConds[] = 'dp.payment_date <= :to_date';
+                $params['to_date'] = $toDate;
+            }
+            $where[] = 'EXISTS (SELECT 1 FROM payments dp WHERE ' . implode(' AND ', $dateConds) . ')';
+        }
+
         $search = trim((string) ($filters['search'] ?? ''));
         $needsFullJoinForCount = false;
         if ($search !== '') {

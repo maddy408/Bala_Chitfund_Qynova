@@ -36,12 +36,18 @@ class PaymentController extends Controller
         if ($paymentMode !== '' && !in_array($paymentMode, ['cash', 'upi', 'bank_transfer'], true)) {
             $paymentMode = '';
         }
+        $status = trim((string) $request->input('status', ''));
+        if ($status !== '' && !in_array($status, ['pending_approval', 'approved', 'completed', 'cancelled'], true)) {
+            $status = '';
+        }
 
         $filters = [
             'payment_type' => $paymentType,
             'payment_mode' => $paymentMode,
+            'status' => $status,
             'member_id' => $request->input('member_id'),
             'group_id' => $request->input('group_id'),
+            'bank_account_id' => $request->input('bank_account_id'),
             'from_date' => $request->input('from_date'),
             'to_date' => $request->input('to_date'),
             'search' => $p['search'],
@@ -73,6 +79,9 @@ class PaymentController extends Controller
             'payment_mode' => 'required|in:cash,upi,bank_transfer',
             'payment_date' => 'required|date',
         ]);
+        $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
+        $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 
         try {
             $payment = $this->service->collect($data, $request->user['user_id'] ?? null);
@@ -90,6 +99,7 @@ class PaymentController extends Controller
             'payment_date' => 'required|date',
         ]);
         $data['allocations'] = $request->body['allocations'] ?? null;
+        $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
         $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 
@@ -131,6 +141,7 @@ class PaymentController extends Controller
             'payment_date' => 'required|date',
             'reason' => 'required',
         ]);
+        $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
 
         try {
@@ -156,6 +167,7 @@ class PaymentController extends Controller
             'reason' => 'required',
         ]);
         $data['payment_id'] = $request->body['payment_id'] ?? null;
+        $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
         $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 

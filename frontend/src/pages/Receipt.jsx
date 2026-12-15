@@ -109,6 +109,14 @@ export default function Receipt() {
               </tr>
             )}
             <tr><td>Payment Mode</td><td style={{ textAlign: 'right' }}>{payment.payment_mode}</td></tr>
+            {payment.bank_name && (
+              <tr>
+                <td>Bank Account</td>
+                <td style={{ textAlign: 'right' }}>
+                  {payment.bank_name}{payment.bank_account_number ? ` (${payment.bank_account_number})` : ''}
+                </td>
+              </tr>
+            )}
             {payment.payment_type === 'refund' && payment.refund_of_receipt_number && (
               <tr><td>Refunded Against</td><td style={{ textAlign: 'right' }}>{payment.refund_of_receipt_number}</td></tr>
             )}

@@ -263,6 +263,18 @@ export function applyTicketMutationsToList(items, pagination, groupId, entries) 
 
 // ---------------- AUCTIONS ----------------
 
+function mergeInterestedMembers(baseList, addedList, removedSet) {
+  const seen = new Set();
+  const out = [];
+  for (const item of [...(baseList || []), ...(addedList || [])]) {
+    const tid = String(item?.group_ticket_id || '');
+    if (!tid || removedSet.has(tid) || seen.has(tid)) continue;
+    seen.add(tid);
+    out.push(item);
+  }
+  return out.sort((a, b) => Number(a.ticket_number || 0) - Number(b.ticket_number || 0));
+}
+
 function buildAuctionOutboxState(entries) {
   const deletedIds = new Set();
   const updates = new Map();
@@ -271,6 +283,8 @@ function buildAuctionOutboxState(entries) {
   const bidsByAuction = new Map();
   const deletedBidIds = new Set();
   const finalizedByAuction = new Map();
+  const interestedAddsByAuction = new Map();
+  const interestedRemovesByAuction = new Map();
 
   for (const entry of entries || []) {
     if (entry.kind === 'auction') {
@@ -330,10 +344,35 @@ function buildAuctionOutboxState(entries) {
           has_pending_sync: true,
         });
       }
+    } else if (entry.kind === 'auction_interested_add') {
+      const aid = String(entry.meta?.auction_id || '');
+      if (aid) {
+        if (!interestedAddsByAuction.has(aid)) interestedAddsByAuction.set(aid, []);
+        for (const it of entry.meta?.items || []) {
+          interestedAddsByAuction.get(aid).push({ ...it, is_offline: true, has_pending_sync: true });
+        }
+      }
+    } else if (entry.kind === 'auction_interested_remove') {
+      const aid = String(entry.meta?.auction_id || '');
+      const tid = String(entry.meta?.group_ticket_id || '');
+      if (aid && tid) {
+        if (!interestedRemovesByAuction.has(aid)) interestedRemovesByAuction.set(aid, new Set());
+        interestedRemovesByAuction.get(aid).add(tid);
+      }
     }
   }
 
-  return { deletedIds, updates, cancelledIds, createEntries, bidsByAuction, deletedBidIds, finalizedByAuction };
+  return {
+    deletedIds,
+    updates,
+    cancelledIds,
+    createEntries,
+    bidsByAuction,
+    deletedBidIds,
+    finalizedByAuction,
+    interestedAddsByAuction,
+    interestedRemovesByAuction,
+  };
 }
 
 function buildProvisionalAuction(entry, state) {
@@ -365,6 +404,11 @@ function buildProvisionalAuction(entry, state) {
     notes: upd.notes ?? entry.body?.notes ?? '',
     status,
     highest_bid: highestBid > 0 ? highestBid : null,
+    interested_members: mergeInterestedMembers(
+      entry.meta?.interested_members || [],
+      state.interestedAddsByAuction.get(id) || [],
+      state.interestedRemovesByAuction.get(id) || new Set()
+    ),
     can_delete: true,
     has_pending_sync: true,
     created_at: entry.created_at,
@@ -406,6 +450,11 @@ export function applyOutboxToAuction(auction, entries) {
     ...(upd || {}),
     ...(fin || {}),
     status,
+    interested_members: mergeInterestedMembers(
+      auction.interested_members || [],
+      state.interestedAddsByAuction.get(id) || [],
+      state.interestedRemovesByAuction.get(id) || new Set()
+    ),
   };
 
   if (status === 'completed') {
@@ -636,6 +685,17 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
   const matches = (r) => {
     if (filters.workflow_status && r.workflow_status !== filters.workflow_status) return false;
     if (filters.group_id && String(r.group_id || '') !== String(filters.group_id)) return false;
+    if (filters.from_date || filters.to_date) {
+      const payList = r.payments || r.disbursements || [];
+      const hasMatch = payList.some((p) => {
+        if (p.status === 'cancelled') return false;
+        const pd = p.payment_date || '';
+        if (filters.from_date && pd < filters.from_date) return false;
+        if (filters.to_date && pd > filters.to_date) return false;
+        return true;
+      });
+      if (!hasMatch) return false;
+    }
     if (q !== '') {
       const hay = [r.group_name, r.group_code, r.winning_member_name, r.winning_member_phone, r.receipt_number]
         .filter(Boolean)

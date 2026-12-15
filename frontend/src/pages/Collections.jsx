@@ -121,7 +121,7 @@ export default function Collections() {
     defaultSortBy: 'due_date',
     defaultSortDir: 'asc',
     defaultLimit: 10,
-    defaultFilters: { status: '', group_id: '' },
+    defaultFilters: { status: '', group_id: '', to_date: '' },
   });
 
   const payParams = usePaginatedParams({
@@ -129,7 +129,7 @@ export default function Collections() {
     defaultSortBy: 'created_at',
     defaultSortDir: 'desc',
     defaultLimit: 10,
-    defaultFilters: { payment_type: '', payment_mode: '', group_id: '', from_date: '', to_date: '' },
+    defaultFilters: { payment_type: '', payment_mode: '', group_id: '', from_date: '', to_date: '', status: '' },
   });
 
   const [due, setDue] = useState([]);
@@ -173,9 +173,10 @@ export default function Collections() {
   const loadDue = useCallback(() => {
     setDueLoading(true);
     setError('');
-    const monthParam = `&month=${encodeURIComponent(selectedMonth)}`;
+    const dueToDate = dueParams.filters.to_date || '';
+    const monthParam = dueToDate ? '' : `&view=month&month=${encodeURIComponent(selectedMonth)}`;
     api
-      .getWithMeta(`/installments/due?${dueQueryStr}&view=month${monthParam}`)
+      .getWithMeta(`/installments/due?${dueQueryStr}${monthParam}`)
       .then(async ({ data, fromCache, cachedAt }) => {
         if (data.pagination?.total_pages > 0 && dueParams.page > data.pagination.total_pages) {
           dueParams.setPage(data.pagination.total_pages);
@@ -189,16 +190,19 @@ export default function Collections() {
           basePagination,
           activeOutbox,
           {
-            month: selectedMonth,
+            month: dueToDate ? '' : selectedMonth,
             groupId: dueParams.filters.group_id,
             status: dueParams.filters.status,
             search: dueParams.search,
           }
         );
-        const filteredItems =
+        let filteredItems =
           dueParams.filters.status === 'collected'
             ? overlaid.items.filter((item) => item.is_paid || item.status === 'paid' || item.status === 'partial')
             : overlaid.items;
+        if (dueToDate) {
+          filteredItems = filteredItems.filter((item) => !item.due_date || item.due_date <= dueToDate);
+        }
         setDue(filteredItems);
         if (overlaid.summary) {
           setDueSummary(overlaid.summary);
@@ -246,7 +250,11 @@ export default function Collections() {
           payParams.setPage(overlaid.pagination.total_pages);
           return;
         }
-        setPayments(overlaid.items);
+        const filteredPayItems =
+          payParams.filters.status === 'completed'
+            ? (overlaid.items || []).filter((item) => item.status !== 'cancelled' && item.sync_status !== 'Failed Sync')
+            : (overlaid.items || []);
+        setPayments(filteredPayItems);
         setPayPagination(overlaid.pagination);
         setPayCache({ fromCache, cachedAt });
       })
@@ -403,7 +411,10 @@ export default function Collections() {
     [groups, selectedGroupId]
   );
   const selectedGroupLabel = selectedGroup ? `${selectedGroup.name} (${selectedGroup.group_code})` : 'All Groups';
-  const scopeLabel = `${formatMonthHeading(selectedMonth)} · ${selectedGroupLabel}`;
+  const dueToDate = dueParams.filters.to_date || '';
+  const scopeLabel = dueToDate && activeView === 'installments'
+    ? `${formatDate(dueToDate)} · ${selectedGroupLabel}`
+    : `${formatMonthHeading(selectedMonth)} · ${selectedGroupLabel}`;
 
   const emptyDueMessage = useMemo(() => {
     const monthLabel = formatMonthHeading(selectedMonth);
@@ -453,7 +464,7 @@ export default function Collections() {
           <button
             type="button"
             className="btn btn-secondary month-nav-btn"
-            onClick={() => { setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
+            onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
             title={t('common.prev')}
           >
             &lsaquo; {t('common.prev')}
@@ -462,22 +473,22 @@ export default function Collections() {
             type="month"
             className="month-nav-input"
             value={selectedMonth}
-            onChange={(e) => { if (e.target.value) { setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
+            onChange={(e) => { if (e.target.value) { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
             aria-label={t('collections.month')}
           />
           <button
             type="button"
             className="btn btn-secondary month-nav-btn"
-            onClick={() => { setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
+            onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
             title={t('common.next')}
           >
             {t('common.next')} &rsaquo;
           </button>
           <button
             type="button"
-            className={`btn month-nav-btn ${isCurrentMonth ? 'btn-secondary' : ''}`}
-            onClick={() => { setSelectedMonth(currentMonthStr()); dueParams.setPage(1); }}
-            disabled={isCurrentMonth}
+            className={`btn month-nav-btn ${isCurrentMonth && !dueToDate ? 'btn-secondary' : ''}`}
+            onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth(currentMonthStr()); dueParams.setPage(1); }}
+            disabled={isCurrentMonth && !dueToDate}
           >
             Today
           </button>

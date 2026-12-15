@@ -98,6 +98,7 @@ class AuctionController extends Controller
             'max_starting_amount' => 'required|numeric',
             'expected_discount_amount' => 'numeric',
         ]);
+        $data['interested_ticket_ids'] = $request->body['interested_ticket_ids'] ?? [];
 
         try {
             $auction = $this->service->schedule($data, $request->user['user_id'] ?? null);
@@ -143,6 +144,40 @@ class AuctionController extends Controller
         }
 
         Response::success($bid, 'Bid recorded', 201);
+    }
+
+    public function addInterestedMembers(Request $request): void
+    {
+        $auctionId = (int) $request->params['id'];
+        $rawIds = $request->body['group_ticket_ids'] ?? null;
+        if (!is_array($rawIds) && isset($request->body['group_ticket_id'])) {
+            $rawIds = [$request->body['group_ticket_id']];
+        }
+        if (!is_array($rawIds) || empty($rawIds)) {
+            Response::error('Please select at least one eligible ticket', 422);
+        }
+
+        try {
+            $items = $this->service->addInterestedMembers($auctionId, $rawIds, $request->user['user_id'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+
+        Response::success($items, 'Interested members updated', 201);
+    }
+
+    public function removeInterestedMember(Request $request): void
+    {
+        $auctionId = (int) $request->params['id'];
+        $ticketId = (int) $request->params['ticketId'];
+
+        try {
+            $items = $this->service->removeInterestedMember($auctionId, $ticketId, $request->user['user_id'] ?? null);
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+
+        Response::success($items, 'Interested member removed');
     }
 
     public function finalize(Request $request): void

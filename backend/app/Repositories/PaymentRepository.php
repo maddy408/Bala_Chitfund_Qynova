@@ -32,6 +32,14 @@ class PaymentRepository
             $where[] = 'p.payment_mode = :payment_mode';
             $params['payment_mode'] = $filters['payment_mode'];
         }
+        if (!empty($filters['bank_account_id'])) {
+            $where[] = 'p.bank_account_id = :bank_account_id';
+            $params['bank_account_id'] = (int) $filters['bank_account_id'];
+        }
+        if (!empty($filters['status'])) {
+            $where[] = 'p.status = :status';
+            $params['status'] = $filters['status'];
+        }
         if (!empty($filters['member_id'])) {
             $where[] = 'p.member_id = :member_id';
             $params['member_id'] = (int) $filters['member_id'];
@@ -94,7 +102,9 @@ class PaymentRepository
             $sql = "SELECT p.id, p.payment_type, p.member_id, p.group_ticket_id, p.installment_id, p.auction_id,
                            p.refund_of_payment_id, orig.receipt_number AS refund_of_receipt_number,
                            p.amount, {$refundedExpr} AS refunded_amount,
-                           p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
+                           p.payment_mode, p.bank_account_id, ba.bank_name, ba.account_number AS bank_account_number,
+                           ba.account_holder_name AS bank_account_holder_name, ba.ifsc_code AS bank_ifsc_code, ba.upi_id AS bank_upi_id,
+                           p.transaction_reference, p.payment_date, p.receipt_number,
                            p.status, p.verification_notes, p.created_at,
                            m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status
                     FROM payments p
@@ -102,6 +112,7 @@ class PaymentRepository
                     LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                     LEFT JOIN chit_groups g ON g.id = gt.group_id
                     LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
+                    LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
                     $cursorWhereSql
                     ORDER BY p.id $sortDir
                     LIMIT :limit";
@@ -119,7 +130,9 @@ class PaymentRepository
         $sql = "SELECT p.id, p.payment_type, p.member_id, p.group_ticket_id, p.installment_id, p.auction_id,
                        p.refund_of_payment_id, orig.receipt_number AS refund_of_receipt_number,
                        p.amount, {$refundedExpr} AS refunded_amount,
-                       p.payment_mode, p.transaction_reference, p.payment_date, p.receipt_number,
+                       p.payment_mode, p.bank_account_id, ba.bank_name, ba.account_number AS bank_account_number,
+                       ba.account_holder_name AS bank_account_holder_name, ba.ifsc_code AS bank_ifsc_code, ba.upi_id AS bank_upi_id,
+                       p.transaction_reference, p.payment_date, p.receipt_number,
                        p.status, p.verification_notes, p.created_at,
                        m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status
                 FROM payments p
@@ -127,6 +140,7 @@ class PaymentRepository
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 LEFT JOIN chit_groups g ON g.id = gt.group_id
                 LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
+                LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
                 $whereSql
                 ORDER BY $sortExpr $sortDir, p.id $sortDir
                 LIMIT :limit OFFSET :offset";
@@ -150,7 +164,9 @@ class PaymentRepository
                     m.name AS member_name, m.member_code, m.phone AS member_phone, m.is_active AS member_is_active,
                     gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status,
                     i.installment_number, i.due_date AS installment_due_date, a.status AS auction_status,
-                    orig.receipt_number AS refund_of_receipt_number
+                    orig.receipt_number AS refund_of_receipt_number,
+                    ba.bank_name, ba.account_number AS bank_account_number, ba.account_holder_name AS bank_account_holder_name,
+                    ba.ifsc_code AS bank_ifsc_code, ba.upi_id AS bank_upi_id
              FROM payments p
              JOIN members m ON m.id = p.member_id
              LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
@@ -158,6 +174,7 @@ class PaymentRepository
              LEFT JOIN installments i ON i.id = p.installment_id
              LEFT JOIN auctions a ON a.id = p.auction_id
              LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
+             LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
              WHERE p.id = :id"
         );
         $stmt->execute(['id' => $id]);
@@ -238,11 +255,11 @@ class PaymentRepository
         $stmt = $pdo->prepare(
             'INSERT INTO payments (
                 payment_type, member_id, group_ticket_id, installment_id, auction_id, refund_of_payment_id,
-                amount, payment_mode, transaction_reference, payment_date, status,
+                amount, payment_mode, bank_account_id, transaction_reference, payment_date, status,
                 verification_notes, documents_json, client_uuid, created_by, created_at, updated_at
             ) VALUES (
                 :payment_type, :member_id, :group_ticket_id, :installment_id, :auction_id, :refund_of_payment_id,
-                :amount, :payment_mode, :transaction_reference, :payment_date, :status,
+                :amount, :payment_mode, :bank_account_id, :transaction_reference, :payment_date, :status,
                 :verification_notes, :documents_json, :client_uuid, :created_by, NOW(), NOW()
             )'
         );
@@ -255,6 +272,7 @@ class PaymentRepository
             'refund_of_payment_id' => $data['refund_of_payment_id'] ?? null,
             'amount' => $data['amount'],
             'payment_mode' => $data['payment_mode'],
+            'bank_account_id' => $data['bank_account_id'] ?? null,
             'transaction_reference' => $data['transaction_reference'] ?? null,
             'payment_date' => $data['payment_date'],
             'status' => $data['status'] ?? 'completed',
@@ -283,6 +301,7 @@ class PaymentRepository
         $stmt = $pdo->prepare(
             "UPDATE payments
              SET payment_mode = :payment_mode,
+                 bank_account_id = :bank_account_id,
                  payment_date = :payment_date,
                  transaction_reference = :transaction_reference,
                  updated_at = NOW()
@@ -290,6 +309,7 @@ class PaymentRepository
         );
         $stmt->execute([
             'payment_mode' => $data['payment_mode'],
+            'bank_account_id' => $data['bank_account_id'] ?? null,
             'payment_date' => $data['payment_date'],
             'transaction_reference' => $data['transaction_reference'] ?? null,
             'id' => $id,
@@ -302,7 +322,8 @@ class PaymentRepository
         $stmt = Database::connection()->prepare(
             "SELECT p.id, p.payment_type, p.member_id, p.group_ticket_id, p.installment_id,
                     p.refund_of_payment_id, orig.receipt_number AS refund_of_receipt_number,
-                    p.amount, p.payment_mode, p.transaction_reference, p.payment_date,
+                    p.amount, p.payment_mode, p.bank_account_id, ba.bank_name, ba.account_number AS bank_account_number,
+                    p.transaction_reference, p.payment_date,
                     p.receipt_number, p.status, p.verification_notes, p.created_at,
                     u.name AS created_by_name,
                     COALESCE((
@@ -315,6 +336,7 @@ class PaymentRepository
              FROM payments p
              LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
              LEFT JOIN users u ON u.id = p.created_by
+             LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
              WHERE p.installment_id = :installment_id
              ORDER BY p.created_at DESC, p.id DESC"
         );

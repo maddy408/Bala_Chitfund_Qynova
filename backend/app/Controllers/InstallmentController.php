@@ -71,12 +71,17 @@ class InstallmentController extends Controller
         if ($month !== '' && !preg_match('/^\d{4}-\d{2}$/', $month)) {
             $month = '';
         }
+        $toDate = trim((string) $request->input('to_date', ''));
+        if ($toDate !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $toDate)) {
+            $toDate = '';
+        }
 
         $filters = [
             'group_id' => $groupId,
             'status' => $status,
             'view' => $view,
             'month' => $month,
+            'to_date' => $toDate,
             'search' => $p['search'],
         ];
 
@@ -89,8 +94,9 @@ class InstallmentController extends Controller
         );
 
         $summaryFilters = [
-            'view' => $view !== '' ? $view : 'month',
+            'view' => $view !== '' ? $view : ($toDate !== '' && $month === '' ? 'all' : 'month'),
             'month' => $month,
+            'to_date' => $toDate,
             'group_id' => $groupId,
         ];
         $summary = $this->repository->monthlySummary($summaryFilters);

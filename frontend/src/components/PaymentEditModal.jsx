@@ -4,6 +4,7 @@ import { api, ApiError } from '../services/api';
 import { formatCurrency } from '../utils/format';
 import { isOfflineId, savePaymentOfflineEdit } from '../offline/sync';
 import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
+import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
 
 export default function PaymentEditModal({ installment, onClose, onSaved }) {
   const [loading, setLoading] = useState(true);
@@ -11,10 +12,12 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
   const [selectedId, setSelectedId] = useState('');
   const [form, setForm] = useState({
     payment_mode: 'cash',
+    bank_account_id: '',
     payment_date: '',
     transaction_reference: '',
     reason: '',
   });
+  const { accounts: bankAccounts, defaultAccount } = useBankAccountOptions();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -47,6 +50,7 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
           setSelectedId(String(first.id));
           setForm({
             payment_mode: first.payment_mode || 'cash',
+            bank_account_id: first.bank_account_id ? String(first.bank_account_id) : '',
             payment_date: first.payment_date || '',
             transaction_reference: first.transaction_reference || '',
             reason: '',
@@ -75,6 +79,7 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
     if (found) {
       setForm({
         payment_mode: found.payment_mode || 'cash',
+        bank_account_id: found.bank_account_id ? String(found.bank_account_id) : '',
         payment_date: found.payment_date || '',
         transaction_reference: found.transaction_reference || '',
         reason: '',
@@ -94,6 +99,10 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
       setError('Payment date is required.');
       return;
     }
+    if (form.payment_mode === 'bank_transfer' && !form.bank_account_id) {
+      setError('Please select a bank account for Bank Transfer payments.');
+      return;
+    }
     if (!form.reason.trim()) {
       setError('A reason is required to record this edit in the audit log.');
       return;
@@ -102,6 +111,7 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
     setSubmitting(true);
     const payload = {
       payment_mode: form.payment_mode,
+      bank_account_id: form.payment_mode === 'cash' ? null : (form.bank_account_id ? Number(form.bank_account_id) : null),
       payment_date: form.payment_date,
       transaction_reference: form.transaction_reference.trim() || null,
       reason: form.reason.trim(),
@@ -180,7 +190,17 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
                 <label>Payment Mode</label>
                 <select
                   value={form.payment_mode}
-                  onChange={(e) => setForm((f) => ({ ...f, payment_mode: e.target.value }))}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setForm((f) => ({
+                      ...f,
+                      payment_mode: nextMode,
+                      bank_account_id:
+                        nextMode === 'cash'
+                          ? ''
+                          : f.bank_account_id || (defaultAccount ? String(defaultAccount.id) : ''),
+                    }));
+                  }}
                 >
                   <option value="cash">Cash</option>
                   <option value="upi">UPI</option>
@@ -198,6 +218,19 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
                 />
               </div>
             </div>
+
+            <BankAccountSelect
+              id="edit-bank-account"
+              accounts={bankAccounts}
+              paymentMode={form.payment_mode}
+              value={form.bank_account_id}
+              historicalLabel={
+                selectedPayment?.bank_name
+                  ? `${selectedPayment.bank_name} — ${selectedPayment.bank_account_number || ''} (Inactive)`
+                  : ''
+              }
+              onChange={(val) => setForm((f) => ({ ...f, bank_account_id: val }))}
+            />
 
             <div className="field">
               <label>Transaction Reference (Optional)</label>

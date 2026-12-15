@@ -152,7 +152,11 @@ class GroupTicketRepository
     public function activeTicketsForGroup(int $groupId): array
     {
         $stmt = Database::connection()->prepare(
-            "SELECT * FROM group_tickets WHERE group_id = :group_id AND status = 'active' ORDER BY ticket_number"
+            "SELECT gt.*, m.name AS member_name, m.member_code, m.phone AS member_phone
+             FROM group_tickets gt
+             JOIN members m ON m.id = gt.member_id
+             WHERE gt.group_id = :group_id AND gt.status = 'active'
+             ORDER BY gt.ticket_number ASC"
         );
         $stmt->execute(['group_id' => $groupId]);
         return $stmt->fetchAll();

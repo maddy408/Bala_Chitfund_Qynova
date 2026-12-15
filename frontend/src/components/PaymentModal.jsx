@@ -3,6 +3,7 @@ import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { queuePayment, isOfflineId } from '../offline/sync';
+import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
 
 function formatMonthLabel(dateStr) {
   if (!dateStr) return '-';
@@ -41,9 +42,11 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
   });
   const [form, setForm] = useState({
     payment_mode: 'cash',
+    bank_account_id: '',
     transaction_reference: '',
     payment_date: new Date().toISOString().slice(0, 10),
   });
+  const { accounts: bankAccounts, defaultAccount } = useBankAccountOptions();
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -130,6 +133,11 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       return;
     }
 
+    if (form.payment_mode === 'bank_transfer' && !form.bank_account_id) {
+      setError('Please select a bank account for Bank Transfer payments.');
+      return;
+    }
+
     for (const item of allocations) {
       const amt = Number(item.amount);
       if (!Number.isFinite(amt) || amt <= 0) {
@@ -146,12 +154,20 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
 
     setSubmitting(true);
 
+    const selectedBank = form.payment_mode !== 'cash' && form.bank_account_id
+      ? bankAccounts.find((a) => String(a.id) === String(form.bank_account_id))
+      : null;
+    const payloadBase = {
+      ...form,
+      bank_account_id: form.payment_mode === 'cash' ? null : (form.bank_account_id ? Number(form.bank_account_id) : null),
+    };
+
     const hasOfflineInst = allocations.some((item) => isOfflineId(item.installment.id));
     if (hasOfflineInst || (typeof navigator !== 'undefined' && !navigator.onLine)) {
       let lastEntry = null;
       for (const item of allocations) {
         const body = {
-          ...form,
+          ...payloadBase,
           amount: Number(item.amount).toFixed(2),
           installment_id: item.installment.id,
         };
@@ -167,6 +183,8 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
           installment_number: item.installment.installment_number,
           due_date: item.installment.due_date,
           amount: Number(item.amount).toFixed(2),
+          bank_name: selectedBank?.bank_name || null,
+          bank_account_number: selectedBank?.account_number || null,
         });
       }
       setSubmitting(false);
@@ -182,7 +200,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       if (allocations.length === 1) {
         const only = allocations[0];
         const body = {
-          ...form,
+          ...payloadBase,
           amount: Number(only.amount).toFixed(2),
           installment_id: only.installment.id,
           client_uuid: clientUuid,
@@ -196,7 +214,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       }
 
       const bulkBody = {
-        ...form,
+        ...payloadBase,
         client_uuid: clientUuid,
         allocations: allocations.map((a) => ({
           installment_id: a.installment.id,
@@ -214,7 +232,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
         let lastEntry = null;
         for (const item of allocations) {
           const body = {
-            ...form,
+            ...payloadBase,
             amount: Number(item.amount).toFixed(2),
             installment_id: item.installment.id,
           };
@@ -231,10 +249,12 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
             installment_id: item.installment.id,
             installment_number: item.installment.installment_number,
             due_date: item.installment.due_date,
+            bank_name: selectedBank?.bank_name || null,
+            bank_account_number: selectedBank?.account_number || null,
           });
         }
         onSaved({
-          ...form,
+          ...payloadBase,
           queued: true,
           offline_uuid: lastEntry?.uuid,
           amount: totalAmount.toFixed(2),
@@ -335,7 +355,17 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
               <label>Payment Mode *</label>
               <select
                 value={form.payment_mode}
-                onChange={(e) => setForm((f) => ({ ...f, payment_mode: e.target.value }))}
+                onChange={(e) => {
+                  const nextMode = e.target.value;
+                  setForm((f) => ({
+                    ...f,
+                    payment_mode: nextMode,
+                    bank_account_id:
+                      nextMode === 'cash'
+                        ? ''
+                        : f.bank_account_id || (defaultAccount ? String(defaultAccount.id) : ''),
+                  }));
+                }}
               >
                 <option value="cash">Cash</option>
                 <option value="upi">UPI</option>
@@ -343,11 +373,20 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
               </select>
             </div>
 
+            <BankAccountSelect
+              id="collect-bank-account"
+              accounts={bankAccounts}
+              paymentMode={form.payment_mode}
+              value={form.bank_account_id}
+              onChange={(val) => setForm((f) => ({ ...f, bank_account_id: val }))}
+            />
+
             {form.payment_mode !== 'cash' && (
               <div className="field">
-                <label>Transaction Reference</label>
+                <label>UTR / Transaction Reference (Optional)</label>
                 <input
                   value={form.transaction_reference}
+                  placeholder="UTR / Reference #"
                   onChange={(e) => setForm((f) => ({ ...f, transaction_reference: e.target.value }))}
                 />
               </div>

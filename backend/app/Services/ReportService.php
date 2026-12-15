@@ -69,20 +69,22 @@ class ReportService
                 if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
                 if (!empty($f['group_id'])) { $where[] = 'gt.group_id = :group_id'; $params['group_id'] = (int) $f['group_id']; $needsJoinCount = true; }
                 if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+                if (!empty($f['bank_account_id'])) { $where[] = 'p.bank_account_id = :bank_account_id'; $params['bank_account_id'] = (int) $f['bank_account_id']; }
                 $fullJoinCount = false;
                 if ($search !== '') {
-                    $where[] = '(m.name LIKE :s1 OR g.name LIKE :s2 OR p.receipt_number LIKE :s3 OR p.transaction_reference LIKE :s4)';
-                    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like;
+                    $where[] = '(m.name LIKE :s1 OR g.name LIKE :s2 OR p.receipt_number LIKE :s3 OR p.transaction_reference LIKE :s4 OR ba.bank_name LIKE :s5 OR ba.account_number LIKE :s6)';
+                    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like; $params['s5'] = $like; $params['s6'] = $like;
                     $fullJoinCount = true;
                 }
                 $whereSql = implode(' AND ', $where);
-                $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id';
+                $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id';
                 $countJoins = $fullJoinCount ? $joins : ($needsJoinCount ? 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id' : '');
                 $netAmountExpr = $this->netCollectionAmountExpr('p');
+                $bankAccountExpr = $this->bankAccountExpr('ba');
                 return [
-                    'columns' => ['Date', 'Receipt No', 'Member', 'Group', 'Ticket', 'Amount', 'Mode', 'Reference'],
+                    'columns' => ['Date', 'Receipt No', 'Member', 'Group', 'Ticket', 'Amount', 'Mode', 'Bank Account', 'Reference'],
                     'count_sql' => "SELECT COUNT(*) FROM payments p $countJoins WHERE $whereSql",
-                    'select_sql' => "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", m.name AS \"Member\", g.name AS \"Group\", gt.ticket_number AS \"Ticket\", {$netAmountExpr} AS \"Amount\", p.payment_mode AS \"Mode\", p.transaction_reference AS \"Reference\" FROM payments p $joins WHERE $whereSql",
+                    'select_sql' => "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", m.name AS \"Member\", g.name AS \"Group\", gt.ticket_number AS \"Ticket\", {$netAmountExpr} AS \"Amount\", p.payment_mode AS \"Mode\", {$bankAccountExpr} AS \"Bank Account\", p.transaction_reference AS \"Reference\" FROM payments p $joins WHERE $whereSql",
                     'params' => $params,
                     'default_order' => 'p.payment_date DESC, p.id DESC',
                     'sort_map' => ['Date' => 'p.payment_date', 'Receipt No' => 'p.receipt_number', 'Member' => 'm.name', 'Group' => 'g.name', 'Amount' => $netAmountExpr, 'Mode' => 'p.payment_mode'],
@@ -96,19 +98,21 @@ class ReportService
                 if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
                 if (!empty($f['group_id'])) { $where[] = 'gt.group_id = :group_id'; $params['group_id'] = (int) $f['group_id']; $needsJoinCount = true; }
                 if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+                if (!empty($f['bank_account_id'])) { $where[] = 'p.bank_account_id = :bank_account_id'; $params['bank_account_id'] = (int) $f['bank_account_id']; }
                 $fullJoinCount = false;
                 if ($search !== '') {
-                    $where[] = '(m.name LIKE :s1 OR g.name LIKE :s2 OR p.receipt_number LIKE :s3 OR orig.receipt_number LIKE :s4 OR p.verification_notes LIKE :s5)';
-                    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like; $params['s5'] = $like;
+                    $where[] = '(m.name LIKE :s1 OR g.name LIKE :s2 OR p.receipt_number LIKE :s3 OR orig.receipt_number LIKE :s4 OR p.verification_notes LIKE :s5 OR ba.bank_name LIKE :s6 OR ba.account_number LIKE :s7)';
+                    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like; $params['s5'] = $like; $params['s6'] = $like; $params['s7'] = $like;
                     $fullJoinCount = true;
                 }
                 $whereSql = implode(' AND ', $where);
-                $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id LEFT JOIN installments i ON i.id = p.installment_id LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id';
+                $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id LEFT JOIN installments i ON i.id = p.installment_id LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id';
                 $countJoins = $fullJoinCount ? $joins : ($needsJoinCount ? 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id' : '');
+                $bankAccountExpr = $this->bankAccountExpr('ba');
                 return [
-                    'columns' => ['Date', 'Refund Receipt', 'Original Receipt', 'Member', 'Group', 'Ticket', 'Installment #', 'Refund Amount', 'Mode', 'Reason'],
+                    'columns' => ['Date', 'Refund Receipt', 'Original Receipt', 'Member', 'Group', 'Ticket', 'Installment #', 'Refund Amount', 'Mode', 'Bank Account', 'Reference', 'Reason'],
                     'count_sql' => "SELECT COUNT(*) FROM payments p $countJoins WHERE $whereSql",
-                    'select_sql' => "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Refund Receipt\", orig.receipt_number AS \"Original Receipt\", m.name AS \"Member\", g.name AS \"Group\", gt.ticket_number AS \"Ticket\", i.installment_number AS \"Installment #\", p.amount AS \"Refund Amount\", p.payment_mode AS \"Mode\", p.verification_notes AS \"Reason\" FROM payments p $joins WHERE $whereSql",
+                    'select_sql' => "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Refund Receipt\", orig.receipt_number AS \"Original Receipt\", m.name AS \"Member\", g.name AS \"Group\", gt.ticket_number AS \"Ticket\", i.installment_number AS \"Installment #\", p.amount AS \"Refund Amount\", p.payment_mode AS \"Mode\", {$bankAccountExpr} AS \"Bank Account\", p.transaction_reference AS \"Reference\", p.verification_notes AS \"Reason\" FROM payments p $joins WHERE $whereSql",
                     'params' => $params,
                     'default_order' => 'p.payment_date DESC, p.id DESC',
                     'sort_map' => ['Date' => 'p.payment_date', 'Refund Receipt' => 'p.receipt_number', 'Original Receipt' => 'orig.receipt_number', 'Member' => 'm.name', 'Group' => 'g.name', 'Refund Amount' => 'p.amount', 'Mode' => 'p.payment_mode'],
@@ -199,18 +203,20 @@ class ReportService
                 if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
                 if (!empty($f['group_id'])) { $where[] = 'gt.group_id = :group_id'; $params['group_id'] = (int) $f['group_id']; $needsTicketCount = true; }
                 if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+                if (!empty($f['bank_account_id'])) { $where[] = 'p.bank_account_id = :bank_account_id'; $params['bank_account_id'] = (int) $f['bank_account_id']; }
                 if ($search !== '') {
-                    $where[] = '(g.name LIKE :s1 OR m.name LIKE :s2 OR p.receipt_number LIKE :s3)';
-                    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like;
+                    $where[] = '(g.name LIKE :s1 OR m.name LIKE :s2 OR p.receipt_number LIKE :s3 OR p.transaction_reference LIKE :s4 OR ba.bank_name LIKE :s5 OR ba.account_number LIKE :s6)';
+                    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like; $params['s5'] = $like; $params['s6'] = $like;
                     $fullJoinCount = true;
                 }
                 $whereSql = implode(' AND ', $where);
-                $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id';
+                $joins = 'JOIN members m ON m.id = p.member_id LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id LEFT JOIN chit_groups g ON g.id = gt.group_id LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id';
                 $countJoins = $fullJoinCount ? $joins : ($needsTicketCount ? 'LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id' : '');
+                $bankAccountExpr = $this->bankAccountExpr('ba');
                 return [
-                    'columns' => ['Group', 'Ticket', 'Member', 'Amount', 'Mode', 'Date', 'Receipt No', 'Status'],
+                    'columns' => ['Group', 'Ticket', 'Member', 'Amount', 'Mode', 'Bank Account', 'Reference', 'Date', 'Receipt No', 'Status'],
                     'count_sql' => "SELECT COUNT(*) FROM payments p $countJoins WHERE $whereSql",
-                    'select_sql' => "SELECT g.name AS \"Group\", gt.ticket_number AS \"Ticket\", m.name AS \"Member\", p.amount AS \"Amount\", p.payment_mode AS \"Mode\", p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", p.status AS \"Status\" FROM payments p $joins WHERE $whereSql",
+                    'select_sql' => "SELECT g.name AS \"Group\", gt.ticket_number AS \"Ticket\", m.name AS \"Member\", p.amount AS \"Amount\", p.payment_mode AS \"Mode\", {$bankAccountExpr} AS \"Bank Account\", p.transaction_reference AS \"Reference\", p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", p.status AS \"Status\" FROM payments p $joins WHERE $whereSql",
                     'params' => $params,
                     'default_order' => 'p.payment_date DESC, p.id DESC',
                     'sort_map' => ['Group' => 'g.name', 'Member' => 'm.name', 'Amount' => 'p.amount', 'Mode' => 'p.payment_mode', 'Date' => 'p.payment_date'],
@@ -272,15 +278,18 @@ class ReportService
         if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
         if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }
         if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+        if (!empty($f['bank_account_id'])) { $where[] = 'p.bank_account_id = :bank_account_id'; $params['bank_account_id'] = (int) $f['bank_account_id']; }
 
         $netAmountExpr = $this->netCollectionAmountExpr('p');
+        $bankAccountExpr = $this->bankAccountExpr('ba');
         $sql = "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Receipt No\", m.name AS \"Member\",
                        g.name AS \"Group\", gt.ticket_number AS \"Ticket\", {$netAmountExpr} AS \"Amount\",
-                       p.payment_mode AS \"Mode\", p.transaction_reference AS \"Reference\"
+                       p.payment_mode AS \"Mode\", {$bankAccountExpr} AS \"Bank Account\", p.transaction_reference AS \"Reference\"
                 FROM payments p
                 JOIN members m ON m.id = p.member_id
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 LEFT JOIN chit_groups g ON g.id = gt.group_id
+                LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
                 WHERE " . implode(' AND ', $where) . '
                 ORDER BY p.payment_date DESC';
 
@@ -297,19 +306,23 @@ class ReportService
         if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
         if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }
         if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+        if (!empty($f['bank_account_id'])) { $where[] = 'p.bank_account_id = :bank_account_id'; $params['bank_account_id'] = (int) $f['bank_account_id']; }
 
-        $sql = 'SELECT p.payment_date AS "Date", p.receipt_number AS "Refund Receipt",
-                       orig.receipt_number AS "Original Receipt", m.name AS "Member",
-                       g.name AS "Group", gt.ticket_number AS "Ticket",
-                       i.installment_number AS "Installment #", p.amount AS "Refund Amount",
-                       p.payment_mode AS "Mode", p.verification_notes AS "Reason"
+        $bankAccountExpr = $this->bankAccountExpr('ba');
+        $sql = "SELECT p.payment_date AS \"Date\", p.receipt_number AS \"Refund Receipt\",
+                       orig.receipt_number AS \"Original Receipt\", m.name AS \"Member\",
+                       g.name AS \"Group\", gt.ticket_number AS \"Ticket\",
+                       i.installment_number AS \"Installment #\", p.amount AS \"Refund Amount\",
+                       p.payment_mode AS \"Mode\", {$bankAccountExpr} AS \"Bank Account\",
+                       p.transaction_reference AS \"Reference\", p.verification_notes AS \"Reason\"
                 FROM payments p
                 JOIN members m ON m.id = p.member_id
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 LEFT JOIN chit_groups g ON g.id = gt.group_id
                 LEFT JOIN installments i ON i.id = p.installment_id
                 LEFT JOIN payments orig ON orig.id = p.refund_of_payment_id
-                WHERE ' . implode(' AND ', $where) . '
+                LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
+                WHERE " . implode(' AND ', $where) . '
                 ORDER BY p.payment_date DESC, p.id DESC';
 
         $stmt = Database::connection()->prepare($sql);
@@ -399,15 +412,19 @@ class ReportService
         if (!empty($f['to_date'])) { $where[] = 'p.payment_date <= :to_date'; $params['to_date'] = $f['to_date']; }
         if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = (int) $f['group_id']; }
         if (!empty($f['payment_mode'])) { $where[] = 'p.payment_mode = :payment_mode'; $params['payment_mode'] = $f['payment_mode']; }
+        if (!empty($f['bank_account_id'])) { $where[] = 'p.bank_account_id = :bank_account_id'; $params['bank_account_id'] = (int) $f['bank_account_id']; }
 
-        $sql = 'SELECT g.name AS "Group", gt.ticket_number AS "Ticket", m.name AS "Member",
-                       p.amount AS "Amount", p.payment_mode AS "Mode", p.payment_date AS "Date",
-                       p.receipt_number AS "Receipt No", p.status AS "Status"
+        $bankAccountExpr = $this->bankAccountExpr('ba');
+        $sql = "SELECT g.name AS \"Group\", gt.ticket_number AS \"Ticket\", m.name AS \"Member\",
+                       p.amount AS \"Amount\", p.payment_mode AS \"Mode\", {$bankAccountExpr} AS \"Bank Account\",
+                       p.transaction_reference AS \"Reference\", p.payment_date AS \"Date\",
+                       p.receipt_number AS \"Receipt No\", p.status AS \"Status\"
                 FROM payments p
                 JOIN members m ON m.id = p.member_id
                 LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                 LEFT JOIN chit_groups g ON g.id = gt.group_id
-                WHERE ' . implode(' AND ', $where) . '
+                LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
+                WHERE " . implode(' AND ', $where) . '
                 ORDER BY p.payment_date DESC, p.id DESC';
 
         $stmt = Database::connection()->prepare($sql);
@@ -471,5 +488,14 @@ class ReportService
     private function netModeAmountExpr(string $alias = 'p'): string
     {
         return "ROUND(SUM(CASE WHEN {$alias}.payment_type = 'collection' THEN {$alias}.amount WHEN {$alias}.payment_type = 'refund' THEN -{$alias}.amount ELSE 0 END), 2)";
+    }
+
+    private function bankAccountExpr(string $alias = 'ba'): string
+    {
+        $driver = Database::connection()->getAttribute(\PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'sqlite') {
+            return "CASE WHEN {$alias}.id IS NOT NULL THEN ({$alias}.bank_name || ' (' || {$alias}.account_number || ')') ELSE NULL END";
+        }
+        return "CASE WHEN {$alias}.id IS NOT NULL THEN CONCAT({$alias}.bank_name, ' (', {$alias}.account_number, ')') ELSE NULL END";
     }
 }

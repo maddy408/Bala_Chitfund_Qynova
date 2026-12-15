@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Config\Database;
 use App\Helpers\Audit;
 use App\Repositories\AuctionBidRepository;
+use App\Repositories\AuctionInterestedMemberRepository;
 use App\Repositories\AuctionRepository;
 use App\Repositories\ChitGroupRepository;
 use App\Repositories\DividendRepository;
@@ -17,6 +18,7 @@ class AuctionService
     public function __construct(
         private AuctionRepository $auctions = new AuctionRepository(),
         private AuctionBidRepository $bids = new AuctionBidRepository(),
+        private AuctionInterestedMemberRepository $interestedMembers = new AuctionInterestedMemberRepository(),
         private DividendRepository $dividends = new DividendRepository(),
         private ChitGroupRepository $groups = new ChitGroupRepository(),
         private GroupTicketRepository $tickets = new GroupTicketRepository(),
@@ -64,6 +66,7 @@ class AuctionService
         }
 
         $auction['bids'] = $this->bids->forAuction($id);
+        $auction['interested_members'] = $this->interestedMembers->forAuction($id);
         $auction['eligible_tickets'] = $this->tickets->activeTicketsForGroup((int) $auction['group_id']);
         $auction['dividends'] = $this->dividends->forAuction($id);
 
@@ -123,15 +126,113 @@ class AuctionService
         $data['max_starting_amount'] = $maxStartingAmount;
         $data['expected_discount_amount'] = $expectedDiscountAmount;
 
-        $id = $this->auctions->create($data, $userId);
+        $interestedTicketIds = $this->validateInterestedTicketIds(
+            (int) $data['group_id'],
+            is_array($data['interested_ticket_ids'] ?? null) ? $data['interested_ticket_ids'] : []
+        );
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $id = $this->auctions->create($data, $userId);
+            if (!empty($interestedTicketIds)) {
+                $this->interestedMembers->addMany($pdo, $id, $interestedTicketIds, $userId);
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
         Audit::log($userId, 'schedule', 'auction', $id, [
             'group_id' => $data['group_id'],
             'min_starting_amount' => $minStartingAmount,
             'max_starting_amount' => $maxStartingAmount,
             'expected_discount_amount' => $expectedDiscountAmount,
+            'interested_count' => count($interestedTicketIds),
         ]);
 
-        return $this->auctions->find($id);
+        return $this->find($id);
+    }
+
+    private function validateInterestedTicketIds(int $groupId, array $rawIds): array
+    {
+        $cleanIds = [];
+        foreach ($rawIds as $rawId) {
+            $tid = (int) $rawId;
+            if ($tid <= 0 || in_array($tid, $cleanIds, true)) {
+                continue;
+            }
+            $ticket = $this->tickets->find($tid);
+            if (!$ticket || (int) $ticket['group_id'] !== $groupId) {
+                throw new InvalidArgumentException('Selected interested ticket does not belong to this chit group');
+            }
+            if ($ticket['status'] !== 'active') {
+                throw new InvalidArgumentException("Ticket #{$ticket['ticket_number']} has already won an auction in this group and cannot be added");
+            }
+            $cleanIds[] = $tid;
+        }
+        return $cleanIds;
+    }
+
+    public function addInterestedMembers(int $auctionId, array $rawTicketIds, ?int $userId): array
+    {
+        $auction = $this->auctions->find($auctionId);
+        if (!$auction) {
+            throw new InvalidArgumentException('Auction not found');
+        }
+        if (($auction['group_status'] ?? 'active') !== 'active') {
+            throw new InvalidArgumentException('Cannot update interested members for a closed or cancelled chit group');
+        }
+        if ($auction['status'] !== 'scheduled') {
+            throw new InvalidArgumentException('Interested members can only be updated before auction confirmation');
+        }
+
+        $ticketIds = $this->validateInterestedTicketIds((int) $auction['group_id'], $rawTicketIds);
+        if (empty($ticketIds)) {
+            throw new InvalidArgumentException('Please select at least one eligible ticket');
+        }
+
+        if (count($ticketIds) === 1 && $this->interestedMembers->exists($auctionId, $ticketIds[0])) {
+            throw new InvalidArgumentException('This ticket is already added to interested members');
+        }
+
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $this->interestedMembers->addMany($pdo, $auctionId, $ticketIds, $userId);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
+        Audit::log($userId, 'add_interested_members', 'auction', $auctionId, [
+            'group_ticket_ids' => $ticketIds,
+        ]);
+
+        return $this->interestedMembers->forAuction($auctionId);
+    }
+
+    public function removeInterestedMember(int $auctionId, int $ticketId, ?int $userId): array
+    {
+        $auction = $this->auctions->find($auctionId);
+        if (!$auction) {
+            throw new InvalidArgumentException('Auction not found');
+        }
+        if (($auction['group_status'] ?? 'active') !== 'active') {
+            throw new InvalidArgumentException('Cannot update interested members for a closed or cancelled chit group');
+        }
+        if ($auction['status'] !== 'scheduled') {
+            throw new InvalidArgumentException('Interested members can only be removed before auction confirmation');
+        }
+
+        $this->interestedMembers->remove($auctionId, $ticketId);
+        Audit::log($userId, 'remove_interested_member', 'auction', $auctionId, [
+            'group_ticket_id' => $ticketId,
+        ]);
+
+        return $this->interestedMembers->forAuction($auctionId);
     }
 
     public function update(int $id, array $data, ?int $userId): array

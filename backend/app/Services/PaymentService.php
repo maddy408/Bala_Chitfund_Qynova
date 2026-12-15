@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Config\Database;
 use App\Helpers\Audit;
+use App\Repositories\BankAccountRepository;
 use App\Repositories\ChitGroupRepository;
 use App\Repositories\GroupTicketRepository;
 use App\Repositories\InstallmentRepository;
@@ -19,7 +20,33 @@ class PaymentService
         private GroupTicketRepository $tickets = new GroupTicketRepository(),
         private ChitGroupRepository $groups = new ChitGroupRepository(),
         private MemberRepository $members = new MemberRepository(),
+        private BankAccountRepository $bankAccounts = new BankAccountRepository(),
     ) {
+    }
+
+    private function resolveBankAccountId(string $paymentMode, mixed $rawBankAccountId, ?int $existingAllowedId = null): ?int
+    {
+        if ($paymentMode === 'cash') {
+            return null;
+        }
+        if ($rawBankAccountId === null || $rawBankAccountId === '') {
+            if ($paymentMode === 'bank_transfer') {
+                throw new InvalidArgumentException('Bank account selection is required for Bank Transfer payments');
+            }
+            return null;
+        }
+        $id = (int) $rawBankAccountId;
+        if ($id <= 0) {
+            throw new InvalidArgumentException('Invalid bank account selected');
+        }
+        if ($existingAllowedId !== null && $id === $existingAllowedId) {
+            return $id;
+        }
+        $account = $this->bankAccounts->findActive($id);
+        if (!$account) {
+            throw new InvalidArgumentException('Selected bank account is invalid or inactive');
+        }
+        return $id;
     }
 
     public function list(
@@ -83,6 +110,8 @@ class PaymentService
             throw new InvalidArgumentException("Amount exceeds the remaining due of ₹$remaining for this installment");
         }
 
+        $bankAccountId = $this->resolveBankAccountId((string) $data['payment_mode'], $data['bank_account_id'] ?? null);
+
         $pdo = Database::connection();
         $pdo->beginTransaction();
 
@@ -94,6 +123,7 @@ class PaymentService
                 'installment_id' => $installment['id'],
                 'amount' => $amount,
                 'payment_mode' => $data['payment_mode'],
+                'bank_account_id' => $bankAccountId,
                 'transaction_reference' => $data['transaction_reference'] ?? null,
                 'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
                 'status' => 'completed',
@@ -188,6 +218,8 @@ class PaymentService
             $validatedRows[] = ['installment' => $installment, 'amount' => $amt];
         }
 
+        $bankAccountId = $this->resolveBankAccountId((string) $data['payment_mode'], $data['bank_account_id'] ?? null);
+
         $isMulti = count($validatedRows) > 1;
         $batchJson = $isMulti ? json_encode(['batch_id' => bin2hex(random_bytes(8))]) : null;
 
@@ -208,6 +240,7 @@ class PaymentService
                     'installment_id' => $instId,
                     'amount' => $amt,
                     'payment_mode' => $data['payment_mode'],
+                    'bank_account_id' => $bankAccountId,
                     'transaction_reference' => $data['transaction_reference'] ?? null,
                     'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
                     'status' => 'completed',
@@ -376,6 +409,8 @@ class PaymentService
             throw new InvalidArgumentException('Refund amount must be greater than zero');
         }
 
+        $bankAccountId = $this->resolveBankAccountId((string) $data['payment_mode'], $data['bank_account_id'] ?? null);
+
         $pdo = Database::connection();
         $pdo->beginTransaction();
 
@@ -461,6 +496,7 @@ class PaymentService
                 'refund_of_payment_id' => (int) $origPayment['id'],
                 'amount' => $amount,
                 'payment_mode' => $data['payment_mode'],
+                'bank_account_id' => $bankAccountId,
                 'transaction_reference' => isset($data['transaction_reference']) && trim((string) $data['transaction_reference']) !== ''
                     ? trim((string) $data['transaction_reference'])
                     : null,
@@ -512,17 +548,24 @@ class PaymentService
 
         $newMode = $data['payment_mode'];
         $newDate = $data['payment_date'];
+        $newBankAccountId = $this->resolveBankAccountId(
+            $newMode,
+            $data['bank_account_id'] ?? null,
+            $payment['bank_account_id'] ? (int) $payment['bank_account_id'] : null
+        );
         $newRef = isset($data['transaction_reference']) && trim((string) $data['transaction_reference']) !== ''
             ? trim((string) $data['transaction_reference'])
             : null;
 
         $before = [
             'payment_mode' => $payment['payment_mode'],
+            'bank_account_id' => $payment['bank_account_id'] ? (int) $payment['bank_account_id'] : null,
             'payment_date' => $payment['payment_date'],
             'transaction_reference' => $payment['transaction_reference'],
         ];
         $after = [
             'payment_mode' => $newMode,
+            'bank_account_id' => $newBankAccountId,
             'payment_date' => $newDate,
             'transaction_reference' => $newRef,
         ];

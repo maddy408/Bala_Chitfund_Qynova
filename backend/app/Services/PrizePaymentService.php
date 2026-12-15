@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Config\Database;
 use App\Helpers\Audit;
 use App\Repositories\AuctionRepository;
+use App\Repositories\BankAccountRepository;
 use App\Repositories\PaymentRepository;
 use InvalidArgumentException;
 
@@ -13,6 +14,7 @@ class PrizePaymentService
     public function __construct(
         private AuctionRepository $auctions = new AuctionRepository(),
         private PaymentRepository $payments = new PaymentRepository(),
+        private BankAccountRepository $bankAccounts = new BankAccountRepository(),
     ) {
     }
 
@@ -56,11 +58,14 @@ class PrizePaymentService
         $auctionIds = array_values(array_unique(array_map(fn (array $r) => (int) $r['id'], $rows)));
         $placeholders = implode(',', array_fill(0, count($auctionIds), '?'));
         $stmt = Database::connection()->prepare(
-            "SELECT id, auction_id, amount, payment_mode, transaction_reference, payment_date,
-                    receipt_number, verification_notes, status, created_at
-             FROM payments
-             WHERE auction_id IN ($placeholders) AND payment_type = 'prize' AND status != 'cancelled'
-             ORDER BY payment_date ASC, id ASC"
+            "SELECT p.id, p.auction_id, p.amount, p.payment_mode, p.bank_account_id,
+                    ba.bank_name, ba.account_number AS bank_account_number,
+                    p.transaction_reference, p.payment_date,
+                    p.receipt_number, p.verification_notes, p.status, p.created_at
+             FROM payments p
+             LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
+             WHERE p.auction_id IN ($placeholders) AND p.payment_type = 'prize' AND p.status != 'cancelled'
+             ORDER BY p.payment_date ASC, p.id ASC"
         );
         $stmt->execute($auctionIds);
 
@@ -166,6 +171,22 @@ class PrizePaymentService
             throw new InvalidArgumentException('Cannot settle prize for a cancelled chit group');
         }
 
+        $paymentMode = (string) ($data['payment_mode'] ?? 'cash');
+        $bankAccountId = null;
+        if ($paymentMode !== 'cash') {
+            $rawBankId = $data['bank_account_id'] ?? null;
+            if ($rawBankId === null || $rawBankId === '') {
+                if ($paymentMode === 'bank_transfer') {
+                    throw new InvalidArgumentException('Bank account selection is required for Bank Transfer disbursements');
+                }
+            } else {
+                $bankAccountId = (int) $rawBankId;
+                if ($bankAccountId <= 0 || !$this->bankAccounts->findActive($bankAccountId)) {
+                    throw new InvalidArgumentException('Selected bank account is invalid or inactive');
+                }
+            }
+        }
+
         $winningTicket = Database::connection()->prepare(
             'SELECT member_id FROM group_tickets WHERE id = :id'
         );
@@ -221,6 +242,7 @@ class PrizePaymentService
                 'auction_id' => $auctionId,
                 'amount' => $amount,
                 'payment_mode' => $data['payment_mode'],
+                'bank_account_id' => $bankAccountId,
                 'transaction_reference' => $data['transaction_reference'] ?? null,
                 'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
                 'status' => 'completed',

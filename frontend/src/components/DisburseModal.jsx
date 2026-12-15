@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { formatCurrency } from '../utils/format';
 import { isOfflineId, queuePrizeDisburse } from '../offline/sync';
+import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
 
 function createClientUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -20,10 +21,17 @@ export default function DisburseModal({ row, onClose, onSaved }) {
   const [form, setForm] = useState({
     amount: String(remainingBalance),
     payment_mode: 'bank_transfer',
+    bank_account_id: '',
     transaction_reference: '',
     payment_date: new Date().toISOString().slice(0, 10),
     verification_notes: '',
   });
+  const { accounts: bankAccounts, defaultAccount } = useBankAccountOptions();
+  useEffect(() => {
+    if (form.payment_mode !== 'cash' && !form.bank_account_id && defaultAccount) {
+      setForm((f) => (f.bank_account_id ? f : { ...f, bank_account_id: String(defaultAccount.id) }));
+    }
+  }, [defaultAccount, form.payment_mode, form.bank_account_id]);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -48,10 +56,18 @@ export default function DisburseModal({ row, onClose, onSaved }) {
   async function handleSubmit(e) {
     e.preventDefault();
     if (submitting || amountError) return;
+    if (form.payment_mode === 'bank_transfer' && !form.bank_account_id) {
+      setError('Please select a bank account for Bank Transfer disbursements.');
+      return;
+    }
     setError('');
     setSubmitting(true);
+    const selectedBank = form.payment_mode !== 'cash' && form.bank_account_id
+      ? bankAccounts.find((a) => String(a.id) === String(form.bank_account_id))
+      : null;
     const payload = {
       ...form,
+      bank_account_id: form.payment_mode === 'cash' ? null : (form.bank_account_id ? Number(form.bank_account_id) : null),
       amount: roundedAmount,
       client_uuid: clientUuidRef.current,
     };
@@ -59,6 +75,8 @@ export default function DisburseModal({ row, onClose, onSaved }) {
       group_id: row.group_id,
       group_name: row.group_name,
       winning_member_name: row.winning_member_name,
+      bank_name: selectedBank?.bank_name || null,
+      bank_account_number: selectedBank?.account_number || null,
     };
     const offlineOnly = isOfflineId(row.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
@@ -137,15 +155,36 @@ export default function DisburseModal({ row, onClose, onSaved }) {
 
             <div className="field">
               <label>Payment Mode *</label>
-              <select value={form.payment_mode} onChange={(e) => setForm((f) => ({ ...f, payment_mode: e.target.value }))}>
+              <select
+                value={form.payment_mode}
+                onChange={(e) => {
+                  const nextMode = e.target.value;
+                  setForm((f) => ({
+                    ...f,
+                    payment_mode: nextMode,
+                    bank_account_id:
+                      nextMode === 'cash'
+                        ? ''
+                        : f.bank_account_id || (defaultAccount ? String(defaultAccount.id) : ''),
+                  }));
+                }}
+              >
                 <option value="cash">Cash</option>
                 <option value="upi">UPI</option>
                 <option value="bank_transfer">Bank Transfer</option>
               </select>
             </div>
 
+            <BankAccountSelect
+              id="disburse-bank-account"
+              accounts={bankAccounts}
+              paymentMode={form.payment_mode}
+              value={form.bank_account_id}
+              onChange={(val) => setForm((f) => ({ ...f, bank_account_id: val }))}
+            />
+
             <div className="field">
-              <label>Transaction Reference</label>
+              <label>UTR / Transaction Reference (Optional)</label>
               <input
                 value={form.transaction_reference}
                 onChange={(e) => setForm((f) => ({ ...f, transaction_reference: e.target.value }))}

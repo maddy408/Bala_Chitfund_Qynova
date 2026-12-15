@@ -22,6 +22,8 @@ import {
   queueAuctionCancel,
   queueAuctionDelete,
   queueAuctionFinalize,
+  queueAuctionInterestedAdd,
+  queueAuctionInterestedRemove,
   resolveSyncedAuctionId,
 } from '../offline/sync';
 import Modal from '../components/Modal';
@@ -97,6 +99,10 @@ export default function AuctionDetail() {
   const [busy, setBusy] = useState(false);
   const [showFinalizeConfirm, setShowFinalizeConfirm] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
+  const [activeTab, setActiveTab] = useState('bids');
+  const [interestedSearch, setInterestedSearch] = useState('');
+  const [selectedInterestedIds, setSelectedInterestedIds] = useState([]);
+  const [interestedError, setInterestedError] = useState('');
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete_auction'|'cancel_auction'|'delete_bid', bid? }
 
   const bidsQueryStr = bidsParams.buildQuery();
@@ -291,6 +297,74 @@ export default function AuctionDetail() {
     }
   }
 
+  async function handleAddInterested() {
+    if (selectedInterestedIds.length === 0) return;
+    setInterestedError('');
+    setBusy(true);
+    const ticketIds = selectedInterestedIds.map((tid) => (isOfflineId(tid) ? tid : Number(tid)));
+    const metaItems = (auction?.eligible_tickets || [])
+      .filter((tk) => selectedInterestedIds.includes(String(tk.id)))
+      .map((tk) => ({
+        group_ticket_id: tk.id,
+        ticket_number: tk.ticket_number,
+        member_id: tk.member_id,
+        member_name: tk.member_name || 'Member',
+        member_phone: tk.member_phone || '',
+      }));
+    const offlineOnly =
+      isOfflineId(id) ||
+      selectedInterestedIds.some((tid) => isOfflineId(tid)) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
+    try {
+      if (offlineOnly) {
+        await queueAuctionInterestedAdd(id, ticketIds, metaItems);
+        setSelectedInterestedIds([]);
+        loadAuction();
+        return;
+      }
+      await api.post(`/auctions/${id}/interested-members`, { group_ticket_ids: ticketIds });
+      setSelectedInterestedIds([]);
+      loadAuction();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueAuctionInterestedAdd(id, ticketIds, metaItems);
+        setSelectedInterestedIds([]);
+        loadAuction();
+        return;
+      }
+      setInterestedError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveInterested(ticketId) {
+    setInterestedError('');
+    setBusy(true);
+    const offlineOnly =
+      isOfflineId(id) ||
+      isOfflineId(ticketId) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
+    try {
+      if (offlineOnly) {
+        await queueAuctionInterestedRemove(id, ticketId);
+        loadAuction();
+        return;
+      }
+      await api.delete(`/auctions/${id}/interested-members/${ticketId}`);
+      loadAuction();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueAuctionInterestedRemove(id, ticketId);
+        loadAuction();
+        return;
+      }
+      setInterestedError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleFinalize() {
     setFinalizeError('');
     if (selectedWinner) {
@@ -385,6 +459,74 @@ export default function AuctionDetail() {
       }
       setFinalizeError(err.message);
       setShowFinalizeConfirm(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddInterested() {
+    if (selectedInterestedIds.length === 0) return;
+    setInterestedError('');
+    setBusy(true);
+    const ticketIds = selectedInterestedIds.map((tid) => (isOfflineId(tid) ? tid : Number(tid)));
+    const metaItems = (auction?.eligible_tickets || [])
+      .filter((tk) => selectedInterestedIds.includes(String(tk.id)))
+      .map((tk) => ({
+        group_ticket_id: tk.id,
+        ticket_number: tk.ticket_number,
+        member_id: tk.member_id,
+        member_name: tk.member_name || 'Member',
+        member_phone: tk.member_phone || '',
+      }));
+    const offlineOnly =
+      isOfflineId(id) ||
+      selectedInterestedIds.some((tid) => isOfflineId(tid)) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
+    try {
+      if (offlineOnly) {
+        await queueAuctionInterestedAdd(id, ticketIds, metaItems);
+        setSelectedInterestedIds([]);
+        loadAuction();
+        return;
+      }
+      await api.post(`/auctions/${id}/interested-members`, { group_ticket_ids: ticketIds });
+      setSelectedInterestedIds([]);
+      loadAuction();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueAuctionInterestedAdd(id, ticketIds, metaItems);
+        setSelectedInterestedIds([]);
+        loadAuction();
+        return;
+      }
+      setInterestedError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveInterested(ticketId) {
+    setInterestedError('');
+    setBusy(true);
+    const offlineOnly =
+      isOfflineId(id) ||
+      isOfflineId(ticketId) ||
+      (typeof navigator !== 'undefined' && !navigator.onLine);
+    try {
+      if (offlineOnly) {
+        await queueAuctionInterestedRemove(id, ticketId);
+        loadAuction();
+        return;
+      }
+      await api.delete(`/auctions/${id}/interested-members/${ticketId}`);
+      loadAuction();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        await queueAuctionInterestedRemove(id, ticketId);
+        loadAuction();
+        return;
+      }
+      setInterestedError(err.message);
     } finally {
       setBusy(false);
     }
@@ -600,44 +742,41 @@ export default function AuctionDetail() {
           <span className="auction-meta-label">Winner&apos;s Extra Monthly Amount:</span>
           <span className="auction-meta-value">{formatCurrency(displayedWinnerExtra)}</span>
         </div>
-        {auction.status === 'completed' && auction.winning_member_name && (
-          <div className="auction-winner-pill">
-            <span>Winner:</span>
-            <strong>{auction.winning_member_name}</strong>
-            <span className="badge badge-success">Ticket #{auction.winning_ticket_number}</span>
-            <span className={settlementBadgeClass}>Payment: {settlementStatusLabel}</span>
-            {remainingBalance > 0 && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                onClick={() => setShowSettleModal(true)}
-              >
-                <BanknoteIcon />
-                <span>Settlement</span>
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {auction.status === 'completed' && auction.winning_member_name && (
-        <div className="card card-subtle" style={{ marginBottom: 16, padding: '12px 16px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, fontSize: 13.5 }}>
+        <div
+          className="card card-subtle"
+          style={{
+            marginBottom: 16,
+            padding: '12px 16px',
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 18, fontSize: 13.5 }}>
             <div>
-              <span style={{ color: 'var(--color-muted)' }}>Winner Approval: </span>
-              <span className="badge badge-success">Auto-Approved</span>
+              <span style={{ color: 'var(--color-muted)' }}>{t('auctions.winner')}: </span>
+              <strong>{auction.winning_member_name}</strong>{' '}
+              <span className="badge badge-success">Ticket #{auction.winning_ticket_number}</span>
             </div>
             <div>
-              <span style={{ color: 'var(--color-muted)' }}>Prize Settlement: </span>
+              <span style={{ color: 'var(--color-muted)' }}>{t('auctions.winnerApproval')}: </span>
+              <span className="badge badge-success">{t('auctions.autoApproved')}</span>
+            </div>
+            <div>
+              <span style={{ color: 'var(--color-muted)' }}>{t('auctions.prizeSettlement')}: </span>
               <span className={settlementBadgeClass}>{settlementStatusLabel}</span>
             </div>
             <div>
-              <span style={{ color: 'var(--color-muted)' }}>Paid: </span>
+              <span style={{ color: 'var(--color-muted)' }}>{t('auctions.paidAmount')}: </span>
               <strong>{formatCurrency(paidAmount)}</strong>
             </div>
             <div>
-              <span style={{ color: 'var(--color-muted)' }}>Remaining: </span>
+              <span style={{ color: 'var(--color-muted)' }}>{t('auctions.remainingAmount')}: </span>
               <strong>{formatCurrency(remainingBalance)}</strong>
             </div>
           </div>
@@ -649,231 +788,396 @@ export default function AuctionDetail() {
               onClick={() => setShowSettleModal(true)}
             >
               <BanknoteIcon />
-              <span>{paidAmount > 0 ? 'Record Partial / Final Settlement' : 'Record Settlement'}</span>
+              <span>{t('auctions.recordSettlement')}</span>
             </button>
           )}
         </div>
       )}
 
-      <div className="grid-2 auction-detail-grid">
-        <div className="card auction-table-card">
-          <div className="auction-table-card-header">
-            <h3>Bids</h3>
-            {auction.winning_member_name && (
-              <span style={{ fontSize: 12, color: 'var(--color-muted)' }}>
-                Winner: <strong style={{ color: 'var(--color-primary-dark)' }}>{auction.winning_member_name} (#{auction.winning_ticket_number})</strong>
-              </span>
+      {(() => {
+        const interestedList = Array.isArray(auction.interested_members) ? auction.interested_members : [];
+        const interestedTicketIdSet = new Set(interestedList.map((im) => String(im.group_ticket_id)));
+        const availableForInterest = eligibleTickets.filter((tk) => !interestedTicketIdSet.has(String(tk.id)));
+        const qInt = interestedSearch.trim().toLowerCase();
+        const filteredForInterest = qInt
+          ? availableForInterest.filter((tk) =>
+              String(tk.ticket_number || '').toLowerCase().includes(qInt) ||
+              String(tk.member_name || '').toLowerCase().includes(qInt) ||
+              String(tk.member_phone || '').toLowerCase().includes(qInt)
+            )
+          : availableForInterest;
+
+        const tabs = [
+          { key: 'bids', label: `${t('auctions.bidsTab')} (${bidsPagination.total_records ?? bids.length})` },
+          { key: 'interested', label: `${t('auctions.interestedMembers')} (${interestedList.length})` },
+          { key: 'dividends', label: `${t('auctions.dividendAllocation')} (${divPagination.total_records ?? dividends.length})` },
+        ];
+
+        return (
+          <div>
+            <nav className="report-tabs-bar" aria-label="Auction sections">
+              <div className="section-nav-list" role="tablist" aria-label="Auction sections">
+                {tabs.map((tab) => {
+                  const isActive = activeTab === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className={`section-nav-pill${isActive ? ' active' : ''}`}
+                      onClick={() => setActiveTab(tab.key)}
+                    >
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+
+            {activeTab === 'bids' && (
+              <div className={isScheduled ? 'grid-2 auction-detail-grid' : undefined}>
+                <div className="card auction-table-card">
+                  <div className="auction-table-card-header">
+                    <h3>{t('auctions.bidsTab')}</h3>
+                    {auction.winning_member_name && (
+                      <span style={{ fontSize: 12, color: 'var(--color-muted)' }}>
+                        Winner: <strong style={{ color: 'var(--color-primary-dark)' }}>{auction.winning_member_name} (#{auction.winning_ticket_number})</strong>
+                      </span>
+                    )}
+                  </div>
+                  <div className="list-toolbar compact-form">
+                    <div className="field list-toolbar-search">
+                      <input
+                        placeholder="Search ticket # or member..."
+                        value={bidsParams.searchInput}
+                        onChange={(e) => bidsParams.setSearchInput(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {bidsLoading ? (
+                    <div className="empty-state empty-state-compact">Loading bids...</div>
+                  ) : bids.length === 0 ? (
+                    <div className="empty-state empty-state-compact">No bids recorded yet.</div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="auction-table-compact">
+                        <thead>
+                          <tr>
+                            <th>{t('common.sno')}</th>
+                            <SortableTh label="Ticket" column="ticket_number" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
+                            <SortableTh label="Member" column="member_name" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
+                            <SortableTh label="Bid (Discount)" column="bid_amount" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bids.map((b, idx) => (
+                            <tr key={b.id} className={b.is_winner ? 'auction-winner-row' : undefined}>
+                              <td>{(bidsPagination.page - 1) * bidsPagination.limit + idx + 1}</td>
+                              <td>#{b.ticket_number}</td>
+                              <td>
+                                <span className={b.is_winner ? 'auction-winner-name' : undefined}>
+                                  {b.member_name}
+                                </span>
+                              </td>
+                              <td><strong>{formatCurrency(b.bid_amount)}</strong></td>
+                              <td>
+                                {b.is_winner ? (
+                                  <span className="badge badge-success">Winner</span>
+                                ) : isScheduled ? (
+                                  <div className="table-actions">
+                                    <label>
+                                      <input
+                                        type="checkbox"
+                                        name="winner"
+                                        checked={selectedWinner === String(b.id)}
+                                        onChange={(e) => setSelectedWinner(e.target.checked ? String(b.id) : '')}
+                                      /> Select
+                                    </label>
+                                    {isOwner && (
+                                      <button
+                                        type="button"
+                                        className="icon-btn icon-btn-danger"
+                                        title="Delete Bid"
+                                        aria-label="Delete Bid"
+                                        onClick={() => setConfirmAction({ type: 'delete_bid', bid: b })}
+                                      >
+                                        <TrashIcon />
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : null}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  <Pagination
+                    page={bidsPagination.page}
+                    limit={bidsPagination.limit}
+                    totalRecords={bidsPagination.total_records}
+                    totalPages={bidsPagination.total_pages}
+                    onPageChange={bidsParams.setPage}
+                    onLimitChange={bidsParams.setLimit}
+                    disabled={bidsLoading}
+                    compact
+                  />
+
+                  {isScheduled && (bids.length > 0 || eligibleTickets.length > 0) && (
+                    <div style={{ marginTop: 12 }}>
+                      {finalizeError && <div className="banner-error">{finalizeError}</div>}
+                      <button className="btn" disabled={busy} onClick={handleFinalize}>
+                        Confirm Auction &amp; Select Winner
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {isScheduled && (
+                  <div className="card auction-table-card">
+                    <div className="auction-table-card-header">
+                      <h3>Record Bid</h3>
+                    </div>
+                    <form className="compact-form" onSubmit={handleBid}>
+                      {bidError && <div className="banner-error">{bidError}</div>}
+                      <div className="form-grid form-grid-2">
+                        <div className="field">
+                          <label>Ticket *</label>
+                          <select
+                            value={bidForm.group_ticket_id}
+                            onChange={(e) => setBidForm((f) => ({ ...f, group_ticket_id: e.target.value }))}
+                            required
+                          >
+                            <option value="">Select eligible ticket...</option>
+                            {eligibleTickets.map((tk) => (
+                              <option key={tk.id} value={tk.id}>
+                                Ticket #{tk.ticket_number} — {tk.member_name || 'Member'}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label>Bid Amount — Discount Offered (₹) *</label>
+                          <input
+                            type="number"
+                            value={bidForm.bid_amount}
+                            onChange={(e) => setBidForm((f) => ({ ...f, bid_amount: e.target.value }))}
+                            required
+                          />
+                        </div>
+                      </div>
+                      <div className="form-actions">
+                        <button className="btn" type="submit" disabled={busy}>
+                          Record Bid
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'interested' && (
+              <div className={isScheduled ? 'grid-2 auction-detail-grid' : undefined}>
+                <div className="card auction-table-card">
+                  <div className="auction-table-card-header">
+                    <h3>{t('auctions.interestedMembers')}</h3>
+                    <span style={{ fontSize: 12, color: 'var(--color-muted)' }}>
+                      {interestedList.length} selected
+                    </span>
+                  </div>
+                  {interestedError && <div className="banner-error">{interestedError}</div>}
+                  {interestedList.length === 0 ? (
+                    <div className="empty-state empty-state-compact">{t('auctions.noInterestedMembers')}</div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="auction-table-compact">
+                        <thead>
+                          <tr>
+                            <th>{t('common.sno')}</th>
+                            <th>Ticket</th>
+                            <th>Member</th>
+                            <th>Phone</th>
+                            {isScheduled && <th></th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {interestedList.map((im, idx) => (
+                            <tr key={im.group_ticket_id}>
+                              <td>{idx + 1}</td>
+                              <td>#{im.ticket_number}</td>
+                              <td><strong>{im.member_name}</strong></td>
+                              <td>{im.member_phone || '-'}</td>
+                              {isScheduled && (
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="icon-btn icon-btn-danger"
+                                    title={t('auctions.remove')}
+                                    aria-label={t('auctions.remove')}
+                                    disabled={busy}
+                                    onClick={() => handleRemoveInterested(im.group_ticket_id)}
+                                  >
+                                    <TrashIcon />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {isScheduled && (
+                  <div className="card auction-table-card">
+                    <div className="auction-table-card-header">
+                      <h3>{t('auctions.addInterestedMembers')}</h3>
+                    </div>
+                    <div className="compact-form">
+                      <div className="field" style={{ marginBottom: 8 }}>
+                        <input
+                          placeholder={t('auctions.searchEligibleTickets')}
+                          value={interestedSearch}
+                          onChange={(e) => setInterestedSearch(e.target.value)}
+                        />
+                      </div>
+                      <div className="assign-member-list" style={{ maxHeight: 240, border: '1px solid var(--color-border)', borderRadius: 8, padding: 6 }}>
+                        {filteredForInterest.length === 0 ? (
+                          <div className="empty-state empty-state-compact">{t('auctions.noEligibleTickets')}</div>
+                        ) : (
+                          filteredForInterest.map((tk) => {
+                            const key = String(tk.id);
+                            const checked = selectedInterestedIds.includes(key);
+                            return (
+                              <label key={tk.id} className="assign-member-row" style={{ cursor: 'pointer', margin: 0 }}>
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      setSelectedInterestedIds((prev) =>
+                                        prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]
+                                      )
+                                    }
+                                  />
+                                  <span>
+                                    <strong>Ticket #{tk.ticket_number}</strong> — {tk.member_name || 'Member'}
+                                    {tk.member_phone ? ` (${tk.member_phone})` : ''}
+                                  </span>
+                                </span>
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+                      <div className="form-actions" style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy || selectedInterestedIds.length === 0}
+                          onClick={handleAddInterested}
+                        >
+                          {t('auctions.addSelected')} ({selectedInterestedIds.length})
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'dividends' && (
+              <div className="card auction-table-card">
+                <div className="auction-table-card-header">
+                  <h3>{t('auctions.dividendAllocation')}</h3>
+                </div>
+                {isScheduled ? (
+                  <div className="empty-state empty-state-compact">{t('auctions.dividendsPendingNotice')}</div>
+                ) : (
+                  <>
+                    <div className="list-toolbar compact-form">
+                      <div className="field list-toolbar-search">
+                        <input
+                          placeholder="Search ticket # or member..."
+                          value={divParams.searchInput}
+                          onChange={(e) => divParams.setSearchInput(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    {divLoading ? (
+                      <div className="empty-state empty-state-compact">Loading dividends...</div>
+                    ) : dividends.length === 0 ? (
+                      <div className="empty-state empty-state-compact">No dividends recorded.</div>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="auction-table-compact">
+                          <thead>
+                            <tr>
+                              <th>{t('common.sno')}</th>
+                              <SortableTh label="Ticket" column="ticket_number" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
+                              <SortableTh label="Member" column="member_name" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
+                              <SortableTh label="Dividend" column="amount" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dividends.map((d, idx) => {
+                              const isWinnerTicket =
+                                (auction.winning_ticket_id && String(d.group_ticket_id) === String(auction.winning_ticket_id)) ||
+                                (auction.winning_ticket_number != null && Number(d.ticket_number) === Number(auction.winning_ticket_number));
+                              const ticketCount = Number(d.member_ticket_count || 1);
+                              return (
+                                <tr key={d.id} className={isWinnerTicket ? 'auction-winner-row' : undefined}>
+                                  <td>{(divPagination.page - 1) * divPagination.limit + idx + 1}</td>
+                                  <td>#{d.ticket_number}</td>
+                                  <td>
+                                    <div>
+                                      <span className={isWinnerTicket ? 'auction-winner-name' : undefined}>
+                                        {d.member_name}
+                                      </span>
+                                      {isWinnerTicket && (
+                                        <span className="badge badge-success" style={{ marginLeft: 6 }}>Winner</span>
+                                      )}
+                                    </div>
+                                    {ticketCount > 1 && (
+                                      <div className="auction-multi-ticket-note">
+                                        {ticketCount} tickets · Total {formatCurrency(d.member_total_dividend)}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td><strong>{formatCurrency(d.amount)}</strong></td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <Pagination
+                      page={divPagination.page}
+                      limit={divPagination.limit}
+                      totalRecords={divPagination.total_records}
+                      totalPages={divPagination.total_pages}
+                      onPageChange={divParams.setPage}
+                      onLimitChange={divParams.setLimit}
+                      disabled={divLoading}
+                      compact
+                    />
+                  </>
+                )}
+              </div>
             )}
           </div>
-          <div className="list-toolbar compact-form">
-            <div className="field list-toolbar-search">
-              <input
-                placeholder="Search ticket # or member..."
-                value={bidsParams.searchInput}
-                onChange={(e) => bidsParams.setSearchInput(e.target.value)}
-              />
-            </div>
-          </div>
-
-          {bidsLoading ? (
-            <div className="empty-state empty-state-compact">Loading bids...</div>
-          ) : bids.length === 0 ? (
-            <div className="empty-state empty-state-compact">No bids recorded yet.</div>
-          ) : (
-            <div className="table-wrap">
-              <table className="auction-table-compact">
-                <thead>
-                  <tr>
-                    <th>{t('common.sno')}</th>
-                    <SortableTh label="Ticket" column="ticket_number" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
-                    <SortableTh label="Member" column="member_name" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
-                    <SortableTh label="Bid (Discount)" column="bid_amount" sortBy={bidsParams.sortBy} sortDir={bidsParams.sortDir} onSort={bidsParams.setSort} />
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {bids.map((b, idx) => (
-                    <tr key={b.id} className={b.is_winner ? 'auction-winner-row' : undefined}>
-                      <td>{(bidsPagination.page - 1) * bidsPagination.limit + idx + 1}</td>
-                      <td>#{b.ticket_number}</td>
-                      <td>
-                        <span className={b.is_winner ? 'auction-winner-name' : undefined}>
-                          {b.member_name}
-                        </span>
-                      </td>
-                      <td><strong>{formatCurrency(b.bid_amount)}</strong></td>
-                      <td>
-                        {b.is_winner ? (
-                          <span className="badge badge-success">Winner</span>
-                        ) : isScheduled ? (
-                          <div className="table-actions">
-                            <label>
-                              <input
-                                type="checkbox"
-                                name="winner"
-                                checked={selectedWinner === String(b.id)}
-                                onChange={(e) => setSelectedWinner(e.target.checked ? String(b.id) : '')}
-                              /> Select
-                            </label>
-                            {isOwner && (
-                              <button
-                                type="button"
-                                className="icon-btn icon-btn-danger"
-                                title="Delete Bid"
-                                aria-label="Delete Bid"
-                                onClick={() => setConfirmAction({ type: 'delete_bid', bid: b })}
-                              >
-                                <TrashIcon />
-                              </button>
-                            )}
-                          </div>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <Pagination
-            page={bidsPagination.page}
-            limit={bidsPagination.limit}
-            totalRecords={bidsPagination.total_records}
-            totalPages={bidsPagination.total_pages}
-            onPageChange={bidsParams.setPage}
-            onLimitChange={bidsParams.setLimit}
-            disabled={bidsLoading}
-            compact
-          />
-
-          {isScheduled && (bids.length > 0 || eligibleTickets.length > 0) && (
-            <div style={{ marginTop: 12 }}>
-              {finalizeError && <div className="banner-error">{finalizeError}</div>}
-              <button className="btn" disabled={busy} onClick={handleFinalize}>
-                Confirm Auction &amp; Select Winner
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="card auction-table-card">
-          {isScheduled ? (
-            <>
-              <div className="auction-table-card-header">
-                <h3>Record Bid</h3>
-              </div>
-              <form className="compact-form" onSubmit={handleBid}>
-                {bidError && <div className="banner-error">{bidError}</div>}
-                <div className="form-grid form-grid-2">
-                  <div className="field">
-                    <label>Ticket *</label>
-                    <select
-                      value={bidForm.group_ticket_id}
-                      onChange={(e) => setBidForm((f) => ({ ...f, group_ticket_id: e.target.value }))}
-                      required
-                    >
-                      <option value="">Select eligible ticket...</option>
-                      {auction.eligible_tickets.map((t) => (
-                        <option key={t.id} value={t.id}>Ticket #{t.ticket_number}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>Bid Amount — Discount Offered (₹) *</label>
-                    <input
-                      type="number"
-                      value={bidForm.bid_amount}
-                      onChange={(e) => setBidForm((f) => ({ ...f, bid_amount: e.target.value }))}
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="form-actions">
-                  <button className="btn" type="submit" disabled={busy}>
-                    Record Bid
-                  </button>
-                </div>
-              </form>
-            </>
-          ) : (
-            <>
-              <div className="auction-table-card-header">
-                <h3>Dividend Allocation</h3>
-              </div>
-              <div className="list-toolbar compact-form">
-                <div className="field list-toolbar-search">
-                  <input
-                    placeholder="Search ticket # or member..."
-                    value={divParams.searchInput}
-                    onChange={(e) => divParams.setSearchInput(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {divLoading ? (
-                <div className="empty-state empty-state-compact">Loading dividends...</div>
-              ) : dividends.length === 0 ? (
-                <div className="empty-state empty-state-compact">No dividends recorded.</div>
-              ) : (
-                <div className="table-wrap">
-                  <table className="auction-table-compact">
-                    <thead>
-                      <tr>
-                        <th>{t('common.sno')}</th>
-                        <SortableTh label="Ticket" column="ticket_number" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
-                        <SortableTh label="Member" column="member_name" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
-                        <SortableTh label="Dividend" column="amount" sortBy={divParams.sortBy} sortDir={divParams.sortDir} onSort={divParams.setSort} />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dividends.map((d, idx) => {
-                        const isWinnerTicket =
-                          (auction.winning_ticket_id && String(d.group_ticket_id) === String(auction.winning_ticket_id)) ||
-                          (auction.winning_ticket_number != null && Number(d.ticket_number) === Number(auction.winning_ticket_number));
-                        const ticketCount = Number(d.member_ticket_count || 1);
-                        return (
-                          <tr key={d.id} className={isWinnerTicket ? 'auction-winner-row' : undefined}>
-                            <td>{(divPagination.page - 1) * divPagination.limit + idx + 1}</td>
-                            <td>#{d.ticket_number}</td>
-                            <td>
-                              <div>
-                                <span className={isWinnerTicket ? 'auction-winner-name' : undefined}>
-                                  {d.member_name}
-                                </span>
-                                {isWinnerTicket && (
-                                  <span className="badge badge-success" style={{ marginLeft: 6 }}>Winner</span>
-                                )}
-                              </div>
-                              {ticketCount > 1 && (
-                                <div className="auction-multi-ticket-note">
-                                  {ticketCount} tickets · Total {formatCurrency(d.member_total_dividend)}
-                                </div>
-                              )}
-                            </td>
-                            <td><strong>{formatCurrency(d.amount)}</strong></td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              <Pagination
-                page={divPagination.page}
-                limit={divPagination.limit}
-                totalRecords={divPagination.total_records}
-                totalPages={divPagination.total_pages}
-                onPageChange={divParams.setPage}
-                onLimitChange={divParams.setLimit}
-                disabled={divLoading}
-                compact
-              />
-            </>
-          )}
-        </div>
-      </div>
+        );
+      })()}
 
       {whatsAppCtx && (
         <WhatsAppModal

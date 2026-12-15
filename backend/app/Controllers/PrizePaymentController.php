@@ -32,9 +32,20 @@ class PrizePaymentController extends Controller
             $workflowStatus = '';
         }
 
+        $fromDate = trim((string) $request->input('from_date', ''));
+        if ($fromDate !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fromDate)) {
+            $fromDate = '';
+        }
+        $toDate = trim((string) $request->input('to_date', ''));
+        if ($toDate !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $toDate)) {
+            $toDate = '';
+        }
+
         $result = $this->service->list([
             'group_id' => $request->input('group_id') ? (int) $request->input('group_id') : null,
             'workflow_status' => $workflowStatus,
+            'from_date' => $fromDate,
+            'to_date' => $toDate,
             'search' => $p['search'],
         ], $p['page'], $p['limit'], $p['sort_expr'], $p['sort_dir']);
 
@@ -71,6 +82,10 @@ class PrizePaymentController extends Controller
             'payment_date' => 'required|date',
             'amount' => 'numeric',
         ]);
+        $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
+        $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['verification_notes'] = $request->body['verification_notes'] ?? null;
+        $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 
         try {
             $payment = $this->service->disburse((int) $request->params['auctionId'], $data, $request->user['user_id'] ?? null);

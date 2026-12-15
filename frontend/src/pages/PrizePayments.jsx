@@ -54,7 +54,7 @@ export default function PrizePayments() {
     defaultSortBy: 'finalized_at',
     defaultSortDir: 'desc',
     defaultLimit: 10,
-    defaultFilters: { workflow_status: '', group_id: '' },
+    defaultFilters: { workflow_status: '', group_id: '', from_date: '', to_date: '' },
   });
 
   const [rows, setRows] = useState([]);
@@ -203,6 +203,22 @@ export default function PrizePayments() {
                 <option key={g.id} value={g.id}>{g.name} ({g.group_code})</option>
               ))}
             </select>
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>{t('common.fromDate')}</label>
+            <input
+              type="date"
+              value={filters.from_date}
+              onChange={(e) => setFilter('from_date', e.target.value)}
+            />
+          </div>
+          <div className="field list-toolbar-filter">
+            <label>{t('common.toDate')}</label>
+            <input
+              type="date"
+              value={filters.to_date}
+              onChange={(e) => setFilter('to_date', e.target.value)}
+            />
           </div>
         </div>
       </div>
@@ -361,6 +377,7 @@ export default function PrizePayments() {
                                   <th>Receipt #</th>
                                   <th>Date</th>
                                   <th>Mode</th>
+                                  <th>Bank Account</th>
                                   <th>Reference</th>
                                   <th>Amount Disbursed</th>
                                   <th></th>
@@ -372,6 +389,7 @@ export default function PrizePayments() {
                                     <td>{p.receipt_number || `#${p.id}`}</td>
                                     <td>{formatDate(p.payment_date)}</td>
                                     <td>{p.payment_mode}</td>
+                                    <td>{p.bank_name ? `${p.bank_name}${p.bank_account_number ? ` (${p.bank_account_number})` : ''}` : '-'}</td>
                                     <td>{p.transaction_reference || '-'}</td>
                                     <td><strong>{formatCurrency(p.amount)}</strong></td>
                                     <td>

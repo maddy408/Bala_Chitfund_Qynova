@@ -402,17 +402,22 @@ export async function resolveOfflineGet(path) {
           group_id: inst.group_id ?? (gid ? Number(gid) : null),
           group_name: inst.group_name || grp?.name || '',
           group_code: inst.group_code || grp?.group_code || '',
+          group_status: inst.group_status || grp?.status || '',
         })),
       };
     });
 
     const { items, cachedAt } = collectCachedItems([...dueRows, ...enrichedGroupInstRows]);
     const month = params.get('month') || '';
+    const toDate = params.get('to_date') || '';
     const status = params.get('status') || '';
     const groupId = params.get('group_id') || '';
     const search = params.get('search') || '';
     const filtered = items.filter((inst) => {
+      if (inst.group_status === 'cancelled') return false;
       if (month && inst.due_date && !String(inst.due_date).startsWith(month)) return false;
+      if (!month && toDate && inst.due_date && String(inst.due_date) > toDate) return false;
+      if (!month && toDate && Number(inst.paid_amount || 0) >= Number(inst.due_amount || 0)) return false;
       if (groupId && String(inst.group_id || '') !== String(groupId)) return false;
       if (status === 'unpaid' && (inst.is_paid || inst.status === 'paid')) return false;
       if (status === 'collected' && !inst.is_paid && inst.status !== 'paid' && inst.status !== 'partial') return false;
@@ -456,6 +461,8 @@ export async function resolveOfflineGet(path) {
     const { items, cachedAt } = collectCachedItems(rows);
     const pType = params.get('payment_type') || '';
     const pMode = params.get('payment_mode') || '';
+    const bankAccountId = params.get('bank_account_id') || '';
+    const pStatus = params.get('status') || '';
     const groupId = params.get('group_id') || '';
     const fromDate = params.get('from_date') || '';
     const toDate = params.get('to_date') || '';
@@ -463,6 +470,8 @@ export async function resolveOfflineGet(path) {
     const filtered = items.filter((p) => {
       if (pType && p.payment_type !== pType) return false;
       if (pMode && p.payment_mode !== pMode) return false;
+      if (bankAccountId && String(p.bank_account_id || '') !== String(bankAccountId)) return false;
+      if (pStatus && p.status !== pStatus) return false;
       if (groupId && String(p.group_id || '') !== String(groupId)) return false;
       if (fromDate && (p.payment_date || '') < fromDate) return false;
       if (toDate && (p.payment_date || '') > toDate) return false;
@@ -536,10 +545,23 @@ export async function resolveOfflineGet(path) {
     const { items, cachedAt } = collectCachedItems(rows);
     const wf = params.get('workflow_status') || '';
     const groupId = params.get('group_id') || '';
+    const fromDate = params.get('from_date') || '';
+    const toDate = params.get('to_date') || '';
     const search = params.get('search') || '';
     const filtered = items.filter((r) => {
       if (wf && r.workflow_status !== wf) return false;
       if (groupId && String(r.group_id || '') !== String(groupId)) return false;
+      if (fromDate || toDate) {
+        const payList = r.payments || r.disbursements || [];
+        const hasMatch = payList.some((p) => {
+          if (p.status === 'cancelled') return false;
+          const pd = p.payment_date || '';
+          if (fromDate && pd < fromDate) return false;
+          if (toDate && pd > toDate) return false;
+          return true;
+        });
+        if (!hasMatch) return false;
+      }
       return matchesSearch(r, search, ['group_name', 'group_code', 'winning_member_name', 'winning_member_phone', 'receipt_number']);
     });
     const sorted = sortItems(filtered, params.get('sort_by') || 'finalized_at', params.get('sort_dir') || 'desc');
@@ -599,7 +621,34 @@ export async function resolveOfflineGet(path) {
     return { data: paginateItems(sorted, params), cachedAt };
   }
 
-  // 9. /message-logs
+  // 9. /bank-accounts & /bank-accounts/options
+  if (pathname === '/bank-accounts/options') {
+    const includeInactive = ['1', 'true', 'yes'].includes(String(params.get('include_inactive') || '').toLowerCase());
+    const direct = await cacheGetEntry(`/bank-accounts/options?include_inactive=${includeInactive ? '1' : '0'}`);
+    if (direct !== null) return direct;
+    const rows = await cacheGetAllByPrefix('/bank-accounts?');
+    if (rows.length === 0) return null;
+    const { items, cachedAt } = collectCachedItems(rows);
+    const filtered = includeInactive ? items : items.filter((a) => Boolean(Number(a.is_active ?? 1)));
+    return { data: filtered, cachedAt };
+  }
+  if (pathname === '/bank-accounts') {
+    const rows = await cacheGetAllByPrefix('/bank-accounts?');
+    if (rows.length === 0) return null;
+    const { items, cachedAt } = collectCachedItems(rows);
+    const status = params.get('status') || '';
+    const search = params.get('search') || '';
+    const filtered = items.filter((ba) => {
+      const active = Boolean(Number(ba.is_active ?? 1));
+      if (status === 'active' && !active) return false;
+      if (status === 'inactive' && active) return false;
+      return matchesSearch(ba, search, ['account_holder_name', 'bank_name', 'account_number', 'ifsc_code', 'branch', 'upi_id']);
+    });
+    const sorted = sortItems(filtered, params.get('sort_by') || 'bank_name', params.get('sort_dir') || 'asc');
+    return { data: paginateItems(sorted, params), cachedAt };
+  }
+
+  // 10. /message-logs
   if (pathname === '/message-logs') {
     const rows = await cacheGetAllByPrefix('/message-logs?');
     if (rows.length === 0) return null;

@@ -41,6 +41,7 @@ class ReportController extends Controller
             'group_id' => $request->input('group_id'),
             'member_id' => $request->input('member_id'),
             'payment_mode' => $request->input('payment_mode'),
+            'bank_account_id' => $request->input('bank_account_id'),
         ];
 
         $p = Paginator::fromRequest($request);
@@ -86,6 +87,7 @@ class ReportController extends Controller
             'group_id' => $request->input('group_id'),
             'member_id' => $request->input('member_id'),
             'payment_mode' => $request->input('payment_mode'),
+            'bank_account_id' => $request->input('bank_account_id'),
         ];
 
         try {

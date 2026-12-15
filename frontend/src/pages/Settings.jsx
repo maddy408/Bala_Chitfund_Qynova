@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
+  BankIcon,
   BarChartIcon,
   BuildingIcon,
   DatabaseIcon,
@@ -14,6 +15,7 @@ import {
 import SectionNav from '../components/settings/SectionNav';
 import ReportsSection from '../components/settings/ReportsSection';
 import CompanySettingsSection from '../components/settings/CompanySettingsSection';
+import BankDetailsSection from '../components/settings/BankDetailsSection';
 import StaffSection from '../components/settings/StaffSection';
 import WhatsAppTemplatesSection from '../components/settings/WhatsAppTemplatesSection';
 import LicenseSection from '../components/settings/LicenseSection';
@@ -22,6 +24,7 @@ import BackupSection from '../components/settings/BackupSection';
 const ALL_SECTIONS = [
   { key: 'reports', id: 'section-reports', labelKey: 'settings.reports', icon: BarChartIcon, ownerOnly: false },
   { key: 'company', id: 'section-company', labelKey: 'settings.company', icon: BuildingIcon, ownerOnly: true },
+  { key: 'bank', id: 'section-bank', labelKey: 'settings.bankDetails', icon: BankIcon, ownerOnly: true },
   { key: 'staff', id: 'section-staff', labelKey: 'settings.staff', icon: MembersIcon, ownerOnly: true },
   { key: 'whatsapp', id: 'section-whatsapp', labelKey: 'settings.whatsappTemplates', icon: MessageSquareIcon, ownerOnly: false },
   { key: 'license', id: 'section-license', labelKey: 'settings.license', icon: ShieldKeyIcon, ownerOnly: true },
@@ -90,6 +93,8 @@ export default function Settings() {
         return <ReportsSection />;
       case 'company':
         return isOwner ? <CompanySettingsSection /> : null;
+      case 'bank':
+        return isOwner ? <BankDetailsSection /> : null;
       case 'staff':
         return isOwner ? <StaffSection /> : null;
       case 'whatsapp':

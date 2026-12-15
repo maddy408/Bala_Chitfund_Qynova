@@ -74,6 +74,8 @@ export async function warmOfflineCache() {
     '/dashboard/summary',
     '/members/options',
     '/groups/options',
+    '/bank-accounts/options?include_inactive=0',
+    '/bank-accounts/options?include_inactive=1',
     '/message-templates',
   ];
 
@@ -88,6 +90,7 @@ export async function warmOfflineCache() {
       fetchAllPages('/auctions?sort_by=auction_date&sort_dir=desc', '/auctions?'),
       fetchAllPages('/prize-payments?sort_by=finalized_at&sort_dir=desc', '/prize-payments?'),
       fetchAllPages('/users?sort_by=name&sort_dir=asc&status=all', '/users?'),
+      fetchAllPages('/bank-accounts?sort_by=bank_name&sort_dir=asc', '/bank-accounts?'),
       fetchAllPages('/message-logs?sort_by=created_at&sort_dir=desc', '/message-logs?'),
     ]);
 

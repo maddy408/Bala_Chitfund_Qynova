@@ -158,11 +158,11 @@ export function applyOutboxToInstallments(items, summary, entries) {
 
   const nextSummary = summary
     ? {
-        ...summary,
-        collected: Math.max(0, round2(Number(summary.collected || 0) + totalNetDelta)),
-        balance: Math.max(0, round2(Number(summary.total_due || 0) - Math.max(0, round2(Number(summary.collected || 0) + totalNetDelta)))),
-        paid_count: Math.max(0, Number(summary.paid_count || 0) + paidCountDelta),
-      }
+      ...summary,
+      collected: Math.max(0, round2(Number(summary.collected || 0) + totalNetDelta)),
+      balance: Math.max(0, round2(Number(summary.total_due || 0) - Math.max(0, round2(Number(summary.collected || 0) + totalNetDelta)))),
+      paid_count: Math.max(0, Number(summary.paid_count || 0) + paidCountDelta),
+    }
     : summary;
 
   return { items: nextItems, summary: nextSummary };
@@ -468,17 +468,17 @@ export function applyOutboxToMemberLedger(data, memberId, entries, filters = {},
     const delta = deltaByTicket.get(String(t.id)) || 0;
     const nextInsts = Array.isArray(t.installments)
       ? t.installments.map((inst) => {
-          const iDelta = deltaByInst.get(String(inst.id)) || 0;
-          if (iDelta === 0) return inst;
-          const paid = Math.max(0, round2(Number(inst.paid_amount || 0) + iDelta));
-          const due = Number(inst.due_amount || 0);
-          return {
-            ...inst,
-            paid_amount: paid,
-            status: paid >= due ? 'paid' : paid > 0 ? 'partial' : 'pending',
-            has_pending_sync: true,
-          };
-        })
+        const iDelta = deltaByInst.get(String(inst.id)) || 0;
+        if (iDelta === 0) return inst;
+        const paid = Math.max(0, round2(Number(inst.paid_amount || 0) + iDelta));
+        const due = Number(inst.due_amount || 0);
+        return {
+          ...inst,
+          paid_amount: paid,
+          status: paid >= due ? 'paid' : paid > 0 ? 'partial' : 'pending',
+          has_pending_sync: true,
+        };
+      })
       : t.installments;
 
     if (delta === 0 && !nextInsts) return t;
@@ -664,10 +664,12 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
     const pDate = entry.body?.payment_date || '';
     const gId = entry.meta?.group_id;
     const mode = entry.body?.payment_mode || '';
+    const baId = entry.body?.bank_account_id;
     if (filters.from_date && pDate < filters.from_date) return false;
     if (filters.to_date && pDate > filters.to_date) return false;
     if (filters.group_id && String(gId || '') !== String(filters.group_id)) return false;
     if (filters.payment_mode && mode !== filters.payment_mode) return false;
+    if (filters.bank_account_id && String(baId || '') !== String(filters.bank_account_id)) return false;
     return true;
   });
 
@@ -694,6 +696,9 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
           Ticket: entry.meta?.ticket_number ?? '',
           Amount: round2(entry.body?.amount || 0),
           Mode: entry.body?.payment_mode || '',
+          'Bank Account': entry.meta?.bank_name
+            ? `${entry.meta.bank_name}${entry.meta.bank_account_number ? ` (${entry.meta.bank_account_number})` : ''}`
+            : null,
           Reference: entry.body?.transaction_reference || '',
         });
       }
@@ -719,6 +724,10 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
         'Installment #': entry.meta?.installment_number ?? '',
         'Refund Amount': round2(entry.body?.amount || 0),
         Mode: entry.body?.payment_mode || '',
+        'Bank Account': entry.meta?.bank_name
+          ? `${entry.meta.bank_name}${entry.meta.bank_account_number ? ` (${entry.meta.bank_account_number})` : ''}`
+          : null,
+        Reference: entry.body?.transaction_reference || '',
         Reason: entry.body?.reason || '',
       }));
     return { ...recordsData, items: [...extraRows.reverse(), ...(recordsData.items || [])] };
@@ -1212,11 +1221,11 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
   const extraDueSum = round2(extraItems.reduce((s, i) => s + Number(i.due_amount || 0), 0));
   const baseSummary = summary
     ? {
-        ...summary,
-        total_due: round2(Number(summary.total_due || 0) + extraDueSum),
-        balance: Math.max(0, round2(Number(summary.balance || 0) + extraDueSum)),
-        total_count: Number(summary.total_count || 0) + extraItems.length,
-      }
+      ...summary,
+      total_due: round2(Number(summary.total_due || 0) + extraDueSum),
+      balance: Math.max(0, round2(Number(summary.balance || 0) + extraDueSum)),
+      total_count: Number(summary.total_count || 0) + extraItems.length,
+    }
     : summary;
 
   const overlaid = applyOutboxToInstallments(combinedItems, baseSummary, entries);
@@ -1234,10 +1243,10 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
     summary: overlaid.summary,
     pagination: pagination
       ? {
-          ...pagination,
-          total_records: nextTotal,
-          total_pages: nextTotal === 0 ? 0 : Math.max(1, Math.ceil(nextTotal / limit)),
-        }
+        ...pagination,
+        total_records: nextTotal,
+        total_pages: nextTotal === 0 ? 0 : Math.max(1, Math.ceil(nextTotal / limit)),
+      }
       : pagination,
   };
 }

@@ -398,6 +398,56 @@ export async function queueAuctionFinalize(auctionId, target, meta = null, notif
   return entry;
 }
 
+export async function queueAuctionInterestedAdd(auctionId, ticketIds, metaItems = [], notifyFn = null) {
+  const entry = makeEntry({
+    kind: 'auction_interested_add',
+    method: 'POST',
+    endpoint: `/auctions/${auctionId}/interested-members`,
+    body: { group_ticket_ids: ticketIds },
+    meta: { auction_id: auctionId, items: metaItems },
+  });
+  await outboxAdd(entry);
+  if (notifyFn) await notifyFn();
+  return entry;
+}
+
+export async function queueAuctionInterestedRemove(auctionId, ticketId, notifyFn = null) {
+  const aid = String(auctionId);
+  const tid = String(ticketId);
+  const all = await outboxAll();
+  for (const e of all) {
+    if (e.kind === 'auction_interested_add' && String(e.meta?.auction_id || '') === aid && e.status !== 'failed') {
+      const ids = Array.isArray(e.body?.group_ticket_ids) ? e.body.group_ticket_ids : [];
+      if (ids.some((x) => String(x) === tid)) {
+        const nextIds = ids.filter((x) => String(x) !== tid);
+        const nextMeta = (e.meta?.items || []).filter((it) => String(it.group_ticket_id) !== tid);
+        if (nextIds.length === 0) {
+          await outboxRemove(e.uuid);
+        } else {
+          await outboxAdd({
+            ...e,
+            body: { ...e.body, group_ticket_ids: nextIds },
+            meta: { ...e.meta, items: nextMeta },
+          });
+        }
+        if (notifyFn) await notifyFn();
+        return { removedLocally: true };
+      }
+    }
+  }
+  await outboxAdd(
+    makeEntry({
+      kind: 'auction_interested_remove',
+      method: 'DELETE',
+      endpoint: `/auctions/${auctionId}/interested-members/${ticketId}`,
+      body: null,
+      meta: { auction_id: auctionId, group_ticket_id: ticketId },
+    })
+  );
+  if (notifyFn) await notifyFn();
+  return { removedLocally: false, queued: true };
+}
+
 // ---------------- PAYMENT EDITS / REVERSALS ----------------
 
 export async function savePaymentOfflineEdit(payment, body, notifyFn = null) {
