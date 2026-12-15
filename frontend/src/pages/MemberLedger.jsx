@@ -7,7 +7,6 @@ import { useLanguage } from '../context/LanguageContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import MemberFormModal from '../components/MemberFormModal';
 import PaymentModal from '../components/PaymentModal';
-import WhatsAppModal from '../components/WhatsAppModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
@@ -26,7 +25,7 @@ import {
   resolveSyncedMemberId,
 } from '../offline/sync';
 import { MembersIcon } from '../components/ThemeIcons';
-import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
+import { PrinterIcon, RotateCcwIcon } from '../components/ActionIcons';
 
 export default function MemberLedger() {
   const { t } = useLanguage();
@@ -60,7 +59,6 @@ export default function MemberLedger() {
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total_records: 0, total_pages: 0 });
   const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
   const [loadingLedger, setLoadingLedger] = useState(true);
-  const [whatsAppPayment, setWhatsAppPayment] = useState(null);
   const [editMemberModal, setEditMemberModal] = useState(false);
   const [collectInstallment, setCollectInstallment] = useState(null);
   const [error, setError] = useState('');
@@ -535,17 +533,6 @@ export default function MemberLedger() {
                         >
                           <PrinterIcon />
                         </Link>
-                        {!p.is_offline && p.status === 'completed' && (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Send WhatsApp Message"
-                            aria-label="Send WhatsApp Payment Confirmation"
-                            onClick={() => setWhatsAppPayment(p)}
-                          >
-                            <WhatsAppLogoIcon />
-                          </button>
-                        )}
                         {!p.is_offline && isOwner && p.status === 'completed' && p.payment_type !== 'refund' && (
                           <button
                             type="button"
@@ -576,16 +563,6 @@ export default function MemberLedger() {
           disabled={loadingLedger}
         />
       </div>
-
-      {whatsAppPayment && (
-        <WhatsAppModal
-          templateKey="payment_confirmation"
-          context={{ payment_id: whatsAppPayment.id }}
-          memberId={member?.id}
-          groupTicketId={whatsAppPayment.group_ticket_id || null}
-          onClose={() => setWhatsAppPayment(null)}
-        />
-      )}
 
       {editMemberModal && (
         <MemberFormModal

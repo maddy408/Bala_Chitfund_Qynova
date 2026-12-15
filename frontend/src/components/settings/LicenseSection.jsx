@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { API_URL } from '../../config.js';
 import { formatDate } from '../../utils/format';
-import { CopyIcon, MonitorIcon, RefreshIcon, ShieldKeyIcon } from '../ThemeIcons';
+import { CopyIcon, MonitorIcon, RefreshIcon } from '../ThemeIcons';
 import InfoCard from './InfoCard';
 import SectionCard from './SectionCard';
 
@@ -171,26 +171,7 @@ export default function LicenseSection() {
     : 0;
 
   return (
-    <SectionCard
-      id="section-license"
-      title="License & Device Management"
-      description="Check your license summary, manage authorized devices, and import updated license files."
-      icon={ShieldKeyIcon}
-      action={
-        <button
-          type="button"
-          className="btn btn-on-header"
-          onClick={() => {
-            setNotice('');
-            load();
-          }}
-          disabled={loading}
-        >
-          <RefreshIcon size={14} />
-          <span>{loading ? 'Refreshing...' : 'Refresh Status'}</span>
-        </button>
-      }
-    >
+    <SectionCard id="section-license" title="License & Device Management">
       {error && <div className="banner-error">{error}</div>}
       {notice && <div className="banner-success">{notice}</div>}
 
@@ -198,15 +179,41 @@ export default function LicenseSection() {
         loading ? (
           <div className="empty-state">Loading license details...</div>
         ) : (
-          <div className="empty-state">Unable to retrieve license details.</div>
+          <div className="empty-state">
+            <div>Unable to retrieve license details.</div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                setNotice('');
+                load();
+              }}
+              disabled={loading}
+            >
+              <RefreshIcon size={14} />
+              <span>Refresh Status</span>
+            </button>
+          </div>
         )
       ) : (
         <>
           {/* Subsection 1: License Overview */}
           <div className="subsection">
-            <div className="subsection-header">
+            <div className="subsection-header subsection-header-row">
               <h4>License Overview</h4>
-              <p>Summary of your active software license, validity, and device allowance.</p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setNotice('');
+                  load();
+                }}
+                disabled={loading}
+              >
+                <RefreshIcon size={14} />
+                <span>{loading ? 'Refreshing...' : 'Refresh Status'}</span>
+              </button>
             </div>
 
             {status.license ? (
@@ -253,7 +260,6 @@ export default function LicenseSection() {
           <div className="subsection">
             <div className="subsection-header">
               <h4>Device Management</h4>
-              <p>Identify this computer and review every device authorized under your license.</p>
             </div>
 
             <div className="card-subtle compact-form">
@@ -389,7 +395,6 @@ export default function LicenseSection() {
           <div className="subsection">
             <div className="subsection-header">
               <h4>License Actions</h4>
-              <p>Activate a renewed license, replace an existing license file, or verify your current license.</p>
             </div>
 
             <div className="license-actions-grid">

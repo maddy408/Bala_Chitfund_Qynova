@@ -6,7 +6,6 @@ import { getActiveOutboxEntries } from '../../offline/overlay';
 import { applyOutboxToMessageLogs, applyOutboxToTemplates } from '../../offline/moduleOverlays';
 import { queueMessageLogDelete, queueTemplateReset, queueTemplateUpdate } from '../../offline/sync';
 import { formatDate } from '../../utils/format';
-import { MessageSquareIcon } from '../ThemeIcons';
 import { PencilIcon, RotateCcwIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import ConfirmDialog from '../ConfirmDialog';
@@ -160,16 +159,7 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
   }
 
   return (
-    <SectionCard
-      id="section-whatsapp"
-      title={tr('whatsapp.title')}
-      description={
-        canEdit
-          ? tr('whatsapp.descEdit')
-          : tr('whatsapp.descView')
-      }
-      icon={MessageSquareIcon}
-    >
+    <SectionCard id="section-whatsapp" title={tr('whatsapp.title')}>
       <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
@@ -288,7 +278,6 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
       <div className="subsection" style={{ marginTop: 24 }}>
         <div className="subsection-header">
           <h4>Notification &amp; Reminder Log</h4>
-          <p>History of WhatsApp reminders and prize notifications logged by staff.</p>
         </div>
 
         <div className="list-toolbar compact-form">
@@ -307,11 +296,14 @@ export default function WhatsAppTemplatesSection({ canEdit }) {
               onChange={(e) => logParams.setFilter('template_key', e.target.value)}
             >
               <option value="">All Templates</option>
-              {templates.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.label}
-                </option>
-              ))}
+              {templates.map((t) => {
+                const taTpl = lang === 'ta' && !t.is_customized ? translations.ta?.whatsapp?.templates?.[t.key] : null;
+                return (
+                  <option key={t.key} value={t.key}>
+                    {taTpl?.label || t.label}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>

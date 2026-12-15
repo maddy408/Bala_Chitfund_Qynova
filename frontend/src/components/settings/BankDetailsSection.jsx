@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../services/api';
 import { useLanguage } from '../../context/LanguageContext';
-import { BankIcon } from '../ThemeIcons';
 import { EyeIcon, PencilIcon, UserCheckIcon, UserXIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import ConfirmDialog from '../ConfirmDialog';
@@ -248,12 +247,7 @@ export default function BankDetailsSection() {
   const upiError = getFieldErrorMessage(formErrors.upi_id);
 
   return (
-    <SectionCard
-      id="section-bank"
-      title={t('bankDetails.title')}
-      description={t('bankDetails.description')}
-      icon={BankIcon}
-    >
+    <SectionCard id="section-bank" title={t('bankDetails.title')}>
       <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}

@@ -3,7 +3,6 @@ import { api, ApiError } from '../../services/api';
 import { getActiveOutboxEntries } from '../../offline/overlay';
 import { applyOutboxToSettings } from '../../offline/moduleOverlays';
 import { queueSettingsUpdate } from '../../offline/sync';
-import { BuildingIcon } from '../ThemeIcons';
 import SectionCard from './SectionCard';
 import { useLanguage } from '../../context/LanguageContext';
 import {
@@ -109,12 +108,7 @@ export default function CompanySettingsSection() {
   const emailError = getFieldErrorMessage(errors.company_email);
 
   return (
-    <SectionCard
-      id="section-company"
-      title={t('companySettings.title')}
-      description={t('companySettings.description')}
-      icon={BuildingIcon}
-    >
+    <SectionCard id="section-company" title={t('companySettings.title')}>
       {!form ? (
         bannerError ? (
           <div className="banner-error">{bannerError}</div>

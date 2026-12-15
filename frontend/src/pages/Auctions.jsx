@@ -9,13 +9,12 @@ import { applyOutboxToAuctions, applyOutboxToGroupOptions } from '../offline/mod
 import { isOfflineId, queueAuctionCancel, queueAuctionDelete } from '../offline/sync';
 import ScheduleAuctionModal from '../components/ScheduleAuctionModal';
 import ConfirmDialog from '../components/ConfirmDialog';
-import WhatsAppModal from '../components/WhatsAppModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
-import { ChevronRightIcon, PencilIcon, TrashIcon, WhatsAppLogoIcon, XCircleIcon } from '../components/ActionIcons';
+import { ChevronRightIcon, PencilIcon, TrashIcon, XCircleIcon } from '../components/ActionIcons';
 
 function getAuctionMonthNumber(auction) {
   if (!auction) return 0;
@@ -59,7 +58,6 @@ export default function Auctions() {
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editAuction, setEditAuction] = useState(null);
-  const [whatsAppAuction, setWhatsAppAuction] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete'|'cancel', auction }
 
   const queryStr = buildQuery();
@@ -285,20 +283,6 @@ export default function Auctions() {
                     <td>{a.discount_amount != null ? formatCurrency(a.discount_amount) : '-'}</td>
                     <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                       <div className="row-actions">
-                        {a.status === 'completed' && a.winning_member_name && (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Send WhatsApp Message"
-                            aria-label={`Send winner WhatsApp message for auction #${monthNum}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setWhatsAppAuction(a);
-                            }}
-                          >
-                            <WhatsAppLogoIcon />
-                          </button>
-                        )}
                         {a.status === 'scheduled' && (
                           <button
                             type="button"
@@ -378,16 +362,6 @@ export default function Auctions() {
             load();
             refreshGroups();
           }}
-        />
-      )}
-
-      {whatsAppAuction && (
-        <WhatsAppModal
-          templateKey="auction_winner"
-          context={{ auction_id: whatsAppAuction.id }}
-          memberId={whatsAppAuction.winning_member_id || null}
-          groupTicketId={whatsAppAuction.winning_ticket_id || null}
-          onClose={() => setWhatsAppAuction(null)}
         />
       )}
 

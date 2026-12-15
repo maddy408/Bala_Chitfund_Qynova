@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, getToken } from '../../services/api';
 import { API_URL } from '../../config.js';
-import { DatabaseIcon, DownloadIcon, PlusIcon } from '../ThemeIcons';
+import { DownloadIcon, PlusIcon } from '../ThemeIcons';
 import { TrashIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import ConfirmDialog from '../ConfirmDialog';
@@ -137,30 +137,22 @@ export default function BackupSection() {
   }
 
   return (
-    <SectionCard
-      id="section-backup"
-      title={t('backup.title')}
-      description={t('backup.description')}
-      icon={DatabaseIcon}
-      action={
-        <button
-          type="button"
-          className="btn btn-on-header"
-          onClick={handleCreateBackup}
-          disabled={creating}
-        >
-          <PlusIcon size={15} />
-          <span>{creating ? t('backup.creating') : t('settings.createBackup')}</span>
-        </button>
-      }
-    >
+    <SectionCard id="section-backup" title={t('backup.title')}>
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
       <div className="subsection">
-        <div className="subsection-header">
+        <div className="subsection-header subsection-header-row">
           <h4>{t('backup.historyTitle')}</h4>
-          <p>{t('backup.historyDesc')}</p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={handleCreateBackup}
+            disabled={creating}
+          >
+            <PlusIcon size={15} />
+            <span>{creating ? t('backup.creating') : t('settings.createBackup')}</span>
+          </button>
         </div>
 
         {loading ? (
@@ -223,9 +215,6 @@ export default function BackupSection() {
       <div className="subsection">
         <div className="subsection-header">
           <h4>Restore from Backup</h4>
-          <p>
-            Restoring replaces all current data with the backup file contents. A safety backup of your current data is saved automatically first.
-          </p>
         </div>
 
         <div className="compact-form" style={{ maxWidth: 480 }}>

@@ -1154,41 +1154,17 @@ export const translations = {
       phone: 'தொலைபேசி',
       type: 'வகை',
       templates: {
-        auction_upcoming: {
-          label: 'வரவிருக்கும் ஏல நினைவூட்டல்',
-          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான ஏலம் {auction_date} {auction_time} அன்று நடைபெற உள்ளது என்பதை நினைவூட்டுகிறோம்.\n\nநன்றி,\n{company_name}',
-        },
-        auction_starting: {
-          label: 'ஏலம் தொடங்கும் அறிவிப்பு',
-          text: 'அன்புள்ள {member_name},\n\n{group_name} குழுவிற்கான ஏலம் இப்போது தொடங்குகிறது. தயவுசெய்து பங்கேற்கவும்.\n\nநன்றி,\n{company_name}',
-        },
-        auction_winner: {
-          label: 'ஏல வெற்றியாளர் அறிவிப்பு',
-          text: 'அன்புள்ள {member_name},\n\nவாழ்த்துக்கள்! {group_name} குழுவில் உங்கள் டிக்கெட் #{ticket_number}, {discount_amount} தள்ளுபடியுடன் ஏலத்தை வென்றுள்ளது. வழங்கப்படும் பரிசுத் தொகை: {prize_amount}.\n\nநன்றி,\n{company_name}',
-        },
         due_reminder: {
           label: 'மாதாந்திர தவணை நினைவூட்டல்',
           text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் தவணை #{installment_number} ({amount}) {due_date} அன்று செலுத்த வேண்டியிருந்தது. தயவுசெய்து விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
-        },
-        partial_payment_reminder: {
-          label: 'பகுதி தவணை நிலுவை நினைவூட்டல்',
-          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) தவணை #{installment_number}-க்கு பகுதி தொகை பெறப்பட்டது. மீதமுள்ள நிலுவைத் தொகை {amount}. தயவுசெய்து விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
         },
         overdue_reminder: {
           label: 'காலதாமத தவணை நினைவூட்டல்',
           text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் தவணை #{installment_number} ({amount}), {due_date} அன்று செலுத்த வேண்டியது காலதாமதமாகி உள்ளது. சிரமத்தைத் தவிர்க்க விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
         },
-        prize_partial_notification: {
-          label: 'பகுதி பரிசுத் தொகை பட்டுவாடா அறிவிப்பு',
-          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான பகுதி பரிசுத் தொகை வழங்கப்பட்டுள்ளது.\n\nமொத்த பரிசு: {computed_prize}\nதற்போதைய தொகை: {amount}\nமொத்தம் செலுத்தியது: {total_paid}\nமீதமுள்ள தொகை: {remaining_balance}\n\nநன்றி,\n{company_name}',
-        },
-        prize_notification: {
-          label: 'முழு பரிசுத் தொகை நிறைவு அறிவிப்பு',
-          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் முழு பரிசுத் தொகையும் வழங்கப்பட்டுவிட்டது.\n\nமொத்த பரிசு: {computed_prize}\nதற்போதைய தொகை: {amount}\nமொத்தம் செலுத்தியது: {total_paid}\nமீதமுள்ள தொகை: {remaining_balance}\n\nநன்றி,\n{company_name}',
-        },
-        payment_confirmation: {
-          label: 'பணம் செலுத்திய உறுதிப்படுத்தல்',
-          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}, தவணை #{installment_number})-க்கு {amount} (ரசீது #{receipt_number}) பெறப்பட்டது. நன்றி!\n\nநன்றி,\n{company_name}',
+        partial_payment_reminder: {
+          label: 'பகுதி தவணை நிலுவை நினைவூட்டல்',
+          text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) தவணை #{installment_number}-க்கு பகுதி தொகை பெறப்பட்டது. மீதமுள்ள நிலுவைத் தொகை {amount}. தயவுசெய்து விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
         },
       },
     },

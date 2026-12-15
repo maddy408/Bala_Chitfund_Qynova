@@ -28,14 +28,13 @@ import {
 } from '../offline/sync';
 import Modal from '../components/Modal';
 import DisburseModal from '../components/DisburseModal';
-import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
-import { BanknoteIcon, TrashIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
+import { BanknoteIcon, TrashIcon } from '../components/ActionIcons';
 
 function formatAuctionMonth(auction) {
   if (auction?.auction_month_label) return auction.auction_month_label;
@@ -87,7 +86,6 @@ export default function AuctionDetail() {
   const [divLoading, setDivLoading] = useState(false);
 
   const [cacheInfo, setCacheInfo] = useState({ fromCache: false, cachedAt: null });
-  const [whatsAppCtx, setWhatsAppCtx] = useState(null);
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [bidForm, setBidForm] = useState({ group_ticket_id: '', bid_amount: '' });
@@ -442,12 +440,6 @@ export default function AuctionDetail() {
       setBannerSuccess('Auction confirmed and winner automatically approved. Record settlement when prize is paid.');
       loadAuction();
       loadBids();
-      setWhatsAppCtx({
-        templateKey: 'auction_winner',
-        context: { auction_id: Number(id) },
-        memberId: finalized?.winning_member_id || finMeta.winning_member_id || null,
-        groupTicketId: finalized?.winning_ticket_id || finMeta.winning_ticket_id || null,
-      });
     } catch (err) {
       if (err instanceof ApiError && err.status === 0) {
         await queueAuctionFinalize(id, payload, finMeta);
@@ -665,24 +657,6 @@ export default function AuctionDetail() {
           </div>
         </div>
         <div className="table-actions">
-          {auction.status === 'completed' && auction.winning_member_name && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() =>
-                setWhatsAppCtx({
-                  templateKey: 'auction_winner',
-                  context: { auction_id: Number(id) },
-                  memberId: auction.winning_member_id || null,
-                  groupTicketId: auction.winning_ticket_id || null,
-                })
-              }
-            >
-              <WhatsAppLogoIcon />
-              <span>Notify Winner</span>
-            </button>
-          )}
           {isOwner && auction.can_delete && (
             <button
               type="button"
@@ -1179,16 +1153,6 @@ export default function AuctionDetail() {
         );
       })()}
 
-      {whatsAppCtx && (
-        <WhatsAppModal
-          templateKey={whatsAppCtx.templateKey}
-          context={whatsAppCtx.context}
-          memberId={whatsAppCtx.memberId}
-          groupTicketId={whatsAppCtx.groupTicketId}
-          onClose={() => setWhatsAppCtx(null)}
-        />
-      )}
-
       {showFinalizeConfirm && (
         <Modal
           title="Confirm Auction & Select Winner"
@@ -1353,14 +1317,6 @@ export default function AuctionDetail() {
                   : 'Partial prize settlement recorded.'
             );
             loadAuction();
-            if (!payment?.queued) {
-              setWhatsAppCtx({
-                templateKey: payment?.is_fully_paid ? 'prize_notification' : 'prize_partial_notification',
-                context: { auction_id: Number(id), payment_id: payment?.id ?? null },
-                memberId: auction.winning_member_id || null,
-                groupTicketId: auction.winning_ticket_id || null,
-              });
-            }
           }}
         />
       )}

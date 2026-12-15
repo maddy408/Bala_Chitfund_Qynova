@@ -5,7 +5,7 @@ import { applyOutboxToUsers } from '../../offline/moduleOverlays';
 import { isOfflineId, queueStaffDelete, queueStaffStatusChange } from '../../offline/sync';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { MembersIcon, PlusIcon } from '../ThemeIcons';
+import { PlusIcon } from '../ThemeIcons';
 import { PencilIcon, TrashIcon, UserCheckIcon, UserXIcon } from '../ActionIcons';
 import SectionCard from './SectionCard';
 import StaffFormModal from './StaffFormModal';
@@ -160,22 +160,7 @@ export default function StaffSection() {
   }
 
   return (
-    <SectionCard
-      id="section-staff"
-      title={t('staff.title')}
-      description={t('staff.description')}
-      icon={MembersIcon}
-      action={
-        <button
-          type="button"
-          className="btn btn-on-header"
-          onClick={() => setModalStaff(null)}
-        >
-          <PlusIcon size={15} />
-          <span>{t('staff.addStaff')}</span>
-        </button>
-      }
-    >
+    <SectionCard id="section-staff" title={t('staff.title')}>
       <CachedDataBanner fromCache={cacheInfo.fromCache} cachedAt={cacheInfo.cachedAt} />
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
@@ -204,6 +189,16 @@ export default function StaffSection() {
             <option value="active">{t('common.active')}</option>
             <option value="inactive">{t('common.inactive')}</option>
           </select>
+        </div>
+        <div className="list-toolbar-actions" style={{ marginLeft: 'auto' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setModalStaff(null)}
+          >
+            <PlusIcon size={15} />
+            <span>{t('staff.addStaff')}</span>
+          </button>
         </div>
       </div>
 

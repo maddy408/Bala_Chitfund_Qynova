@@ -344,7 +344,6 @@ export default function ReportsSection() {
             <div className="report-toolbar">
               <div className="report-toolbar-title">
                 <h4>{recordsData.title || t(`reports.types.${activeReport}.label`)}</h4>
-                <p>{t(`reports.types.${activeReport}.description`)}</p>
               </div>
               <div className="report-toolbar-actions compact-form">
                 <input

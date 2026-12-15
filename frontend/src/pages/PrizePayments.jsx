@@ -11,14 +11,13 @@ import {
   queuePaymentReverse,
 } from '../offline/sync';
 import DisburseModal from '../components/DisburseModal';
-import WhatsAppModal from '../components/WhatsAppModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GiftIcon } from '../components/ThemeIcons';
-import { BanknoteIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
+import { BanknoteIcon, PrinterIcon, RotateCcwIcon } from '../components/ActionIcons';
 
 const STATUS_LABEL_KEY = {
   pending_approval: 'prizes.approvedPending',
@@ -66,7 +65,6 @@ export default function PrizePayments() {
   const [actionError, setActionError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [disburseRow, setDisburseRow] = useState(null);
-  const [notifyContext, setNotifyContext] = useState(null);
   const [expandedRows, setExpandedRows] = useState({});
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'reverse_disbursement', row, payment? }
 
@@ -150,19 +148,6 @@ export default function PrizePayments() {
 
   function toggleExpanded(auctionId) {
     setExpandedRows((prev) => ({ ...prev, [auctionId]: !prev[auctionId] }));
-  }
-
-  function openWhatsAppForPayment(row, payment) {
-    const isFullyPaid = Number(row.remaining_balance ?? 0) <= 0;
-    const isLatest = payment && row.payment_id && Number(payment.id) === Number(row.payment_id);
-    const useFullTemplate = isFullyPaid && (!payment || isLatest);
-    setNotifyContext({
-      auctionId: row.id,
-      paymentId: payment?.id ?? row.payment_id ?? null,
-      memberId: row.winning_member_id,
-      groupTicketId: row.winning_ticket_id,
-      templateKey: useFullTemplate ? 'prize_notification' : 'prize_partial_notification',
-    });
   }
 
   return (
@@ -314,15 +299,6 @@ export default function PrizePayments() {
                                   >
                                     <PrinterIcon />
                                   </Link>
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    title="Send WhatsApp Message"
-                                    aria-label="Send WhatsApp Message"
-                                    onClick={() => openWhatsAppForPayment(r, payments[payments.length - 1])}
-                                  >
-                                    <WhatsAppLogoIcon />
-                                  </button>
                                 </>
                               )}
                             </div>
@@ -341,15 +317,6 @@ export default function PrizePayments() {
                                   <PrinterIcon />
                                 </Link>
                               )}
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                title="Send WhatsApp Message"
-                                aria-label="Send WhatsApp Message"
-                                onClick={() => openWhatsAppForPayment(r, payments[payments.length - 1])}
-                              >
-                                <WhatsAppLogoIcon />
-                              </button>
                               {user.role === 'owner' && r.payment_id && payments.length === 1 && r.group_status !== 'completed' && (
                                 <button
                                   type="button"
@@ -410,15 +377,6 @@ export default function PrizePayments() {
                                         >
                                           <PrinterIcon />
                                         </Link>
-                                        <button
-                                          type="button"
-                                          className="icon-btn"
-                                          title="Send WhatsApp Notification"
-                                          aria-label="Send WhatsApp Notification"
-                                          onClick={() => openWhatsAppForPayment(r, p)}
-                                        >
-                                          <WhatsAppLogoIcon />
-                                        </button>
                                         {user.role === 'owner' && r.group_status !== 'completed' && (
                                           <button
                                             type="button"
@@ -462,28 +420,10 @@ export default function PrizePayments() {
         <DisburseModal
           row={disburseRow}
           onClose={() => setDisburseRow(null)}
-          onSaved={(payment) => {
-            const disbursed = disburseRow;
+          onSaved={() => {
             setDisburseRow(null);
             load();
-            setNotifyContext({
-              auctionId: disbursed.id,
-              paymentId: payment?.id ?? null,
-              memberId: disbursed.winning_member_id,
-              groupTicketId: disbursed.winning_ticket_id,
-              templateKey: payment?.is_fully_paid ? 'prize_notification' : 'prize_partial_notification',
-            });
           }}
-        />
-      )}
-
-      {notifyContext && (
-        <WhatsAppModal
-          templateKey={notifyContext.templateKey}
-          context={{ auction_id: notifyContext.auctionId, payment_id: notifyContext.paymentId }}
-          memberId={notifyContext.memberId}
-          groupTicketId={notifyContext.groupTicketId}
-          onClose={() => setNotifyContext(null)}
         />
       )}
 

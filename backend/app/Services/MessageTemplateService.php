@@ -16,41 +16,17 @@ class MessageTemplateService
     private const SETTING_TITLE_PREFIX = 'wa_template_title:';
 
     private const DEFAULTS = [
-        'auction_upcoming' => [
-            'label' => 'Upcoming Auction Reminder',
-            'text' => "Dear {member_name},\n\nThis is a reminder that the auction for {group_name} (Ticket #{ticket_number}) is scheduled on {auction_date} {auction_time}.\n\nRegards,\n{company_name}",
-        ],
-        'auction_starting' => [
-            'label' => 'Auction Starting Notification',
-            'text' => "Dear {member_name},\n\nThe auction for {group_name} is starting now. Please be available for participation.\n\nRegards,\n{company_name}",
-        ],
-        'auction_winner' => [
-            'label' => 'Auction Winner Announcement',
-            'text' => "Dear {member_name},\n\nCongratulations! Your ticket #{ticket_number} in {group_name} has won the auction with a discount of {discount_amount}. Prize amount payable: {prize_amount}.\n\nRegards,\n{company_name}",
-        ],
         'due_reminder' => [
             'label' => 'Monthly Due Reminder',
             'text' => "Dear {member_name},\n\nYour installment #{installment_number} of {amount} for {group_name} (Ticket #{ticket_number}) was due on {due_date}. Kindly make the payment at the earliest.\n\nRegards,\n{company_name}",
-        ],
-        'partial_payment_reminder' => [
-            'label' => 'Partial Payment Outstanding Reminder',
-            'text' => "Dear {member_name},\n\nWe have received a part payment towards installment #{installment_number} for {group_name} (Ticket #{ticket_number}). The remaining outstanding amount is {amount}. Kindly clear the balance at the earliest.\n\nRegards,\n{company_name}",
         ],
         'overdue_reminder' => [
             'label' => 'Overdue Payment Reminder',
             'text' => "Dear {member_name},\n\nYour installment #{installment_number} of {amount} for {group_name} (Ticket #{ticket_number}), due on {due_date}, is now overdue. Please clear this at the earliest to avoid inconvenience.\n\nRegards,\n{company_name}",
         ],
-        'prize_partial_notification' => [
-            'label' => 'Partial Prize Disbursement Notification',
-            'text' => "Dear {member_name},\n\nA partial prize payment has been disbursed for {group_name} (Ticket #{ticket_number}).\n\nComputed Prize: {computed_prize}\nCurrent Payment: {amount}\nTotal Paid: {total_paid}\nRemaining Balance: {remaining_balance}\n\nRegards,\n{company_name}",
-        ],
-        'prize_notification' => [
-            'label' => 'Full Prize Payment Completion Notification',
-            'text' => "Dear {member_name},\n\nYour full prize payment for {group_name} (Ticket #{ticket_number}) has been completed.\n\nComputed Prize: {computed_prize}\nCurrent Payment: {amount}\nTotal Paid: {total_paid}\nRemaining Balance: {remaining_balance}\n\nRegards,\n{company_name}",
-        ],
-        'payment_confirmation' => [
-            'label' => 'Payment Confirmation',
-            'text' => "Dear {member_name},\n\nWe have received your payment of {amount} (Receipt #{receipt_number}) for {group_name} (Ticket #{ticket_number}, Installment #{installment_number}). Thank you!\n\nRegards,\n{company_name}",
+        'partial_payment_reminder' => [
+            'label' => 'Partial Payment Outstanding Reminder',
+            'text' => "Dear {member_name},\n\nWe have received a part payment towards installment #{installment_number} for {group_name} (Ticket #{ticket_number}). The remaining outstanding amount is {amount}. Kindly clear the balance at the earliest.\n\nRegards,\n{company_name}",
         ],
     ];
 
@@ -164,156 +140,13 @@ class MessageTemplateService
             $params['due_date'] = $installment['due_date'];
             $params['amount'] = '₹' . number_format($remaining, 2);
             $phone = $installment['member_phone'];
-        } elseif (in_array($key, ['auction_upcoming', 'auction_starting', 'auction_winner'], true)) {
-            if (empty($context['auction_id'])) {
-                throw new InvalidArgumentException('auction_id is required for this template');
-            }
-            $auction = $this->findAuctionWithContext((int) $context['auction_id']);
-            if (!$auction) {
-                throw new InvalidArgumentException('Auction not found');
-            }
-
-            if ($key === 'auction_winner') {
-                if (!$auction['winning_member_name']) {
-                    throw new InvalidArgumentException('This auction has not been finalized yet');
-                }
-                $params['member_name'] = $auction['winning_member_name'];
-                $params['ticket_number'] = $auction['winning_ticket_number'];
-                $params['discount_amount'] = '₹' . number_format((float) $auction['discount_amount'], 2);
-                $params['prize_amount'] = '₹' . number_format((float) $auction['prize_amount'], 2);
-                $phone = $auction['winning_member_phone'];
-            } else {
-                if (empty($context['member_id'])) {
-                    throw new InvalidArgumentException('member_id is required for this template');
-                }
-                $member = $this->findMember((int) $context['member_id']);
-                if (!$member) {
-                    throw new InvalidArgumentException('Member not found');
-                }
-                $params['member_name'] = $member['name'];
-                $params['ticket_number'] = $context['ticket_number'] ?? '-';
-                $phone = $member['phone'];
-            }
-
-            $params['group_name'] = $auction['group_name'];
-            $params['auction_date'] = $auction['auction_date'];
-            $params['auction_time'] = $auction['auction_time'] ?? '';
-        } elseif (in_array($key, ['prize_notification', 'prize_partial_notification'], true)) {
-            if (empty($context['auction_id'])) {
-                throw new InvalidArgumentException('auction_id is required for this template');
-            }
-            $auctionId = (int) $context['auction_id'];
-            $auction = $this->findAuctionWithContext($auctionId);
-            if (!$auction || !$auction['winning_member_name']) {
-                throw new InvalidArgumentException('Auction not found or not finalized');
-            }
-
-            $pdo = Database::connection();
-            if (!empty($context['payment_id'])) {
-                $pStmt = $pdo->prepare(
-                    "SELECT id, amount, payment_date, payment_mode, receipt_number
-                     FROM payments
-                     WHERE id = :pid AND auction_id = :aid AND payment_type = 'prize' AND status = 'completed'
-                     LIMIT 1"
-                );
-                $pStmt->execute(['pid' => (int) $context['payment_id'], 'aid' => $auctionId]);
-            } else {
-                $pStmt = $pdo->prepare(
-                    "SELECT id, amount, payment_date, payment_mode, receipt_number
-                     FROM payments
-                     WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed'
-                     ORDER BY id DESC
-                     LIMIT 1"
-                );
-                $pStmt->execute(['aid' => $auctionId]);
-            }
-            $payment = $pStmt->fetch();
-            if (!$payment) {
-                throw new InvalidArgumentException('No completed prize disbursement found for this auction');
-            }
-
-            $sumStmt = $pdo->prepare(
-                "SELECT COALESCE(SUM(amount), 0)
-                 FROM payments
-                 WHERE auction_id = :aid AND payment_type = 'prize' AND status = 'completed' AND id <= :pid"
-            );
-            $sumStmt->execute(['aid' => $auctionId, 'pid' => (int) $payment['id']]);
-
-            $computedPrize = round((float) $auction['prize_amount'], 2);
-            $currentPayment = round((float) $payment['amount'], 2);
-            $totalPaid = round((float) $sumStmt->fetchColumn(), 2);
-            $remainingBalance = round(max(0, $computedPrize - $totalPaid), 2);
-
-            if ($key === 'prize_notification' && $remainingBalance > 0 && $this->settings->get(self::SETTING_PREFIX . 'prize_notification') === null) {
-                $key = 'prize_partial_notification';
-            }
-
-            $params['member_name'] = $auction['winning_member_name'];
-            $params['group_name'] = $auction['group_name'];
-            $params['ticket_number'] = $auction['winning_ticket_number'];
-            $params['amount'] = '₹' . number_format($currentPayment, 2);
-            $params['current_payment'] = '₹' . number_format($currentPayment, 2);
-            $params['computed_prize'] = '₹' . number_format($computedPrize, 2);
-            $params['prize_amount'] = '₹' . number_format($computedPrize, 2);
-            $params['total_paid'] = '₹' . number_format($totalPaid, 2);
-            $params['remaining_balance'] = '₹' . number_format($remainingBalance, 2);
-            $params['receipt_number'] = $payment['receipt_number'] ?? ('#' . $payment['id']);
-            $phone = $auction['winning_member_phone'];
-        } elseif ($key === 'payment_confirmation') {
-            if (empty($context['payment_id'])) {
-                throw new InvalidArgumentException('payment_id is required for this template');
-            }
-            $payment = $this->findPaymentWithContext((int) $context['payment_id']);
-            if (!$payment) {
-                throw new InvalidArgumentException('Payment not found');
-            }
-            if ($payment['status'] !== 'completed') {
-                throw new InvalidArgumentException('Cannot send confirmation for a cancelled or reversed payment');
-            }
-
-            $batchItems = $this->findCompletedBatchItems($payment);
-            $isMulti = count($batchItems) > 1;
-
-            if ($isMulti) {
-                $totalAmount = round(array_sum(array_map(fn ($it) => (float) $it['amount'], $batchItems)), 2);
-                $formattedTotal = '₹' . number_format($totalAmount, 2);
-                $instNumbers = array_map(fn ($it) => (string) ($it['installment_number'] ?? '-'), $batchItems);
-                $lines = [];
-                foreach ($batchItems as $item) {
-                    $instNum = $item['installment_number'] ?? '-';
-                    $instAmt = '₹' . number_format((float) $item['amount'], 2);
-                    $lines[] = "- Installment #{$instNum} – {$instAmt}";
-                }
-                $lines[] = "- Total received – {$formattedTotal}";
-
-                $params['installment_number'] = implode(', #', $instNumbers);
-                $params['amount'] = $formattedTotal;
-                $params['installment_breakdown'] = implode("\n", $lines);
-            } else {
-                $params['installment_number'] = $payment['installment_number'] ?? '-';
-                $params['amount'] = '₹' . number_format((float) $payment['amount'], 2);
-                $params['installment_breakdown'] = '';
-            }
-
-            $params['member_name'] = $payment['member_name'];
-            $params['group_name'] = $payment['group_name'] ?? '-';
-            $params['ticket_number'] = $payment['ticket_number'] ?? '-';
-            $params['receipt_number'] = $payment['receipt_number'] ?? ('#' . $payment['id']);
-            $phone = $payment['member_phone'];
         }
 
         $customTemplate = $this->settings->get(self::SETTING_PREFIX . $key);
-        if ($key === 'payment_confirmation' && !empty($isMulti) && $customTemplate === null) {
-            $template = "Dear {member_name},\n\nWe have received your payment of {amount} (Receipt #{receipt_number}) for {group_name} (Ticket #{ticket_number}).\n\n{installment_breakdown}\n\nThank you!\n\nRegards,\n{company_name}";
-        } else {
-            $template = $customTemplate ?? self::DEFAULTS[$key]['text'];
-        }
+        $template = $customTemplate ?? self::DEFAULTS[$key]['text'];
         $title = $this->settings->get(self::SETTING_TITLE_PREFIX . $key);
         $resolvedTitle = ($title !== null && trim($title) !== '') ? $title : self::DEFAULTS[$key]['label'];
         $text = $this->render($template, $params);
-        if ($key === 'payment_confirmation' && !empty($isMulti) && $customTemplate !== null && !str_contains($template, '{installment_breakdown}')) {
-            $text .= "\n\n" . $params['installment_breakdown'];
-        }
         $waLink = ($phone !== null && Validator::validatePhone($phone, true) === null)
             ? $this->buildWaLink($phone, $text)
             : null;
@@ -455,74 +288,5 @@ class MessageTemplateService
             $digits = $countryCode . $digits;
         }
         return 'https://wa.me/' . $digits . '?text=' . rawurlencode($text);
-    }
-
-    private function findAuctionWithContext(int $auctionId): ?array
-    {
-        $stmt = Database::connection()->prepare(
-            'SELECT a.*, g.name AS group_name,
-                    gt.ticket_number AS winning_ticket_number,
-                    m.name AS winning_member_name, m.phone AS winning_member_phone
-             FROM auctions a
-             JOIN chit_groups g ON g.id = a.group_id
-             LEFT JOIN group_tickets gt ON gt.id = a.winning_ticket_id
-             LEFT JOIN members m ON m.id = gt.member_id
-             WHERE a.id = :id'
-        );
-        $stmt->execute(['id' => $auctionId]);
-        $row = $stmt->fetch();
-        return $row ?: null;
-    }
-
-    private function findMember(int $memberId): ?array
-    {
-        $stmt = Database::connection()->prepare('SELECT * FROM members WHERE id = :id');
-        $stmt->execute(['id' => $memberId]);
-        $row = $stmt->fetch();
-        return $row ?: null;
-    }
-
-    private function findPaymentWithContext(int $paymentId): ?array
-    {
-        $stmt = Database::connection()->prepare(
-            'SELECT p.*, m.name AS member_name, m.phone AS member_phone,
-                    g.name AS group_name, gt.ticket_number,
-                    i.installment_number
-             FROM payments p
-             JOIN members m ON m.id = p.member_id
-             LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
-             LEFT JOIN chit_groups g ON g.id = gt.group_id
-             LEFT JOIN installments i ON i.id = p.installment_id
-             WHERE p.id = :id'
-        );
-        $stmt->execute(['id' => $paymentId]);
-        $row = $stmt->fetch();
-        return $row ?: null;
-    }
-
-    /**
-     * Returns all completed payment allocations sharing the same batch_id as $payment,
-     * ordered by installment_number ASC, id ASC.
-     */
-    private function findCompletedBatchItems(array $payment): array
-    {
-        if (empty($payment['documents_json'])) {
-            return [];
-        }
-        $meta = json_decode((string) $payment['documents_json'], true);
-        if (!is_array($meta) || empty($meta['batch_id'])) {
-            return [];
-        }
-
-        $stmt = Database::connection()->prepare(
-            "SELECT p.id, p.receipt_number, p.installment_id, p.amount, p.status,
-                    i.installment_number, i.due_date
-             FROM payments p
-             LEFT JOIN installments i ON i.id = p.installment_id
-             WHERE p.documents_json = :dj AND p.status = 'completed'
-             ORDER BY i.installment_number ASC, p.id ASC"
-        );
-        $stmt->execute(['dj' => $payment['documents_json']]);
-        return $stmt->fetchAll();
     }
 }
