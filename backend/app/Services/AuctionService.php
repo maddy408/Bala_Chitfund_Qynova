@@ -369,6 +369,9 @@ class AuctionService
         if ($ticket['status'] !== 'active') {
             throw new InvalidArgumentException('This ticket has already won a previous auction and is permanently excluded');
         }
+        if ($this->bids->findForAuctionAndTicket($auctionId, (int) $ticket['id'])) {
+            throw new InvalidArgumentException('A bid has already been recorded for this ticket in this auction');
+        }
 
         $bidAmount = (float) $data['bid_amount'];
         if ($bidAmount <= 0 || $bidAmount >= (float) $auction['chit_value']) {

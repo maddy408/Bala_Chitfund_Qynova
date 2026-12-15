@@ -483,8 +483,9 @@ function isAllowedEntry(entry) {
   // Auctions & Bids
   if (ep === '/auctions' && method === 'POST') return true;
   if (/^\/auctions\/(offline-auction-[a-zA-Z0-9-]+|\d+)$/.test(ep) && (method === 'PUT' || method === 'DELETE')) return true;
-  if (/^\/auctions\/(offline-auction-[a-zA-Z0-9-]+|\d+)\/(cancel|finalize|bids)$/.test(ep) && method === 'POST') return true;
+  if (/^\/auctions\/(offline-auction-[a-zA-Z0-9-]+|\d+)\/(cancel|finalize|bids|interested-members)$/.test(ep) && method === 'POST') return true;
   if (/^\/auctions\/(offline-auction-[a-zA-Z0-9-]+|\d+)\/bids\/(offline-bid-[a-zA-Z0-9-]+|\d+)$/.test(ep) && method === 'DELETE') return true;
+  if (/^\/auctions\/(offline-auction-[a-zA-Z0-9-]+|\d+)\/interested-members\/(offline-ticket-[a-zA-Z0-9-]+|\d+)$/.test(ep) && method === 'DELETE') return true;
   // Prize Payments
   if (/^\/prize-payments\/(offline-auction-[a-zA-Z0-9-]+|\d+)\/(approve|revoke-approval|disburse)$/.test(ep) && method === 'POST') return true;
   // Settings, Users, WhatsApp
@@ -567,7 +568,12 @@ export async function syncOutbox() {
     const idMap = await loadIdMap();
     const entries = await outboxAll();
     for (const entry of entries) {
-      if (entry.status === 'failed') {
+      const wasClientBlocked403 =
+        entry.status === 'failed' &&
+        entry.error_status === 403 &&
+        entry.error_message === 'Unauthorized offline operation blocked during synchronization.' &&
+        isAllowedEntry(entry);
+      if (entry.status === 'failed' && !wasClientBlocked403) {
         continue;
       }
       if (!isAllowedEntry(entry)) {
@@ -698,7 +704,7 @@ export async function retryOutboxEntry(entryUuid, updatedAmount = null) {
   const entry = await outboxGet(entryUuid);
   if (!entry) return;
 
-  const nextBody = { ...entry.body };
+  const nextBody = entry.body ? { ...entry.body } : null;
   const nextMeta = entry.meta ? { ...entry.meta } : null;
 
   if (updatedAmount !== null && updatedAmount !== '') {

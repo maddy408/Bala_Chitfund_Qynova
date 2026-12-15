@@ -31,6 +31,7 @@ import DisburseModal from '../components/DisburseModal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
+import SearchableSelect from '../components/SearchableSelect';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
 import { GavelIcon } from '../components/ThemeIcons';
@@ -260,6 +261,15 @@ export default function AuctionDetail() {
   async function handleBid(e) {
     e.preventDefault();
     setBidError('');
+    if (!bidForm.group_ticket_id) {
+      setBidError('Please select a ticket.');
+      return;
+    }
+    const existingBids = [...(Array.isArray(auction?.bids) ? auction.bids : []), ...bids];
+    if (existingBids.some((b) => String(b.group_ticket_id) === String(bidForm.group_ticket_id))) {
+      setBidError('A bid has already been recorded for this ticket in this auction.');
+      return;
+    }
     setBusy(true);
     const ticketObj = (auction?.eligible_tickets || []).find((t) => String(t.id) === String(bidForm.group_ticket_id));
     const bidMeta = {
@@ -771,6 +781,22 @@ export default function AuctionDetail() {
       {(() => {
         const interestedList = Array.isArray(auction.interested_members) ? auction.interested_members : [];
         const interestedTicketIdSet = new Set(interestedList.map((im) => String(im.group_ticket_id)));
+        const biddedTicketIdSet = new Set(
+          [...(Array.isArray(auction.bids) ? auction.bids : []), ...bids].map((b) => String(b.group_ticket_id))
+        );
+        const availableBidTickets = eligibleTickets.filter(
+          (tk) => (!tk.status || tk.status === 'active') && !biddedTicketIdSet.has(String(tk.id))
+        );
+        const orderedBidTickets = [
+          ...availableBidTickets.filter((tk) => interestedTicketIdSet.has(String(tk.id))),
+          ...availableBidTickets.filter((tk) => !interestedTicketIdSet.has(String(tk.id))),
+        ];
+        const bidTicketOptions = orderedBidTickets.map((tk) => ({
+          value: String(tk.id),
+          label: `Ticket #${tk.ticket_number} — ${tk.member_name || 'Member'}`,
+          searchText: `Ticket #${tk.ticket_number} ${tk.ticket_number} ${tk.member_name || ''} ${tk.member_code || ''} ${tk.member_phone || ''}`,
+          badge: interestedTicketIdSet.has(String(tk.id)) ? 'Interested' : undefined,
+        }));
         const availableForInterest = eligibleTickets.filter((tk) => !interestedTicketIdSet.has(String(tk.id)));
         const qInt = interestedSearch.trim().toLowerCase();
         const filteredForInterest = qInt
@@ -922,18 +948,15 @@ export default function AuctionDetail() {
                       <div className="form-grid form-grid-2">
                         <div className="field">
                           <label>Ticket *</label>
-                          <select
+                          <SearchableSelect
                             value={bidForm.group_ticket_id}
-                            onChange={(e) => setBidForm((f) => ({ ...f, group_ticket_id: e.target.value }))}
-                            required
-                          >
-                            <option value="">Select eligible ticket...</option>
-                            {eligibleTickets.map((tk) => (
-                              <option key={tk.id} value={tk.id}>
-                                Ticket #{tk.ticket_number} — {tk.member_name || 'Member'}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(val) => setBidForm((f) => ({ ...f, group_ticket_id: val }))}
+                            options={bidTicketOptions}
+                            placeholder="Select eligible ticket..."
+                            searchPlaceholder="Search ticket # or member..."
+                            emptyText="No eligible tickets available"
+                            ariaLabel="Ticket"
+                          />
                         </div>
                         <div className="field">
                           <label>Bid Amount — Discount Offered (₹) *</label>

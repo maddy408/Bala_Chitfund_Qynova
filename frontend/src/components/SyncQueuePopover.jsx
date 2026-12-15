@@ -30,6 +30,8 @@ const KIND_LABELS = {
   auction_bid: 'Submit Bid',
   auction_bid_delete: 'Remove Bid',
   auction_finalize: 'Finalize Auction',
+  auction_interested_add: 'Add Interested Members',
+  auction_interested_remove: 'Remove Interested Member',
   prize_approve: 'Approve Prize',
   prize_revoke: 'Revoke Prize Approval',
   prize_disburse: 'Disburse Prize',
@@ -53,14 +55,19 @@ function isPaymentEntry(entry) {
 }
 
 function getEntryTitle(entry) {
-  return (
-    entry.meta?.member_name ||
-    entry.meta?.name ||
-    entry.meta?.group_name ||
-    entry.body?.name ||
-    (entry.body?.installment_id ? `Installment #${entry.body.installment_id}` : null) ||
-    'Record'
-  );
+  if (entry.meta?.member_name) return entry.meta.member_name;
+  if (entry.meta?.name) return entry.meta.name;
+  if (entry.meta?.group_name) return entry.meta.group_name;
+  if (entry.body?.name) return entry.body.name;
+  if (Array.isArray(entry.meta?.items) && entry.meta.items.length > 0) {
+    if (entry.meta.items.length === 1 && entry.meta.items[0]?.member_name) {
+      return entry.meta.items[0].member_name;
+    }
+    return `${entry.meta.items.length} Interested Member(s)`;
+  }
+  if (entry.body?.installment_id) return `Installment #${entry.body.installment_id}`;
+  if (entry.meta?.auction_id) return `Auction #${entry.meta.auction_id}`;
+  return 'Record';
 }
 
 function getEntrySubtitle(entry) {

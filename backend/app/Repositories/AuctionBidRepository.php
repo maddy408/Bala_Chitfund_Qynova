@@ -82,6 +82,19 @@ class AuctionBidRepository
         return $row ?: null;
     }
 
+    public function findForAuctionAndTicket(int $auctionId, int $ticketId): ?array
+    {
+        $stmt = Database::connection()->prepare(
+            'SELECT * FROM auction_bids WHERE auction_id = :auction_id AND group_ticket_id = :group_ticket_id LIMIT 1'
+        );
+        $stmt->execute([
+            'auction_id' => $auctionId,
+            'group_ticket_id' => $ticketId,
+        ]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
     public function findByClientUuid(string $uuid): ?array
     {
         $stmt = Database::connection()->prepare('SELECT * FROM auction_bids WHERE client_uuid = :u');

@@ -404,6 +404,7 @@ function buildProvisionalAuction(entry, state) {
     notes: upd.notes ?? entry.body?.notes ?? '',
     status,
     highest_bid: highestBid > 0 ? highestBid : null,
+    bids,
     interested_members: mergeInterestedMembers(
       entry.meta?.interested_members || [],
       state.interestedAddsByAuction.get(id) || [],
@@ -451,11 +452,17 @@ export function applyOutboxToAuction(auction, entries) {
     }
   }
 
+  const overlaidBids = [
+    ...((auction.bids || []).filter((b) => !state.deletedBidIds.has(String(b.id)))),
+    ...((state.bidsByAuction.get(id) || []).filter((b) => !state.deletedBidIds.has(String(b.id)))),
+  ];
+
   const base = {
     ...auction,
     ...(upd || {}),
     ...(fin || {}),
     status,
+    bids: overlaidBids,
     interested_members: mergeInterestedMembers(
       auction.interested_members || [],
       state.interestedAddsByAuction.get(id) || [],
