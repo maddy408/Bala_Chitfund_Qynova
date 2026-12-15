@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { discardOutboxEntry, retryOutboxEntry, syncOutbox } from '../offline/sync';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatCurrency, formatDate, formatPaymentMode } from '../utils/format';
 
 const KIND_LABELS = {
   collection: 'Collection',
@@ -45,10 +45,7 @@ const KIND_LABELS = {
 };
 
 function formatModeLabel(mode) {
-  if (mode === 'upi') return 'UPI';
-  if (mode === 'bank_transfer') return 'Bank Transfer';
-  if (mode === 'cash') return 'Cash';
-  return mode || '-';
+  return formatPaymentMode(mode);
 }
 
 function isPaymentEntry(entry) {

@@ -2,16 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Modal from './Modal';
 import { api } from '../services/api';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatChequeSummary, formatCurrency, formatDate, formatPaymentMode } from '../utils/format';
+import { useLanguage } from '../context/LanguageContext';
 import { PrinterIcon } from './ActionIcons';
 import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
 import { isOfflineId } from '../offline/sync';
 
-function formatModeLabel(mode) {
-  if (mode === 'upi') return 'UPI';
-  if (mode === 'bank_transfer') return 'Bank Transfer';
-  if (mode === 'cash') return 'Cash';
-  return mode || '-';
+function formatModeLabel(mode, t) {
+  return formatPaymentMode(mode, t);
 }
 
 function typeBadgeClass(type) {
@@ -27,6 +25,7 @@ function typeLabel(type) {
 }
 
 export default function InstallmentHistoryModal({ installment, onClose, onEdit, onRefund }) {
+  const { t } = useLanguage();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -129,7 +128,10 @@ export default function InstallmentHistoryModal({ installment, onClose, onEdit, 
                     </span>
                   </td>
                   <td>
-                    <div>{formatModeLabel(tx.payment_mode)}</div>
+                    <div>{formatModeLabel(tx.payment_mode, t)}</div>
+                    {tx.payment_mode === 'cheque' && formatChequeSummary(tx) && (
+                      <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>{formatChequeSummary(tx)}</div>
+                    )}
                     {tx.transaction_reference && (
                       <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>{tx.transaction_reference}</div>
                     )}

@@ -463,8 +463,12 @@ export async function savePaymentOfflineEdit(payment, body, notifyFn = null) {
         body: {
           ...createEntry.body,
           payment_mode: body.payment_mode,
+          bank_account_id: body.bank_account_id ?? null,
           payment_date: body.payment_date,
           transaction_reference: body.transaction_reference || '',
+          cheque_number: body.cheque_number || null,
+          cheque_date: body.cheque_date || null,
+          cheque_bank: body.cheque_bank || null,
         },
       });
       if (notifyFn) await notifyFn();

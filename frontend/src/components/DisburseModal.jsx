@@ -4,6 +4,8 @@ import { api, ApiError } from '../services/api';
 import { formatCurrency } from '../utils/format';
 import { isOfflineId, queuePrizeDisburse } from '../offline/sync';
 import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
+import ChequeFields, { validateChequeFields } from './ChequeFields';
+import { useLanguage } from '../context/LanguageContext';
 
 function createClientUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -13,6 +15,7 @@ function createClientUuid() {
 }
 
 export default function DisburseModal({ row, onClose, onSaved }) {
+  const { t } = useLanguage();
   const computedPrize = Math.round(Number(row.computed_prize ?? row.prize_amount ?? 0) * 100) / 100;
   const alreadyPaid = Math.round(Number(row.paid_amount ?? 0) * 100) / 100;
   const remainingBalance = Math.max(0, Math.round((computedPrize - alreadyPaid) * 100) / 100);
@@ -23,6 +26,9 @@ export default function DisburseModal({ row, onClose, onSaved }) {
     payment_mode: 'bank_transfer',
     bank_account_id: '',
     transaction_reference: '',
+    cheque_number: '',
+    cheque_date: new Date().toISOString().slice(0, 10),
+    cheque_bank: '',
     payment_date: new Date().toISOString().slice(0, 10),
     verification_notes: '',
   });
@@ -60,6 +66,11 @@ export default function DisburseModal({ row, onClose, onSaved }) {
       setError('Please select a bank account for Bank Transfer disbursements.');
       return;
     }
+    const chequeErr = validateChequeFields(form, t);
+    if (chequeErr) {
+      setError(chequeErr);
+      return;
+    }
     setError('');
     setSubmitting(true);
     const selectedBank = form.payment_mode !== 'cash' && form.bank_account_id
@@ -68,6 +79,9 @@ export default function DisburseModal({ row, onClose, onSaved }) {
     const payload = {
       ...form,
       bank_account_id: form.payment_mode === 'cash' ? null : (form.bank_account_id ? Number(form.bank_account_id) : null),
+      cheque_number: form.payment_mode === 'cheque' ? form.cheque_number.trim() : null,
+      cheque_date: form.payment_mode === 'cheque' ? form.cheque_date : null,
+      cheque_bank: form.payment_mode === 'cheque' ? form.cheque_bank.trim() : null,
       amount: roundedAmount,
       client_uuid: clientUuidRef.current,
     };
@@ -169,11 +183,21 @@ export default function DisburseModal({ row, onClose, onSaved }) {
                   }));
                 }}
               >
-                <option value="cash">Cash</option>
-                <option value="upi">UPI</option>
-                <option value="bank_transfer">Bank Transfer</option>
+                <option value="cash">{t('common.cash')}</option>
+                <option value="upi">{t('common.upi')}</option>
+                <option value="bank_transfer">{t('common.bankTransfer')}</option>
+                <option value="cheque">{t('common.cheque')}</option>
               </select>
             </div>
+
+            <ChequeFields
+              idPrefix="disburse-cheque"
+              paymentMode={form.payment_mode}
+              chequeNumber={form.cheque_number}
+              chequeDate={form.cheque_date}
+              chequeBank={form.cheque_bank}
+              onChange={(field, val) => setForm((f) => ({ ...f, [field]: val }))}
+            />
 
             <BankAccountSelect
               id="disburse-bank-account"

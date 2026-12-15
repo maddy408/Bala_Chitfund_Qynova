@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useCompanySettings } from '../context/CompanySettingsContext';
 import { useLanguage } from '../context/LanguageContext';
 import { api, ApiError } from '../services/api';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatCurrency, formatDate, formatPaymentMode } from '../utils/format';
 import { applyOutboxToDashboard, getActiveOutboxEntries } from '../offline/overlay';
 import { ChevronRightIcon } from '../components/ActionIcons';
 import CollectionSummarySection from '../components/CollectionSummarySection';
@@ -224,15 +224,7 @@ export default function Dashboard() {
                             ? `-${formatCurrency(tx.amount)}`
                             : formatCurrency(tx.amount)}
                         </td>
-                        <td>
-                          {tx.payment_mode === 'cash'
-                            ? t('common.cash')
-                            : tx.payment_mode === 'upi'
-                              ? t('common.upi')
-                              : tx.payment_mode === 'bank_transfer'
-                                ? t('common.bankTransfer')
-                                : tx.payment_mode}
-                        </td>
+                        <td>{formatPaymentMode(tx.payment_mode, t)}</td>
                       </tr>
                     ))}
                   </tbody>

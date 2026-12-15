@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatChequeSummary, formatCurrency, formatDate, formatPaymentMode } from '../utils/format';
 import {
   isOfflineId,
   queuePaymentReverse,
@@ -82,11 +82,8 @@ function statusLabel(status, isPaid) {
   return 'Pending';
 }
 
-function formatModeLabel(mode) {
-  if (mode === 'upi') return 'UPI';
-  if (mode === 'bank_transfer') return 'Bank Transfer';
-  if (mode === 'cash') return 'Cash';
-  return mode || '-';
+function formatModeLabel(mode, t) {
+  return formatPaymentMode(mode, t);
 }
 
 function paymentStatusLabel(p) {
@@ -912,6 +909,7 @@ export default function Collections() {
                 <option value="cash">{t('common.cash')}</option>
                 <option value="upi">{t('common.upi')}</option>
                 <option value="bank_transfer">{t('common.bankTransfer')}</option>
+                <option value="cheque">{t('common.cheque')}</option>
               </select>
             </div>
 
@@ -976,7 +974,14 @@ export default function Collections() {
                         <td className="collections-amount-cell">
                           {p.payment_type === 'refund' ? `-${formatCurrency(p.amount)}` : formatCurrency(p.amount)}
                         </td>
-                        <td>{formatModeLabel(p.payment_mode)}</td>
+                        <td>
+                          <div>{formatModeLabel(p.payment_mode, t)}</div>
+                          {p.payment_mode === 'cheque' && formatChequeSummary(p) && (
+                            <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>
+                              {formatChequeSummary(p)}
+                            </div>
+                          )}
+                        </td>
                         <td style={{ whiteSpace: 'nowrap' }}>{formatDate(p.payment_date)}</td>
                         <td>
                           <span className={`badge ${paymentStatusBadgeClass(p)}`}>
@@ -1059,7 +1064,7 @@ export default function Collections() {
                     </div>
                     <div className="collection-mobile-meta">
                       <span>{p.group_name ? `${p.group_name} #${p.ticket_number}` : '-'}</span>
-                      <span>{formatModeLabel(p.payment_mode)}</span>
+                      <span>{formatModeLabel(p.payment_mode, t)}</span>
                       <span>{formatDate(p.payment_date)}</span>
                     </div>
                     <div className="collection-mobile-bottom">

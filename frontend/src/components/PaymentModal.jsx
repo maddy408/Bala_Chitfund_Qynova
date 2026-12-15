@@ -4,6 +4,8 @@ import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { queuePayment, isOfflineId } from '../offline/sync';
 import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
+import ChequeFields, { validateChequeFields } from './ChequeFields';
+import { useLanguage } from '../context/LanguageContext';
 
 function formatMonthLabel(dateStr) {
   if (!dateStr) return '-';
@@ -27,6 +29,7 @@ function makeClientUuid() {
 }
 
 export default function PaymentModal({ installment, onClose, onSaved }) {
+  const { t } = useLanguage();
   const defaultRemaining = Math.max(0, Number(installment.due_amount) - Number(installment.paid_amount));
   const [clientUuid] = useState(makeClientUuid);
   const [schedule, setSchedule] = useState(
@@ -44,6 +47,9 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
     payment_mode: 'cash',
     bank_account_id: '',
     transaction_reference: '',
+    cheque_number: '',
+    cheque_date: new Date().toISOString().slice(0, 10),
+    cheque_bank: '',
     payment_date: new Date().toISOString().slice(0, 10),
   });
   const { accounts: bankAccounts, defaultAccount } = useBankAccountOptions();
@@ -138,6 +144,12 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       return;
     }
 
+    const chequeErr = validateChequeFields(form, t);
+    if (chequeErr) {
+      setError(chequeErr);
+      return;
+    }
+
     for (const item of allocations) {
       const amt = Number(item.amount);
       if (!Number.isFinite(amt) || amt <= 0) {
@@ -160,6 +172,9 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
     const payloadBase = {
       ...form,
       bank_account_id: form.payment_mode === 'cash' ? null : (form.bank_account_id ? Number(form.bank_account_id) : null),
+      cheque_number: form.payment_mode === 'cheque' ? form.cheque_number.trim() : null,
+      cheque_date: form.payment_mode === 'cheque' ? form.cheque_date : null,
+      cheque_bank: form.payment_mode === 'cheque' ? form.cheque_bank.trim() : null,
     };
 
     const hasOfflineInst = allocations.some((item) => isOfflineId(item.installment.id));
@@ -367,11 +382,21 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
                   }));
                 }}
               >
-                <option value="cash">Cash</option>
-                <option value="upi">UPI</option>
-                <option value="bank_transfer">Bank Transfer</option>
+                <option value="cash">{t('common.cash')}</option>
+                <option value="upi">{t('common.upi')}</option>
+                <option value="bank_transfer">{t('common.bankTransfer')}</option>
+                <option value="cheque">{t('common.cheque')}</option>
               </select>
             </div>
+
+            <ChequeFields
+              idPrefix="collect-cheque"
+              paymentMode={form.payment_mode}
+              chequeNumber={form.cheque_number}
+              chequeDate={form.cheque_date}
+              chequeBank={form.cheque_bank}
+              onChange={(field, val) => setForm((f) => ({ ...f, [field]: val }))}
+            />
 
             <BankAccountSelect
               id="collect-bank-account"

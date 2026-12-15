@@ -3,7 +3,8 @@ import { useParams } from 'react-router-dom';
 import { useCompanySettings } from '../context/CompanySettingsContext';
 import { api } from '../services/api';
 import { outboxGet } from '../offline/db';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatCurrency, formatDate, formatPaymentMode } from '../utils/format';
+import { useLanguage } from '../context/LanguageContext';
 
 function formatMonthLabel(dateStr) {
   if (!dateStr) return '';
@@ -13,6 +14,7 @@ function formatMonthLabel(dateStr) {
 }
 
 export default function Receipt() {
+  const { t } = useLanguage();
   const { id, uuid } = useParams();
   const { companyName, settings } = useCompanySettings();
   const [payment, setPayment] = useState(null);
@@ -40,6 +42,11 @@ export default function Receipt() {
             installment_number: entry.meta?.installment_number || '',
             payment_mode: entry.body.payment_mode,
             transaction_reference: entry.body.transaction_reference || '',
+            cheque_number: entry.body.cheque_number || '',
+            cheque_date: entry.body.cheque_date || '',
+            cheque_bank: entry.body.cheque_bank || '',
+            bank_name: entry.meta?.bank_name || '',
+            bank_account_number: entry.meta?.bank_account_number || '',
             verification_notes: entry.body.reason || '',
             amount: entry.body.amount,
             is_offline: true,
@@ -108,7 +115,16 @@ export default function Receipt() {
                 </td>
               </tr>
             )}
-            <tr><td>Payment Mode</td><td style={{ textAlign: 'right' }}>{payment.payment_mode}</td></tr>
+            <tr><td>Payment Mode</td><td style={{ textAlign: 'right' }}>{formatPaymentMode(payment.payment_mode, t)}</td></tr>
+            {payment.payment_mode === 'cheque' && payment.cheque_number && (
+              <tr><td>{t('cheque.chequeNumber')}</td><td style={{ textAlign: 'right' }}>{payment.cheque_number}</td></tr>
+            )}
+            {payment.payment_mode === 'cheque' && payment.cheque_date && (
+              <tr><td>{t('cheque.chequeDate')}</td><td style={{ textAlign: 'right' }}>{formatDate(payment.cheque_date)}</td></tr>
+            )}
+            {payment.payment_mode === 'cheque' && payment.cheque_bank && (
+              <tr><td>{t('cheque.issuingBank')}</td><td style={{ textAlign: 'right' }}>{payment.cheque_bank}</td></tr>
+            )}
             {payment.bank_name && (
               <tr>
                 <td>Bank Account</td>

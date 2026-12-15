@@ -61,7 +61,7 @@ class PaymentRepository
         $search = trim((string) ($filters['search'] ?? ''));
         if ($search !== '') {
             $like = "%$search%";
-            $where[] = '(p.receipt_number LIKE :s1 OR p.transaction_reference LIKE :s2 OR m.name LIKE :s3 OR m.member_code LIKE :s4 OR g.name LIKE :s5 OR g.group_code LIKE :s6 OR orig.receipt_number LIKE :s7)';
+            $where[] = '(p.receipt_number LIKE :s1 OR p.transaction_reference LIKE :s2 OR p.cheque_number LIKE :s8 OR p.cheque_bank LIKE :s9 OR m.name LIKE :s3 OR m.member_code LIKE :s4 OR g.name LIKE :s5 OR g.group_code LIKE :s6 OR orig.receipt_number LIKE :s7)';
             $params['s1'] = $like;
             $params['s2'] = $like;
             $params['s3'] = $like;
@@ -69,6 +69,8 @@ class PaymentRepository
             $params['s5'] = $like;
             $params['s6'] = $like;
             $params['s7'] = $like;
+            $params['s8'] = $like;
+            $params['s9'] = $like;
             $needsTicketJoin = true;
             $needsFullJoinForCount = true;
         }
@@ -104,7 +106,7 @@ class PaymentRepository
                            p.amount, {$refundedExpr} AS refunded_amount,
                            p.payment_mode, p.bank_account_id, ba.bank_name, ba.account_number AS bank_account_number,
                            ba.account_holder_name AS bank_account_holder_name, ba.ifsc_code AS bank_ifsc_code, ba.upi_id AS bank_upi_id,
-                           p.transaction_reference, p.payment_date, p.receipt_number,
+                           p.transaction_reference, p.cheque_number, p.cheque_date, p.cheque_bank, p.payment_date, p.receipt_number,
                            p.status, p.verification_notes, p.created_at,
                            m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status
                     FROM payments p
@@ -132,7 +134,7 @@ class PaymentRepository
                        p.amount, {$refundedExpr} AS refunded_amount,
                        p.payment_mode, p.bank_account_id, ba.bank_name, ba.account_number AS bank_account_number,
                        ba.account_holder_name AS bank_account_holder_name, ba.ifsc_code AS bank_ifsc_code, ba.upi_id AS bank_upi_id,
-                       p.transaction_reference, p.payment_date, p.receipt_number,
+                       p.transaction_reference, p.cheque_number, p.cheque_date, p.cheque_bank, p.payment_date, p.receipt_number,
                        p.status, p.verification_notes, p.created_at,
                        m.name AS member_name, m.member_code, gt.ticket_number, g.name AS group_name, g.group_code, g.status AS group_status
                 FROM payments p
@@ -255,11 +257,13 @@ class PaymentRepository
         $stmt = $pdo->prepare(
             'INSERT INTO payments (
                 payment_type, member_id, group_ticket_id, installment_id, auction_id, refund_of_payment_id,
-                amount, payment_mode, bank_account_id, transaction_reference, payment_date, status,
+                amount, payment_mode, bank_account_id, transaction_reference,
+                cheque_number, cheque_date, cheque_bank, payment_date, status,
                 verification_notes, documents_json, client_uuid, created_by, created_at, updated_at
             ) VALUES (
                 :payment_type, :member_id, :group_ticket_id, :installment_id, :auction_id, :refund_of_payment_id,
-                :amount, :payment_mode, :bank_account_id, :transaction_reference, :payment_date, :status,
+                :amount, :payment_mode, :bank_account_id, :transaction_reference,
+                :cheque_number, :cheque_date, :cheque_bank, :payment_date, :status,
                 :verification_notes, :documents_json, :client_uuid, :created_by, NOW(), NOW()
             )'
         );
@@ -274,6 +278,9 @@ class PaymentRepository
             'payment_mode' => $data['payment_mode'],
             'bank_account_id' => $data['bank_account_id'] ?? null,
             'transaction_reference' => $data['transaction_reference'] ?? null,
+            'cheque_number' => $data['cheque_number'] ?? null,
+            'cheque_date' => $data['cheque_date'] ?? null,
+            'cheque_bank' => $data['cheque_bank'] ?? null,
             'payment_date' => $data['payment_date'],
             'status' => $data['status'] ?? 'completed',
             'verification_notes' => $data['verification_notes'] ?? null,
@@ -304,6 +311,9 @@ class PaymentRepository
                  bank_account_id = :bank_account_id,
                  payment_date = :payment_date,
                  transaction_reference = :transaction_reference,
+                 cheque_number = :cheque_number,
+                 cheque_date = :cheque_date,
+                 cheque_bank = :cheque_bank,
                  updated_at = NOW()
              WHERE id = :id AND status = 'completed'"
         );
@@ -312,6 +322,9 @@ class PaymentRepository
             'bank_account_id' => $data['bank_account_id'] ?? null,
             'payment_date' => $data['payment_date'],
             'transaction_reference' => $data['transaction_reference'] ?? null,
+            'cheque_number' => $data['cheque_number'] ?? null,
+            'cheque_date' => $data['cheque_date'] ?? null,
+            'cheque_bank' => $data['cheque_bank'] ?? null,
             'id' => $id,
         ]);
         return $stmt->rowCount() === 1;
@@ -323,7 +336,7 @@ class PaymentRepository
             "SELECT p.id, p.payment_type, p.member_id, p.group_ticket_id, p.installment_id,
                     p.refund_of_payment_id, orig.receipt_number AS refund_of_receipt_number,
                     p.amount, p.payment_mode, p.bank_account_id, ba.bank_name, ba.account_number AS bank_account_number,
-                    p.transaction_reference, p.payment_date,
+                    p.transaction_reference, p.cheque_number, p.cheque_date, p.cheque_bank, p.payment_date,
                     p.receipt_number, p.status, p.verification_notes, p.created_at,
                     u.name AS created_by_name,
                     COALESCE((

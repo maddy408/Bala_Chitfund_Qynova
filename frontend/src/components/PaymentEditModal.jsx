@@ -5,8 +5,11 @@ import { formatCurrency } from '../utils/format';
 import { isOfflineId, savePaymentOfflineEdit } from '../offline/sync';
 import { applyOutboxToInstallmentHistory, getActiveOutboxEntries } from '../offline/overlay';
 import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
+import ChequeFields, { validateChequeFields } from './ChequeFields';
+import { useLanguage } from '../context/LanguageContext';
 
 export default function PaymentEditModal({ installment, onClose, onSaved }) {
+  const { t } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [payments, setPayments] = useState([]);
   const [selectedId, setSelectedId] = useState('');
@@ -15,6 +18,9 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
     bank_account_id: '',
     payment_date: '',
     transaction_reference: '',
+    cheque_number: '',
+    cheque_date: '',
+    cheque_bank: '',
     reason: '',
   });
   const { accounts: bankAccounts, defaultAccount } = useBankAccountOptions();
@@ -53,6 +59,9 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
             bank_account_id: first.bank_account_id ? String(first.bank_account_id) : '',
             payment_date: first.payment_date || '',
             transaction_reference: first.transaction_reference || '',
+            cheque_number: first.cheque_number || '',
+            cheque_date: first.cheque_date || first.payment_date || '',
+            cheque_bank: first.cheque_bank || '',
             reason: '',
           });
         }
@@ -82,6 +91,9 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
         bank_account_id: found.bank_account_id ? String(found.bank_account_id) : '',
         payment_date: found.payment_date || '',
         transaction_reference: found.transaction_reference || '',
+        cheque_number: found.cheque_number || '',
+        cheque_date: found.cheque_date || found.payment_date || '',
+        cheque_bank: found.cheque_bank || '',
         reason: '',
       });
     }
@@ -103,6 +115,11 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
       setError('Please select a bank account for Bank Transfer payments.');
       return;
     }
+    const chequeErr = validateChequeFields(form, t);
+    if (chequeErr) {
+      setError(chequeErr);
+      return;
+    }
     if (!form.reason.trim()) {
       setError('A reason is required to record this edit in the audit log.');
       return;
@@ -114,6 +131,9 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
       bank_account_id: form.payment_mode === 'cash' ? null : (form.bank_account_id ? Number(form.bank_account_id) : null),
       payment_date: form.payment_date,
       transaction_reference: form.transaction_reference.trim() || null,
+      cheque_number: form.payment_mode === 'cheque' ? form.cheque_number.trim() : null,
+      cheque_date: form.payment_mode === 'cheque' ? form.cheque_date : null,
+      cheque_bank: form.payment_mode === 'cheque' ? form.cheque_bank.trim() : null,
       reason: form.reason.trim(),
     };
     const offlineOnly = isOfflineId(selectedPayment.id) || (typeof navigator !== 'undefined' && !navigator.onLine);
@@ -202,9 +222,10 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
                     }));
                   }}
                 >
-                  <option value="cash">Cash</option>
-                  <option value="upi">UPI</option>
-                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="cash">{t('common.cash')}</option>
+                  <option value="upi">{t('common.upi')}</option>
+                  <option value="bank_transfer">{t('common.bankTransfer')}</option>
+                  <option value="cheque">{t('common.cheque')}</option>
                 </select>
               </div>
 
@@ -217,6 +238,15 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
                   required
                 />
               </div>
+
+              <ChequeFields
+                idPrefix="edit-cheque"
+                paymentMode={form.payment_mode}
+                chequeNumber={form.cheque_number}
+                chequeDate={form.cheque_date}
+                chequeBank={form.cheque_bank}
+                onChange={(field, val) => setForm((f) => ({ ...f, [field]: val }))}
+              />
             </div>
 
             <BankAccountSelect

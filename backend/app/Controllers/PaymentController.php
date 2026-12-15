@@ -33,7 +33,7 @@ class PaymentController extends Controller
             $paymentType = '';
         }
         $paymentMode = trim((string) $request->input('payment_mode', ''));
-        if ($paymentMode !== '' && !in_array($paymentMode, ['cash', 'upi', 'bank_transfer'], true)) {
+        if ($paymentMode !== '' && !in_array($paymentMode, ['cash', 'upi', 'bank_transfer', 'cheque'], true)) {
             $paymentMode = '';
         }
         $status = trim((string) $request->input('status', ''));
@@ -76,11 +76,14 @@ class PaymentController extends Controller
         $data = $this->validate($request->body, [
             'installment_id' => 'required|integer',
             'amount' => 'required|numeric',
-            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_mode' => 'required|in:cash,upi,bank_transfer,cheque',
             'payment_date' => 'required|date',
         ]);
         $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['cheque_number'] = $request->body['cheque_number'] ?? null;
+        $data['cheque_date'] = $request->body['cheque_date'] ?? null;
+        $data['cheque_bank'] = $request->body['cheque_bank'] ?? null;
         $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 
         try {
@@ -95,12 +98,15 @@ class PaymentController extends Controller
     public function storeBulk(Request $request): void
     {
         $data = $this->validate($request->body, [
-            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_mode' => 'required|in:cash,upi,bank_transfer,cheque',
             'payment_date' => 'required|date',
         ]);
         $data['allocations'] = $request->body['allocations'] ?? null;
         $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['cheque_number'] = $request->body['cheque_number'] ?? null;
+        $data['cheque_date'] = $request->body['cheque_date'] ?? null;
+        $data['cheque_bank'] = $request->body['cheque_bank'] ?? null;
         $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 
         try {
@@ -137,12 +143,15 @@ class PaymentController extends Controller
     public function update(Request $request): void
     {
         $data = $this->validate($request->body, [
-            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_mode' => 'required|in:cash,upi,bank_transfer,cheque',
             'payment_date' => 'required|date',
             'reason' => 'required',
         ]);
         $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['cheque_number'] = $request->body['cheque_number'] ?? null;
+        $data['cheque_date'] = $request->body['cheque_date'] ?? null;
+        $data['cheque_bank'] = $request->body['cheque_bank'] ?? null;
 
         try {
             $payment = $this->service->updateDetails(
@@ -162,13 +171,16 @@ class PaymentController extends Controller
     {
         $data = $this->validate($request->body, [
             'amount' => 'required|numeric',
-            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_mode' => 'required|in:cash,upi,bank_transfer,cheque',
             'payment_date' => 'required|date',
             'reason' => 'required',
         ]);
         $data['payment_id'] = $request->body['payment_id'] ?? null;
         $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['cheque_number'] = $request->body['cheque_number'] ?? null;
+        $data['cheque_date'] = $request->body['cheque_date'] ?? null;
+        $data['cheque_bank'] = $request->body['cheque_bank'] ?? null;
         $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 
         try {

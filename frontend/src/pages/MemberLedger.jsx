@@ -2,7 +2,8 @@ import { useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatChequeSummary, formatCurrency, formatDate, formatPaymentMode } from '../utils/format';
+import { useLanguage } from '../context/LanguageContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import MemberFormModal from '../components/MemberFormModal';
 import PaymentModal from '../components/PaymentModal';
@@ -28,6 +29,7 @@ import { MembersIcon } from '../components/ThemeIcons';
 import { PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 export default function MemberLedger() {
+  const { t } = useLanguage();
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -464,9 +466,10 @@ export default function MemberLedger() {
             <label>Mode</label>
             <select value={filters.payment_mode} onChange={(e) => setFilter('payment_mode', e.target.value)}>
               <option value="">All Modes</option>
-              <option value="cash">Cash</option>
-              <option value="upi">UPI</option>
-              <option value="bank_transfer">Bank Transfer</option>
+              <option value="cash">{t('common.cash')}</option>
+              <option value="upi">{t('common.upi')}</option>
+              <option value="bank_transfer">{t('common.bankTransfer')}</option>
+              <option value="cheque">{t('common.cheque')}</option>
             </select>
           </div>
         </div>
@@ -496,7 +499,14 @@ export default function MemberLedger() {
                     <td>{p.group_name ? `${p.group_name} #${p.ticket_number}` : '-'}</td>
                     <td>{p.payment_type}</td>
                     <td>{p.payment_type === 'refund' ? `-${formatCurrency(p.amount)}` : formatCurrency(p.amount)}</td>
-                    <td>{p.payment_mode}</td>
+                    <td>
+                      <div>{formatPaymentMode(p.payment_mode, t)}</div>
+                      {p.payment_mode === 'cheque' && formatChequeSummary(p) && (
+                        <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>
+                          {formatChequeSummary(p)}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <span
                         className={`badge ${

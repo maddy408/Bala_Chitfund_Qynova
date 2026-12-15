@@ -305,6 +305,7 @@ export default function ReportsSection() {
                     <option value="cash">{t('reports.cash')}</option>
                     <option value="upi">{t('reports.upi')}</option>
                     <option value="bank_transfer">{t('reports.bankTransfer')}</option>
+                    <option value="cheque">{t('reports.cheque')}</option>
                   </select>
                 </div>
               )}

@@ -54,7 +54,13 @@ function toProvisionalPayment(entry) {
     refundable_amount: isRefund ? 0 : Number(entry.body?.amount || 0),
     refunded_amount: 0,
     payment_mode: entry.body?.payment_mode || 'cash',
+    bank_account_id: entry.body?.bank_account_id ?? null,
+    bank_name: meta.bank_name || null,
+    bank_account_number: meta.bank_account_number || null,
     transaction_reference: entry.body?.transaction_reference || '',
+    cheque_number: entry.body?.cheque_number || null,
+    cheque_date: entry.body?.cheque_date || null,
+    cheque_bank: entry.body?.cheque_bank || null,
     payment_date: entry.body?.payment_date || new Date().toISOString().slice(0, 10),
     receipt_number: `PENDING-${String(entry.uuid).slice(0, 8).toUpperCase()}`,
     status: 'pending_sync',
@@ -84,6 +90,8 @@ function matchesPaymentFilters(p, filters = {}, search = '') {
       p.receipt_number,
       p.refund_of_receipt_number,
       p.transaction_reference,
+      p.cheque_number,
+      p.cheque_bank,
       p.member_name,
       p.member_code,
       p.group_name,
@@ -235,8 +243,12 @@ export function applyOutboxToPayments(items, pagination, entries, filters = {}, 
       row = {
         ...row,
         payment_mode: upd.payment_mode ?? row.payment_mode,
+        bank_account_id: upd.bank_account_id !== undefined ? upd.bank_account_id : row.bank_account_id,
         payment_date: upd.payment_date ?? row.payment_date,
         transaction_reference: upd.transaction_reference ?? row.transaction_reference,
+        cheque_number: upd.cheque_number !== undefined ? upd.cheque_number : row.cheque_number,
+        cheque_date: upd.cheque_date !== undefined ? upd.cheque_date : row.cheque_date,
+        cheque_bank: upd.cheque_bank !== undefined ? upd.cheque_bank : row.cheque_bank,
         has_pending_sync: true,
       };
     }
@@ -700,6 +712,9 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
             ? `${entry.meta.bank_name}${entry.meta.bank_account_number ? ` (${entry.meta.bank_account_number})` : ''}`
             : null,
           Reference: entry.body?.transaction_reference || '',
+          'Cheque No': entry.body?.cheque_number || null,
+          'Cheque Date': entry.body?.cheque_date || null,
+          'Issuing Bank': entry.body?.cheque_bank || null,
         });
       }
     }
@@ -728,6 +743,9 @@ export function applyOutboxToReport(reportType, recordsData, entries, filters = 
           ? `${entry.meta.bank_name}${entry.meta.bank_account_number ? ` (${entry.meta.bank_account_number})` : ''}`
           : null,
         Reference: entry.body?.transaction_reference || '',
+        'Cheque No': entry.body?.cheque_number || null,
+        'Cheque Date': entry.body?.cheque_date || null,
+        'Issuing Bank': entry.body?.cheque_bank || null,
         Reason: entry.body?.reason || '',
       }));
     return { ...recordsData, items: [...extraRows.reverse(), ...(recordsData.items || [])] };

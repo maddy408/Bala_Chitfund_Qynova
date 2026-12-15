@@ -24,6 +24,41 @@ class PaymentService
     ) {
     }
 
+    public static function resolveChequeDetails(string $paymentMode, array $data): array
+    {
+        if ($paymentMode !== 'cheque') {
+            return [
+                'cheque_number' => null,
+                'cheque_date' => null,
+                'cheque_bank' => null,
+            ];
+        }
+
+        $chequeNumber = trim((string) ($data['cheque_number'] ?? ''));
+        $chequeDate = trim((string) ($data['cheque_date'] ?? ''));
+        $chequeBank = trim((string) ($data['cheque_bank'] ?? ''));
+
+        if ($chequeNumber === '') {
+            throw new InvalidArgumentException('Cheque number is required for Cheque payments');
+        }
+        if ($chequeDate === '') {
+            throw new InvalidArgumentException('Cheque date is required for Cheque payments');
+        }
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $chequeDate);
+        if (!$dt || $dt->format('Y-m-d') !== $chequeDate) {
+            throw new InvalidArgumentException('Cheque date must be a valid date (YYYY-MM-DD)');
+        }
+        if ($chequeBank === '') {
+            throw new InvalidArgumentException('Issuing bank name is required for Cheque payments');
+        }
+
+        return [
+            'cheque_number' => $chequeNumber,
+            'cheque_date' => $chequeDate,
+            'cheque_bank' => $chequeBank,
+        ];
+    }
+
     private function resolveBankAccountId(string $paymentMode, mixed $rawBankAccountId, ?int $existingAllowedId = null): ?int
     {
         if ($paymentMode === 'cash') {
@@ -111,6 +146,7 @@ class PaymentService
         }
 
         $bankAccountId = $this->resolveBankAccountId((string) $data['payment_mode'], $data['bank_account_id'] ?? null);
+        $cheque = self::resolveChequeDetails((string) $data['payment_mode'], $data);
 
         $pdo = Database::connection();
         $pdo->beginTransaction();
@@ -125,6 +161,9 @@ class PaymentService
                 'payment_mode' => $data['payment_mode'],
                 'bank_account_id' => $bankAccountId,
                 'transaction_reference' => $data['transaction_reference'] ?? null,
+                'cheque_number' => $cheque['cheque_number'],
+                'cheque_date' => $cheque['cheque_date'],
+                'cheque_bank' => $cheque['cheque_bank'],
                 'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
                 'status' => 'completed',
                 'client_uuid' => $data['client_uuid'] ?? null,
@@ -219,6 +258,7 @@ class PaymentService
         }
 
         $bankAccountId = $this->resolveBankAccountId((string) $data['payment_mode'], $data['bank_account_id'] ?? null);
+        $cheque = self::resolveChequeDetails((string) $data['payment_mode'], $data);
 
         $isMulti = count($validatedRows) > 1;
         $batchJson = $isMulti ? json_encode(['batch_id' => bin2hex(random_bytes(8))]) : null;
@@ -242,6 +282,9 @@ class PaymentService
                     'payment_mode' => $data['payment_mode'],
                     'bank_account_id' => $bankAccountId,
                     'transaction_reference' => $data['transaction_reference'] ?? null,
+                    'cheque_number' => $cheque['cheque_number'],
+                    'cheque_date' => $cheque['cheque_date'],
+                    'cheque_bank' => $cheque['cheque_bank'],
                     'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
                     'status' => 'completed',
                     'documents_json' => $batchJson,
@@ -410,6 +453,7 @@ class PaymentService
         }
 
         $bankAccountId = $this->resolveBankAccountId((string) $data['payment_mode'], $data['bank_account_id'] ?? null);
+        $cheque = self::resolveChequeDetails((string) $data['payment_mode'], $data);
 
         $pdo = Database::connection();
         $pdo->beginTransaction();
@@ -500,6 +544,9 @@ class PaymentService
                 'transaction_reference' => isset($data['transaction_reference']) && trim((string) $data['transaction_reference']) !== ''
                     ? trim((string) $data['transaction_reference'])
                     : null,
+                'cheque_number' => $cheque['cheque_number'],
+                'cheque_date' => $cheque['cheque_date'],
+                'cheque_bank' => $cheque['cheque_bank'],
                 'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
                 'status' => 'completed',
                 'verification_notes' => $cleanReason,
@@ -556,18 +603,25 @@ class PaymentService
         $newRef = isset($data['transaction_reference']) && trim((string) $data['transaction_reference']) !== ''
             ? trim((string) $data['transaction_reference'])
             : null;
+        $newCheque = self::resolveChequeDetails($newMode, $data);
 
         $before = [
             'payment_mode' => $payment['payment_mode'],
             'bank_account_id' => $payment['bank_account_id'] ? (int) $payment['bank_account_id'] : null,
             'payment_date' => $payment['payment_date'],
             'transaction_reference' => $payment['transaction_reference'],
+            'cheque_number' => $payment['cheque_number'] ?? null,
+            'cheque_date' => $payment['cheque_date'] ?? null,
+            'cheque_bank' => $payment['cheque_bank'] ?? null,
         ];
         $after = [
             'payment_mode' => $newMode,
             'bank_account_id' => $newBankAccountId,
             'payment_date' => $newDate,
             'transaction_reference' => $newRef,
+            'cheque_number' => $newCheque['cheque_number'],
+            'cheque_date' => $newCheque['cheque_date'],
+            'cheque_bank' => $newCheque['cheque_bank'],
         ];
 
         $pdo = Database::connection();

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { api, ApiError } from '../services/api';
-import { formatCurrency, formatDate } from '../utils/format';
+import { formatChequeSummary, formatCurrency, formatDate, formatPaymentMode } from '../utils/format';
 import { getActiveOutboxEntries } from '../offline/overlay';
 import { applyOutboxToGroupOptions, applyOutboxToPrizePayments } from '../offline/moduleOverlays';
 import {
@@ -329,7 +329,7 @@ export default function PrizePayments() {
                           )}
                           {r.workflow_status === 'disbursed' && (
                             <div className="row-actions">
-                              <span>{formatDate(r.payment_date)} · {r.payment_mode}</span>
+                              <span>{formatDate(r.payment_date)} · {formatPaymentMode(r.payment_mode, t)}</span>
                               {r.payment_id && (
                                 <Link
                                   className="icon-btn"
@@ -388,7 +388,14 @@ export default function PrizePayments() {
                                   <tr key={p.id}>
                                     <td>{p.receipt_number || `#${p.id}`}</td>
                                     <td>{formatDate(p.payment_date)}</td>
-                                    <td>{p.payment_mode}</td>
+                                    <td>
+                                      <div>{formatPaymentMode(p.payment_mode, t)}</div>
+                                      {p.payment_mode === 'cheque' && formatChequeSummary(p) && (
+                                        <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>
+                                          {formatChequeSummary(p)}
+                                        </div>
+                                      )}
+                                    </td>
                                     <td>{p.bank_name ? `${p.bank_name}${p.bank_account_number ? ` (${p.bank_account_number})` : ''}` : '-'}</td>
                                     <td>{p.transaction_reference || '-'}</td>
                                     <td><strong>{formatCurrency(p.amount)}</strong></td>

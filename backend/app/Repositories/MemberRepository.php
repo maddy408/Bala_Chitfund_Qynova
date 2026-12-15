@@ -585,7 +585,7 @@ class MemberRepository
                              AND r.payment_type = 'refund'
                              AND r.status = 'completed'
                        ), 0) AS refunded_amount,
-                       p.payment_mode, p.transaction_reference,
+                       p.payment_mode, p.transaction_reference, p.cheque_number, p.cheque_date, p.cheque_bank,
                        p.payment_date, p.receipt_number, p.status, p.created_at,
                        gt.ticket_number, g.name AS group_name, g.group_code
                 FROM payments p
@@ -627,6 +627,7 @@ class MemberRepository
 
         $payments = $pdo->prepare(
             'SELECT p.id, p.payment_type, p.amount, p.payment_mode, p.transaction_reference,
+                    p.cheque_number, p.cheque_date, p.cheque_bank,
                     p.payment_date, p.receipt_number, p.status, p.created_at,
                     gt.ticket_number, g.name AS group_name, g.group_code
              FROM payments p

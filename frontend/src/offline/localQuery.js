@@ -149,7 +149,7 @@ export async function resolveOfflineGet(path) {
       const filteredPays = Array.from(payMap.values()).filter((p) => {
         if (pType && p.payment_type !== pType) return false;
         if (pMode && p.payment_mode !== pMode) return false;
-        return matchesSearch(p, search, ['receipt_number', 'group_name', 'group_code', 'transaction_reference']);
+        return matchesSearch(p, search, ['receipt_number', 'group_name', 'group_code', 'transaction_reference', 'cheque_number', 'cheque_bank']);
       });
       const sorted = sortItems(filteredPays, params.get('sort_by') || 'payment_date', params.get('sort_dir') || 'desc');
       return {
@@ -220,7 +220,7 @@ export async function resolveOfflineGet(path) {
       if (String(p.member_id || '') !== targetId) return false;
       if (pType && p.payment_type !== pType) return false;
       if (pMode && p.payment_mode !== pMode) return false;
-      return matchesSearch(p, search, ['receipt_number', 'group_name', 'group_code', 'transaction_reference']);
+      return matchesSearch(p, search, ['receipt_number', 'group_name', 'group_code', 'transaction_reference', 'cheque_number', 'cheque_bank']);
     });
     const sortedPays = sortItems(memberPays, params.get('sort_by') || 'payment_date', params.get('sort_dir') || 'desc');
     return {
@@ -475,7 +475,7 @@ export async function resolveOfflineGet(path) {
       if (groupId && String(p.group_id || '') !== String(groupId)) return false;
       if (fromDate && (p.payment_date || '') < fromDate) return false;
       if (toDate && (p.payment_date || '') > toDate) return false;
-      return matchesSearch(p, search, ['receipt_number', 'refund_of_receipt_number', 'transaction_reference', 'member_name', 'member_code', 'group_name', 'group_code']);
+      return matchesSearch(p, search, ['receipt_number', 'refund_of_receipt_number', 'transaction_reference', 'cheque_number', 'cheque_bank', 'member_name', 'member_code', 'group_name', 'group_code']);
     });
     const sorted = sortItems(filtered, params.get('sort_by') || 'created_at', params.get('sort_dir') || 'desc');
     return { data: paginateItems(sorted, params), cachedAt };

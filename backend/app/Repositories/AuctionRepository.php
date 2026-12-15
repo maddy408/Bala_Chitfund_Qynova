@@ -391,7 +391,8 @@ class AuctionRepository
                        COALESCE(ps.total_paid, 0) AS paid_amount,
                        COALESCE(ps.payment_count, 0) AS payment_count,
                        lp.id AS payment_id, lp.status AS payment_status, lp.amount AS last_paid_amount,
-                       lp.payment_mode, lp.payment_date, lp.receipt_number
+                       lp.payment_mode, lp.payment_date, lp.receipt_number,
+                       lp.cheque_number, lp.cheque_date, lp.cheque_bank
                 FROM auctions a
                 JOIN chit_groups g ON g.id = a.group_id
                 JOIN group_tickets gt ON gt.id = a.winning_ticket_id
@@ -418,7 +419,8 @@ class AuctionRepository
                        COALESCE(ps.total_paid, 0) AS paid_amount,
                        COALESCE(ps.payment_count, 0) AS payment_count,
                        lp.id AS payment_id, lp.status AS payment_status, lp.amount AS last_paid_amount,
-                       lp.payment_mode, lp.payment_date, lp.receipt_number
+                       lp.payment_mode, lp.payment_date, lp.receipt_number,
+                       lp.cheque_number, lp.cheque_date, lp.cheque_bank
                 FROM auctions a
                 JOIN chit_groups g ON g.id = a.group_id
                 JOIN group_tickets gt ON gt.id = a.winning_ticket_id

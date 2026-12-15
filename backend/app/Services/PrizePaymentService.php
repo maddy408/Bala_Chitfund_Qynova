@@ -60,8 +60,8 @@ class PrizePaymentService
         $stmt = Database::connection()->prepare(
             "SELECT p.id, p.auction_id, p.amount, p.payment_mode, p.bank_account_id,
                     ba.bank_name, ba.account_number AS bank_account_number,
-                    p.transaction_reference, p.payment_date,
-                    p.receipt_number, p.verification_notes, p.status, p.created_at
+                    p.transaction_reference, p.cheque_number, p.cheque_date, p.cheque_bank,
+                    p.payment_date, p.receipt_number, p.verification_notes, p.status, p.created_at
              FROM payments p
              LEFT JOIN bank_accounts ba ON ba.id = p.bank_account_id
              WHERE p.auction_id IN ($placeholders) AND p.payment_type = 'prize' AND p.status != 'cancelled'
@@ -187,6 +187,8 @@ class PrizePaymentService
             }
         }
 
+        $cheque = PaymentService::resolveChequeDetails($paymentMode, $data);
+
         $winningTicket = Database::connection()->prepare(
             'SELECT member_id FROM group_tickets WHERE id = :id'
         );
@@ -244,6 +246,9 @@ class PrizePaymentService
                 'payment_mode' => $data['payment_mode'],
                 'bank_account_id' => $bankAccountId,
                 'transaction_reference' => $data['transaction_reference'] ?? null,
+                'cheque_number' => $cheque['cheque_number'],
+                'cheque_date' => $cheque['cheque_date'],
+                'cheque_bank' => $cheque['cheque_bank'],
                 'payment_date' => $data['payment_date'] ?? date('Y-m-d'),
                 'status' => 'completed',
                 'client_uuid' => $data['client_uuid'] ?? null,

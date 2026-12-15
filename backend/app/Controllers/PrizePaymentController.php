@@ -78,12 +78,15 @@ class PrizePaymentController extends Controller
     public function disburse(Request $request): void
     {
         $data = $this->validate($request->body, [
-            'payment_mode' => 'required|in:cash,upi,bank_transfer',
+            'payment_mode' => 'required|in:cash,upi,bank_transfer,cheque',
             'payment_date' => 'required|date',
             'amount' => 'numeric',
         ]);
         $data['bank_account_id'] = $request->body['bank_account_id'] ?? null;
         $data['transaction_reference'] = $request->body['transaction_reference'] ?? null;
+        $data['cheque_number'] = $request->body['cheque_number'] ?? null;
+        $data['cheque_date'] = $request->body['cheque_date'] ?? null;
+        $data['cheque_bank'] = $request->body['cheque_bank'] ?? null;
         $data['verification_notes'] = $request->body['verification_notes'] ?? null;
         $data['client_uuid'] = $request->body['client_uuid'] ?? null;
 
