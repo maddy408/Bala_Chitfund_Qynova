@@ -122,10 +122,8 @@ class ReportService
                 Database::connection()->exec(
                     "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
                 );
-                $where = ["i.status IN ('pending', 'partial', 'overdue')", "g.status != 'cancelled'"];
-                $params = [];
+                [$where, $params] = $this->duesFilterConditions($f);
                 $fullJoinCount = false;
-                if (!empty($f['group_id'])) { $where[] = 'gt.group_id = :group_id'; $params['group_id'] = (int) $f['group_id']; }
                 if ($search !== '') {
                     $where[] = '(m.name LIKE :s1 OR g.name LIKE :s2 OR i.status LIKE :s3)';
                     $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like;
@@ -338,9 +336,7 @@ class ReportService
         Database::connection()->exec(
             "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
         );
-        $where = ["i.status IN ('pending', 'partial', 'overdue')", "g.status != 'cancelled'"];
-        $params = [];
-        if (!empty($f['group_id'])) { $where[] = 'g.id = :group_id'; $params['group_id'] = $f['group_id']; }
+        [$where, $params] = $this->duesFilterConditions($f);
 
         $sql = 'SELECT m.name AS "Member", g.name AS "Group", gt.ticket_number AS "Ticket",
                        i.installment_number AS "Installment #", i.due_date AS "Due Date",
@@ -356,6 +352,29 @@ class ReportService
         $stmt = Database::connection()->prepare($sql);
         $stmt->execute($params);
         return $stmt->fetchAll();
+    }
+
+    private function duesFilterConditions(array $f): array
+    {
+        $where = ["i.status IN ('pending', 'partial', 'overdue')", "g.status != 'cancelled'"];
+        $params = [];
+        if (!empty($f['from_date'])) {
+            $where[] = 'i.due_date >= :from_date';
+            $params['from_date'] = $f['from_date'];
+        }
+        if (!empty($f['to_date'])) {
+            $where[] = 'i.due_date <= :to_date';
+            $params['to_date'] = $f['to_date'];
+        }
+        if (!empty($f['group_id'])) {
+            $where[] = 'gt.group_id = :group_id';
+            $params['group_id'] = (int) $f['group_id'];
+        }
+        if (!empty($f['payment_status']) && in_array($f['payment_status'], ['pending', 'partial', 'overdue'], true)) {
+            $where[] = 'i.status = :payment_status';
+            $params['payment_status'] = $f['payment_status'];
+        }
+        return [$where, $params];
     }
 
     private function auctions(array $f): array

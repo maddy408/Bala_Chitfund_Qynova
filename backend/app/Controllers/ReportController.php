@@ -35,14 +35,7 @@ class ReportController extends Controller
     public function records(Request $request): void
     {
         $type = (string) $request->params['type'];
-        $filters = [
-            'from_date' => $request->input('from_date'),
-            'to_date' => $request->input('to_date'),
-            'group_id' => $request->input('group_id'),
-            'member_id' => $request->input('member_id'),
-            'payment_mode' => $request->input('payment_mode'),
-            'bank_account_id' => $request->input('bank_account_id'),
-        ];
+        $filters = $this->extractFilters($request);
 
         $p = Paginator::fromRequest($request);
         $sortKey = trim((string) $request->input('sort_by', ''));
@@ -81,14 +74,7 @@ class ReportController extends Controller
         }
 
         $type = (string) $request->params['type'];
-        $filters = [
-            'from_date' => $request->input('from_date'),
-            'to_date' => $request->input('to_date'),
-            'group_id' => $request->input('group_id'),
-            'member_id' => $request->input('member_id'),
-            'payment_mode' => $request->input('payment_mode'),
-            'bank_account_id' => $request->input('bank_account_id'),
-        ];
+        $filters = $this->extractFilters($request);
 
         try {
             $rows = $this->service->generate($type, $filters);
@@ -118,6 +104,19 @@ class ReportController extends Controller
 
         fclose($out);
         exit;
+    }
+
+    private function extractFilters(Request $request): array
+    {
+        return [
+            'from_date' => $request->input('from_date'),
+            'to_date' => $request->input('to_date'),
+            'group_id' => $request->input('group_id'),
+            'member_id' => $request->input('member_id'),
+            'payment_mode' => $request->input('payment_mode'),
+            'bank_account_id' => $request->input('bank_account_id'),
+            'payment_status' => $request->input('payment_status'),
+        ];
     }
 
     private static function sanitizeCsvCell(mixed $value): mixed

@@ -13,7 +13,7 @@ import { useLanguage } from '../../context/LanguageContext';
 const REPORT_TYPES = [
   { key: 'collections', filters: ['from_date', 'to_date', 'group_id', 'payment_mode', 'bank_account_id'] },
   { key: 'refunds', filters: ['from_date', 'to_date', 'group_id', 'payment_mode', 'bank_account_id'] },
-  { key: 'dues', filters: ['group_id'] },
+  { key: 'dues', filters: ['from_date', 'to_date', 'group_id', 'payment_status'] },
   { key: 'auctions', filters: ['from_date', 'to_date', 'group_id'] },
   { key: 'dividends', filters: ['from_date', 'to_date', 'group_id'] },
   { key: 'prizes', filters: ['from_date', 'to_date', 'group_id', 'payment_mode', 'bank_account_id'] },
@@ -33,7 +33,7 @@ export default function ReportsSection() {
   const reportParams = usePaginatedParams({
     prefix: 'r_',
     defaultLimit: 10,
-    defaultFilters: { from_date: '', to_date: '', group_id: '', payment_mode: '', bank_account_id: '' },
+    defaultFilters: { from_date: '', to_date: '', group_id: '', payment_mode: '', bank_account_id: '', payment_status: '' },
   });
 
   const [error, setError] = useState('');
@@ -212,6 +212,7 @@ export default function ReportsSection() {
   const showGroup = allowedFilters.includes('group_id');
   const showMode = allowedFilters.includes('payment_mode');
   const showBankAccount = allowedFilters.includes('bank_account_id');
+  const showPaymentStatus = allowedFilters.includes('payment_status');
   const isDownloading = downloadingKey === activeReport;
 
   return (
@@ -323,6 +324,21 @@ export default function ReportsSection() {
                         {acc.bank_name} ({acc.account_number}){Number(acc.is_active) === 0 ? ` — ${t('common.inactive')}` : ''}
                       </option>
                     ))}
+                  </select>
+                </div>
+              )}
+              {showPaymentStatus && (
+                <div className="field report-filter-mode">
+                  <label htmlFor="report-payment-status">{t('reports.paymentStatus')}</label>
+                  <select
+                    id="report-payment-status"
+                    value={filters.payment_status}
+                    onChange={(e) => reportParams.setFilter('payment_status', e.target.value)}
+                  >
+                    <option value="">{t('reports.allStatuses')}</option>
+                    <option value="pending">{t('collections.pending')}</option>
+                    <option value="partial">{t('collections.partial')}</option>
+                    <option value="overdue">{t('collections.overdue')}</option>
                   </select>
                 </div>
               )}
