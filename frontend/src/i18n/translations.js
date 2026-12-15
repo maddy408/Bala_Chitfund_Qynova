@@ -161,6 +161,7 @@ export const translations = {
       reversed: 'Reversed',
       ledgerCount: '{count} transactions',
       viewFullLedger: 'View Full Ledger',
+      viewAll: 'View All',
     },
     members: {
       title: 'Members',
@@ -738,6 +739,7 @@ export const translations = {
       reversed: 'ரத்து செய்யப்பட்டது',
       ledgerCount: '{count} பரிவர்த்தனைகள்',
       viewFullLedger: 'முழு பேரேட்டைப் பார்க்க',
+      viewAll: 'அனைத்தையும் பார்க்க',
     },
     members: {
       title: 'உறுப்பினர்கள்',

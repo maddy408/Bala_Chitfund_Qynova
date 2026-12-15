@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useCompanySettings } from '../context/CompanySettingsContext';
 import { useLanguage } from '../context/LanguageContext';
 import { api, ApiError } from '../services/api';
@@ -9,7 +9,6 @@ import { ChevronRightIcon } from '../components/ActionIcons';
 import CollectionSummarySection from '../components/CollectionSummarySection';
 import {
   BarChartIcon,
-  CalendarIcon,
   GavelIcon,
   GiftIcon,
   GroupsIcon,
@@ -22,6 +21,7 @@ import {
 export default function Dashboard() {
   const { companyName } = useCompanySettings();
   const { t } = useLanguage();
+  const navigate = useNavigate();
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState('');
 
@@ -59,9 +59,11 @@ export default function Dashboard() {
   const distributedAmount = summary.distributed_amount ?? 0;
   const collectedAmount = summary.collected_amount ?? 0;
   const pendingAmount = summary.pending_amount ?? summary.outstanding_dues ?? 0;
+  const upcomingAuctions = (summary.upcoming_auctions || []).slice(0, 3);
+  const recentTransactions = (summary.recent_transactions || []).slice(0, 3);
 
   return (
-    <div>
+    <div className="dashboard-page">
       <div className="page-header">
         <div className="page-header-title">
           <span className="page-header-icon">
@@ -141,22 +143,23 @@ export default function Dashboard() {
         />
       </div>
 
-      <div className="grid-2">
-        <div className={summary.upcoming_auctions.length === 0 ? 'card card-section upcoming-auctions-empty' : 'card card-section'}>
+      <div className="grid-2 dashboard-tables-grid">
+        <div className={upcomingAuctions.length === 0 ? 'card card-section upcoming-auctions-empty' : 'card card-section'}>
           <div className="card-header-bar">
             <div className="card-header-bar-title">
-              <GavelIcon size={18} />
+              <GavelIcon size={17} />
               <h3>{t('dashboard.upcomingAuctions')}</h3>
             </div>
-            <span className="card-header-bar-badge" aria-hidden="true">
-              <CalendarIcon size={15} />
-            </span>
+            <Link to="/auctions" className="card-header-view-all">
+              <span>{t('dashboard.viewAll')}</span>
+              <ChevronRightIcon size={14} />
+            </Link>
           </div>
           <div className="card-section-body">
-            {summary.upcoming_auctions.length === 0 ? (
+            {upcomingAuctions.length === 0 ? (
               <div className="empty-state">{t('dashboard.noAuctions')}</div>
             ) : (
-              <div className="table-wrap">
+              <div className="table-wrap dashboard-table-wrap">
                 <table>
                   <thead>
                     <tr>
@@ -167,8 +170,19 @@ export default function Dashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.upcoming_auctions.map((a, idx) => (
-                      <tr key={a.id}>
+                    {upcomingAuctions.map((a, idx) => (
+                      <tr
+                        key={a.id}
+                        className="clickable-row"
+                        tabIndex={0}
+                        onClick={() => navigate(`/auctions/${a.id}`)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            navigate(`/auctions/${a.id}`);
+                          }
+                        }}
+                      >
                         <td>{idx + 1}</td>
                         <td>{a.group_name} ({a.group_code})</td>
                         <td>{formatDate(a.auction_date)}</td>
@@ -191,15 +205,19 @@ export default function Dashboard() {
         <div className="card card-section">
           <div className="card-header-bar">
             <div className="card-header-bar-title">
-              <RefreshIcon size={18} />
+              <RefreshIcon size={17} />
               <h3>{t('dashboard.recentTransactions')}</h3>
             </div>
+            <Link to="/collections?view=history" className="card-header-view-all">
+              <span>{t('dashboard.viewAll')}</span>
+              <ChevronRightIcon size={14} />
+            </Link>
           </div>
           <div className="card-section-body">
-            {summary.recent_transactions.length === 0 ? (
+            {recentTransactions.length === 0 ? (
               <div className="empty-state">{t('dashboard.noTransactions')}</div>
             ) : (
-              <div className="table-wrap">
+              <div className="table-wrap dashboard-table-wrap">
                 <table>
                   <thead>
                     <tr>
@@ -210,7 +228,7 @@ export default function Dashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.recent_transactions.map((tx, idx) => (
+                    {recentTransactions.map((tx, idx) => (
                       <tr key={tx.id}>
                         <td>{idx + 1}</td>
                         <td>
