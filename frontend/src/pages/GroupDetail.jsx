@@ -59,6 +59,7 @@ export default function GroupDetail() {
   const [allocateError, setAllocateError] = useState('');
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [showEditGroup, setShowEditGroup] = useState(false);
+  const [showGroupInfo, setShowGroupInfo] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete_group'|'cancel_group'|'restore_group'|'delete_ticket', ticket? }
 
   const [expandedTicket, setExpandedTicket] = useState(null);
@@ -456,109 +457,59 @@ export default function GroupDetail() {
       {error && <div className="banner-error">{error}</div>}
       {bannerSuccess && <div className="banner-success">{bannerSuccess}</div>}
 
-      {/* Compact Horizontal Summary */}
-      <div className="card group-summary-card">
-        <div className="group-summary-metrics">
-          <div className="group-summary-item">
-            <span className="group-summary-label">Chit Value</span>
-            <span className="group-summary-value">{formatCurrency(group.chit_value)}</span>
-          </div>
-          <div className="group-summary-item">
-            <span className="group-summary-label">Monthly Installment</span>
-            <span className="group-summary-value">{formatCurrency(group.monthly_installment)}</span>
-          </div>
-          <div className="group-summary-item">
-            <span className="group-summary-label">Duration</span>
-            <span className="group-summary-value">{group.duration_months} months</span>
-          </div>
-          <div className="group-summary-item">
-            <span className="group-summary-label">Tickets Allocated</span>
-            <span className="group-summary-value">
-              {allocatedCount} / {group.ticket_count}
-            </span>
-          </div>
+      {/* 4 Summary Cards */}
+      <div className="group-summary-cards">
+        <div className="card group-summary-card-item">
+          <span className="group-summary-label">Chit Value</span>
+          <span className="group-summary-value">{formatCurrency(group.chit_value)}</span>
         </div>
-
-        <div className="group-summary-meta">
-          <span className="group-meta-item">
-            <span className="group-meta-label">Winner Extra / Month:</span>{' '}
-            <strong>{winnerExtra > 0 ? formatCurrency(winnerExtra) : '₹0.00'}</strong>
+        <div className="card group-summary-card-item">
+          <span className="group-summary-label">Monthly Installment</span>
+          <span className="group-summary-value">{formatCurrency(group.monthly_installment)}</span>
+        </div>
+        <div className="card group-summary-card-item">
+          <span className="group-summary-label">Duration</span>
+          <span className="group-summary-value">{group.duration_months} months</span>
+        </div>
+        <div className="card group-summary-card-item">
+          <span className="group-summary-label">Tickets Allocated</span>
+          <span className="group-summary-value">
+            {allocatedCount} / {group.ticket_count}
           </span>
-          <span className="group-meta-sep" aria-hidden="true">•</span>
-          <span className="group-meta-item">
-            <span className="group-meta-label">Group Status:</span>{' '}
-            <span
-              className={`badge ${
-                group.status === 'cancelled'
-                  ? 'badge-danger'
-                  : group.status === 'completed'
-                    ? 'badge-success'
-                    : ''
-              }`}
-            >
-              {group.status}
-            </span>
-          </span>
-          {group.auction_day_of_month && (
-            <>
-              <span className="group-meta-sep" aria-hidden="true">•</span>
-              <span className="group-meta-item">
-                <span className="group-meta-label">Auction Day:</span>{' '}
-                <strong>Day {group.auction_day_of_month}</strong>
-              </span>
-            </>
-          )}
         </div>
       </div>
 
-      {/* Separate Financial Summary Area */}
+      {/* Compact Financial Row */}
       <div className="group-financial-bar" aria-label="Financial Summary">
-        <span className="group-financial-heading">Financial Summary</span>
-        <div className="group-financial-items">
-          <div className="group-financial-item">
-            <span className="group-financial-label">Monthly Due Total</span>
-            <strong className="group-financial-value">
-              {formatCurrency(group.next_monthly_due_total || 0)}
-            </strong>
-          </div>
-          <div className="group-financial-item">
-            <span className="group-financial-label">Group Outstanding</span>
-            <strong className="group-financial-value group-financial-outstanding">
-              {formatCurrency(group.total_outstanding_amount || 0)}
-            </strong>
-          </div>
+        <div className="group-financial-item">
+          <span className="group-financial-label">Monthly Due Total</span>
+          <strong className="group-financial-value">
+            {formatCurrency(group.next_monthly_due_total || 0)}
+          </strong>
+        </div>
+        <div className="group-financial-item">
+          <span className="group-financial-label">Group Outstanding</span>
+          <strong className="group-financial-value group-financial-outstanding">
+            {formatCurrency(group.total_outstanding_amount || 0)}
+          </strong>
         </div>
       </div>
 
-      {/* Compact Allocate Ticket Section */}
-      {group.status !== 'active' ? (
-        <div className="group-allocate-notice">
-          Tickets cannot be allocated to a {group.status} group.
+      {/* Main Section: Assigned Members & Tickets */}
+      <div className="card group-tickets-card">
+        <div className="group-tickets-header">
+          <h3>Assigned Members &amp; Tickets</h3>
+          <span className="group-tickets-count">
+            {ticketsPagination.total_records} {ticketsPagination.total_records === 1 ? 'ticket' : 'tickets'}
+          </span>
         </div>
-      ) : remainingSlots <= 0 ? (
-        <div className="group-allocate-notice group-allocate-complete">
-          All tickets are allocated.
-        </div>
-      ) : (
-        <div className="card group-allocate-card">
-          <div className="group-allocate-header">
-            <div className="group-allocate-title-row">
-              <h3>Allocate Ticket</h3>
-              <span className="badge">{remainingSlots} remaining</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              onClick={() => setShowAssignModal(true)}
-            >
-              + Add Multiple
-            </button>
-          </div>
-          <form className="group-allocate-form compact-form" onSubmit={handleAllocate}>
+
+        {group.status === 'active' && remainingSlots > 0 && (
+          <form className="group-allocate-inline compact-form" onSubmit={handleAllocate}>
             {allocateError && <div className="banner-error">{allocateError}</div>}
             <div className="group-allocate-row">
               <div className="field group-allocate-member">
-                <label>Member *</label>
+                <label>Quick Allocate Member *</label>
                 <select
                   value={allocateForm.member_id}
                   onChange={(e) => setAllocateForm((f) => ({ ...f, member_id: e.target.value }))}
@@ -590,17 +541,7 @@ export default function GroupDetail() {
               </div>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* Main Focus: Assigned Members & Tickets */}
-      <div className="card group-tickets-card">
-        <div className="group-tickets-header">
-          <h3>Assigned Members &amp; Tickets</h3>
-          <span className="group-tickets-count">
-            {ticketsPagination.total_records} {ticketsPagination.total_records === 1 ? 'ticket' : 'tickets'}
-          </span>
-        </div>
+        )}
 
         <div className="list-toolbar compact-form">
           <div className="field list-toolbar-search">
@@ -762,6 +703,54 @@ export default function GroupDetail() {
           disabled={ticketsLoading}
           compact
         />
+      </div>
+
+      {/* Collapsible Group Information */}
+      <div className="collapsible-section group-info-section">
+        <button
+          type="button"
+          className="collapsible-toggle"
+          aria-expanded={showGroupInfo}
+          onClick={() => setShowGroupInfo((prev) => !prev)}
+        >
+          <span className="collapsible-title">
+            <span className={`collapsible-chevron ${showGroupInfo ? 'open' : ''}`}>
+              ▸
+            </span>
+            Group Information
+          </span>
+        </button>
+
+        {showGroupInfo && (
+          <div className="collapsible-body group-info-body">
+            <div className="group-info-grid">
+              <div className="group-info-item">
+                <span className="group-info-label">Winner Extra / Month</span>
+                <strong className="group-info-value">
+                  {winnerExtra > 0 ? formatCurrency(winnerExtra) : '₹0.00'}
+                </strong>
+              </div>
+              <div className="group-info-item">
+                <span className="group-info-label">Auction Day</span>
+                <strong className="group-info-value">
+                  {group.auction_day_of_month ? `Day ${group.auction_day_of_month}` : '—'}
+                </strong>
+              </div>
+              <div className="group-info-item">
+                <span className="group-info-label">Start Date</span>
+                <strong className="group-info-value">
+                  {group.start_date ? formatDate(group.start_date) : '—'}
+                </strong>
+              </div>
+              {group.notes && (
+                <div className="group-info-item group-info-notes">
+                  <span className="group-info-label">Notes</span>
+                  <span className="group-info-value">{group.notes}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {showAssignModal && group && (
