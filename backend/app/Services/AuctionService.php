@@ -480,12 +480,23 @@ class AuctionService
             throw new InvalidArgumentException('Winning ticket is not eligible (already won a previous auction)');
         }
 
-        $ticketCount = (int) $auction['ticket_count'];
         $allTickets = $this->tickets->forGroup((int) $auction['group_id']);
-        if ($ticketCount <= 0 || empty($allTickets)) {
+        $actualTicketCount = count($allTickets);
+        if ($actualTicketCount <= 0) {
             throw new InvalidArgumentException('Cannot finalize auction: no allocated tickets found in this group');
         }
-        $dividendPerTicket = round($discountAmount / $ticketCount, 2);
+
+        // Split the discount across every ticket ACTUALLY allocated in the group, not
+        // the group's configured ticket_count (which may exceed how many tickets have
+        // been sold/assigned) — dividing by the configured count previously left most
+        // of the discount unaccounted for whenever a group wasn't fully subscribed.
+        // Amounts are computed in integer paise so the per-ticket dividends always sum
+        // to exactly the discount amount; any leftover paisa from rounding is assigned
+        // to the first tickets in ticket-number order.
+        $totalPaise = (int) round($discountAmount * 100);
+        $basePaise = intdiv($totalPaise, $actualTicketCount);
+        $remainderPaise = $totalPaise - ($basePaise * $actualTicketCount);
+        $dividendPerTicket = round($discountAmount / $actualTicketCount, 2);
         $prizeAmount = round((float) $auction['chit_value'] - $discountAmount, 2);
 
         $group = $this->groups->find((int) $auction['group_id']);
@@ -539,8 +550,9 @@ class AuctionService
             // Rule: the discount is split equally across every allocated ticket in
             // the group, including the winner's — a member with multiple tickets
             // receives multiple shares automatically since this loops per ticket.
-            foreach ($allTickets as $ticket) {
-                $this->dividends->createForTicket($pdo, $auctionId, (int) $ticket['id'], $dividendPerTicket);
+            foreach ($allTickets as $index => $ticket) {
+                $ticketPaise = $basePaise + ($index < $remainderPaise ? 1 : 0);
+                $this->dividends->createForTicket($pdo, $auctionId, (int) $ticket['id'], round($ticketPaise / 100, 2));
             }
 
             $pdo->commit();
