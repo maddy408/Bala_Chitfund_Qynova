@@ -12,17 +12,17 @@ export const DEFAULT_WHATSAPP_TEMPLATES = {
   due_reminder: {
     key: 'due_reminder',
     label: 'Monthly Due Reminder',
-    text: 'Dear {member_name},\n\nYour installment #{installment_number} of {amount} for {group_name} (Ticket #{ticket_number}) was due on {due_date}. Kindly make the payment at the earliest.\n\nRegards,\n{company_name}',
+    text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் தவணை #{installment_number} ({amount}) {due_date} அன்று செலுத்த வேண்டியிருந்தது. தயவுசெய்து விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
   },
   overdue_reminder: {
     key: 'overdue_reminder',
     label: 'Overdue Payment Reminder',
-    text: 'Dear {member_name},\n\nYour installment #{installment_number} of {amount} for {group_name} (Ticket #{ticket_number}), due on {due_date}, is now overdue. Please clear this at the earliest to avoid inconvenience.\n\nRegards,\n{company_name}',
+    text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) குழுவிற்கான உங்கள் தவணை #{installment_number} ({amount}), {due_date} அன்று செலுத்த வேண்டியது காலதாமதமாகி உள்ளது. சிரமத்தைத் தவிர்க்க விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
   },
   partial_payment_reminder: {
     key: 'partial_payment_reminder',
     label: 'Partial Payment Outstanding Reminder',
-    text: 'Dear {member_name},\n\nWe have received a part payment towards installment #{installment_number} for {group_name} (Ticket #{ticket_number}). The remaining outstanding amount is {amount}. Kindly clear the balance at the earliest.\n\nRegards,\n{company_name}',
+    text: 'அன்புள்ள {member_name},\n\n{group_name} (டிக்கெட் #{ticket_number}) தவணை #{installment_number}-க்கு பகுதி தொகை பெறப்பட்டது. மீதமுள்ள நிலுவைத் தொகை {amount}. தயவுசெய்து விரைவில் செலுத்தவும்.\n\nநன்றி,\n{company_name}',
   },
 };
 
@@ -150,7 +150,8 @@ export async function buildOfflineReminderPreview({
     maximumFractionDigits: 2,
   })}`;
 
-  const text = renderTemplateText(tpl.text || def.text, {
+  const templateText = tpl?.is_customized ? (tpl.text || def.text) : def.text;
+  const text = renderTemplateText(templateText, {
     company_name: companyName,
     member_name: inst.member_name || 'Member',
     group_name: inst.group_name || '',
