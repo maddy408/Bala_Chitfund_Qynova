@@ -92,6 +92,12 @@ export async function warmOfflineCache() {
       fetchAllPages('/users?sort_by=name&sort_dir=asc&status=all', '/users?'),
       fetchAllPages('/bank-accounts?sort_by=bank_name&sort_dir=asc', '/bank-accounts?'),
       fetchAllPages('/message-logs?sort_by=created_at&sort_dir=desc', '/message-logs?'),
+      fetchAllPages('/reports/collections/records', '/reports/collections/records'),
+      fetchAllPages('/reports/refunds/records', '/reports/refunds/records'),
+      fetchAllPages('/reports/dues/records', '/reports/dues/records'),
+      fetchAllPages('/reports/auctions/records', '/reports/auctions/records'),
+      fetchAllPages('/reports/dividends/records', '/reports/dividends/records'),
+      fetchAllPages('/reports/prizes/records', '/reports/prizes/records'),
     ]);
 
     // Warm full details, tickets, and installment schedules for every group
@@ -139,5 +145,13 @@ if (typeof window !== 'undefined') {
       dataChangedTimer = null;
       warmOfflineCache();
     }, 400);
+  });
+  window.addEventListener('chitfund:outbox-synced', () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (dataChangedTimer) {
+      clearTimeout(dataChangedTimer);
+      dataChangedTimer = null;
+    }
+    warmOfflineCache();
   });
 }

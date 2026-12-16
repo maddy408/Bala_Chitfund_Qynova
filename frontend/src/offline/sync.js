@@ -80,6 +80,31 @@ export async function resolveSyncedInstallmentId(offlineId) {
   return map.installments[String(offlineId)] ?? null;
 }
 
+export function getOfflineIdMapSync() {
+  if (memoryIdMap) return memoryIdMap;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(ID_MAP_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return {
+    members: {},
+    groups: {},
+    tickets: {},
+    installments: {},
+    auctions: {},
+    bids: {},
+    payments: {},
+    users: {},
+  };
+}
+
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {

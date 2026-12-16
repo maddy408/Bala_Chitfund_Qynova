@@ -107,7 +107,11 @@ export default function Auctions() {
       refreshGroups();
     };
     window.addEventListener('chitfund:outbox-synced', onSynced);
-    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+    window.addEventListener('chitfund:outbox-changed', onSynced);
+    return () => {
+      window.removeEventListener('chitfund:outbox-synced', onSynced);
+      window.removeEventListener('chitfund:outbox-changed', onSynced);
+    };
   }, [load, refreshGroups]);
 
   async function executeAuctionAction(reason) {

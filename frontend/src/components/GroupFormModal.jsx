@@ -292,6 +292,7 @@ export default function GroupFormModal({ group = null, onClose, onSaved, onMembe
           ...payload,
           id: `offline-group-${entry.uuid}`,
           group_code: 'PENDING',
+          allocated_tickets: Array.isArray(payload.assignments) ? payload.assignments.length : 0,
           is_offline: true,
           has_pending_sync: true,
         });

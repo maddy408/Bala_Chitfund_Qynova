@@ -3,6 +3,7 @@ import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { queuePayment, isOfflineId } from '../offline/sync';
+import { applyOutboxToDueInstallments, applyOutboxToInstallments, getActiveOutboxEntries } from '../offline/overlay';
 import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
 import ChequeFields, { validateChequeFields } from './ChequeFields';
 import { useLanguage } from '../context/LanguageContext';
@@ -62,17 +63,36 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       setLoadingSchedule(false);
       return undefined;
     }
-    if (isOfflineId(installment.group_ticket_id)) {
-      setLoadingSchedule(false);
-      return undefined;
-    }
     let active = true;
     setLoadingSchedule(true);
+    if (isOfflineId(installment.group_ticket_id)) {
+      getActiveOutboxEntries()
+        .then((activeOutbox) => {
+          if (!active) return;
+          const overlaid = applyOutboxToDueInstallments([], null, null, activeOutbox, {});
+          const ticketRows = (overlaid.items || [])
+            .filter((row) => String(row.group_ticket_id) === String(installment.group_ticket_id))
+            .sort((a, b) => Number(a.installment_number) - Number(b.installment_number));
+          if (ticketRows.length > 0) {
+            setSchedule(ticketRows);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoadingSchedule(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
     api
       .get(`/tickets/${installment.group_ticket_id}/installments`)
-      .then((rows) => {
+      .then(async (rows) => {
         if (!active || !Array.isArray(rows) || rows.length === 0) return;
-        setSchedule(rows);
+        const activeOutbox = await getActiveOutboxEntries();
+        if (!active) return;
+        const overlaid = applyOutboxToInstallments(rows, null, activeOutbox);
+        setSchedule(overlaid.items || rows);
       })
       .catch(() => {
         // Offline or unreachable: keep single installment fallback
@@ -83,7 +103,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
     return () => {
       active = false;
     };
-  }, [installment.group_ticket_id]);
+  }, [installment.group_ticket_id, installment.schedule]);
 
   const allocations = useMemo(() => {
     const list = [];

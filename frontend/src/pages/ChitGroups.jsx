@@ -350,12 +350,17 @@ export default function ChitGroups() {
             load();
             if (wasEdit) {
               setBannerSuccess(`Chit group "${savedGroup.name}" updated.`);
-            } else if (savedGroup && Number(savedGroup.allocated_tickets || 0) > 0) {
-              setBannerSuccess(
-                `Chit group "${savedGroup.name}" (${savedGroup.group_code}) created with ${savedGroup.allocated_tickets} of ${savedGroup.ticket_count} ticket(s) assigned.`
-              );
-            } else if (savedGroup && Number(savedGroup.ticket_count) > 0) {
-              setCreatedGroupPrompt(savedGroup);
+            } else if (savedGroup) {
+              const ticketCount = Number(savedGroup.ticket_count || 0);
+              const allocatedCount = Number(savedGroup.allocated_tickets || 0);
+              if (allocatedCount > 0) {
+                setBannerSuccess(
+                  `Chit group "${savedGroup.name}" (${savedGroup.group_code}) created with ${allocatedCount} of ${ticketCount} ticket(s) assigned.`
+                );
+              }
+              if (ticketCount > 0 && allocatedCount < ticketCount) {
+                setCreatedGroupPrompt(savedGroup);
+              }
             }
           }}
         />

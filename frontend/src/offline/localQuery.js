@@ -552,8 +552,11 @@ export async function resolveOfflineGet(path) {
   // 5. /auctions, /auctions/{id}, /auctions/{id}/bids, /auctions/{id}/dividends
   if (pathname === '/auctions') {
     const rows = await cacheGetAllByPrefix('/auctions?');
-    if (rows.length === 0) return null;
-    const { items, cachedAt } = collectCachedItems(rows);
+    const detailRows = (await cacheGetAllByPrefix('/auctions/'))
+      .filter((r) => /^\/auctions\/\d+$/.test(r.key) && r.data && r.data.id !== undefined)
+      .map((r) => ({ ...r, data: [r.data] }));
+    if (rows.length === 0 && detailRows.length === 0) return null;
+    const { items, cachedAt } = collectCachedItems([...rows, ...detailRows]);
     const groupId = params.get('group_id') || '';
     const status = params.get('status') || '';
     const aType = params.get('auction_type') || '';
@@ -572,10 +575,29 @@ export async function resolveOfflineGet(path) {
   if (auctionMatch) {
     const targetId = auctionMatch[1];
     const direct = await cacheGetEntry(`/auctions/${targetId}`);
-    if (direct !== null) return direct;
     const rows = await cacheGetAllByPrefix('/auctions?');
-    const { items, cachedAt } = collectCachedItems(rows);
-    const found = items.find((a) => String(a.id) === targetId);
+    const { items, cachedAt: listCachedAt } = collectCachedItems(rows);
+    const listMatch = items.find((a) => String(a.id) === targetId);
+    if (direct !== null) {
+      if (listMatch && listCachedAt && (!direct.cachedAt || listCachedAt > direct.cachedAt)) {
+        return {
+          data: {
+            ...direct.data,
+            status: listMatch.status ?? direct.data.status,
+            winning_ticket_id: listMatch.winning_ticket_id ?? direct.data.winning_ticket_id,
+            winning_ticket_number: listMatch.winning_ticket_number ?? direct.data.winning_ticket_number,
+            winning_member_name: listMatch.winning_member_name ?? direct.data.winning_member_name,
+            discount_amount: listMatch.discount_amount ?? direct.data.discount_amount,
+            dividend_per_ticket: listMatch.dividend_per_ticket ?? direct.data.dividend_per_ticket,
+            prize_amount: listMatch.prize_amount ?? direct.data.prize_amount,
+            finalized_at: listMatch.finalized_at ?? direct.data.finalized_at,
+          },
+          cachedAt: listCachedAt,
+        };
+      }
+      return direct;
+    }
+    const found = listMatch;
     if (!found) return null;
     if (!found.eligible_tickets && found.group_id) {
       const tRows = await cacheGetAllByPrefix(`/groups/${found.group_id}/tickets`);
@@ -585,10 +607,10 @@ export async function resolveOfflineGet(path) {
           ...found,
           eligible_tickets: tItems.filter((t) => t.status === 'active'),
         },
-        cachedAt,
+        cachedAt: listCachedAt,
       };
     }
-    return { data: found, cachedAt };
+    return { data: found, cachedAt: listCachedAt };
   }
 
   const auctionSubMatch = pathname.match(/^\/auctions\/(\d+)\/(bids|dividends)$/);

@@ -247,7 +247,11 @@ export default function AuctionDetail() {
       loadBids();
     };
     window.addEventListener('chitfund:outbox-synced', onSynced);
-    return () => window.removeEventListener('chitfund:outbox-synced', onSynced);
+    window.addEventListener('chitfund:outbox-changed', onSynced);
+    return () => {
+      window.removeEventListener('chitfund:outbox-synced', onSynced);
+      window.removeEventListener('chitfund:outbox-changed', onSynced);
+    };
   }, [loadAuction, loadBids]);
   useEffect(() => {
     loadBids();
@@ -414,6 +418,11 @@ export default function AuctionDetail() {
     const prizeAmt = Math.max(0, chitVal - discountAmt);
     const divPerTicket = Math.round((discountAmt / ticketCount) * 100) / 100;
     const finMeta = {
+      group_id: auction?.group_id ?? null,
+      group_name: auction?.group_name || '',
+      group_code: auction?.group_code || '',
+      installment_number: auction?.installment_number ?? null,
+      auction_date: auction?.auction_date ?? null,
       winning_ticket_id: targetTicketId ?? null,
       winning_ticket_number: winningBid?.ticket_number ?? ticketObj?.ticket_number ?? null,
       winning_member_id: winningBid?.member_id ?? ticketObj?.member_id ?? null,

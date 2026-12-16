@@ -1,5 +1,16 @@
+import { getOfflineIdMapSync } from './sync.js';
+
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+function resolveAuctionId(rawId, idMap) {
+  const s = String(rawId || '');
+  if (!s) return '';
+  if (idMap?.auctions && idMap.auctions[s] != null) {
+    return String(idMap.auctions[s]);
+  }
+  return s;
 }
 
 // ---------------- CHIT GROUPS & TICKETS ----------------
@@ -275,7 +286,7 @@ function mergeInterestedMembers(baseList, addedList, removedSet) {
   return out.sort((a, b) => Number(a.ticket_number || 0) - Number(b.ticket_number || 0));
 }
 
-function buildAuctionOutboxState(entries) {
+function buildAuctionOutboxState(entries, idMap = getOfflineIdMapSync()) {
   const deletedIds = new Set();
   const updates = new Map();
   const cancelledIds = new Set();
@@ -290,16 +301,19 @@ function buildAuctionOutboxState(entries) {
     if (entry.kind === 'auction') {
       createEntries.push(entry);
     } else if (entry.kind === 'auction_update') {
-      const aid = String(entry.meta?.auction_id || '');
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
       if (aid) updates.set(aid, entry.body || {});
     } else if (entry.kind === 'auction_cancel') {
-      const aid = String(entry.meta?.auction_id || '');
-      if (aid) cancelledIds.add(aid);
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
+      if (aid) {
+        cancelledIds.add(aid);
+        finalizedByAuction.delete(aid);
+      }
     } else if (entry.kind === 'auction_delete') {
-      const aid = String(entry.meta?.auction_id || '');
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
       if (aid) deletedIds.add(aid);
     } else if (entry.kind === 'auction_bid') {
-      const aid = String(entry.meta?.auction_id || '');
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
       if (aid) {
         if (!bidsByAuction.has(aid)) bidsByAuction.set(aid, []);
         bidsByAuction.get(aid).push({
@@ -321,10 +335,16 @@ function buildAuctionOutboxState(entries) {
       const bidId = String(entry.meta?.bid_id || '');
       if (bidId) deletedBidIds.add(bidId);
     } else if (entry.kind === 'auction_finalize') {
-      const aid = String(entry.meta?.auction_id || '');
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
       if (aid) {
+        cancelledIds.delete(aid);
         finalizedByAuction.set(aid, {
           status: 'completed',
+          group_id: entry.meta?.group_id ?? null,
+          group_name: entry.meta?.group_name || '',
+          group_code: entry.meta?.group_code || '',
+          installment_number: entry.meta?.installment_number ?? null,
+          auction_date: entry.meta?.auction_date ?? null,
           winning_bid_id: entry.body?.winning_bid_id ?? null,
           winning_ticket_id: entry.meta?.winning_ticket_id ?? entry.body?.winning_ticket_id ?? null,
           winning_ticket_number: entry.meta?.winning_ticket_number ?? null,
@@ -345,7 +365,7 @@ function buildAuctionOutboxState(entries) {
         });
       }
     } else if (entry.kind === 'auction_interested_add') {
-      const aid = String(entry.meta?.auction_id || '');
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
       if (aid) {
         if (!interestedAddsByAuction.has(aid)) interestedAddsByAuction.set(aid, []);
         for (const it of entry.meta?.items || []) {
@@ -353,7 +373,7 @@ function buildAuctionOutboxState(entries) {
         }
       }
     } else if (entry.kind === 'auction_interested_remove') {
-      const aid = String(entry.meta?.auction_id || '');
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
       const tid = String(entry.meta?.group_ticket_id || '');
       if (aid && tid) {
         if (!interestedRemovesByAuction.has(aid)) interestedRemovesByAuction.set(aid, new Set());
@@ -419,20 +439,22 @@ function buildProvisionalAuction(entry, state) {
 
 export function applyOutboxToAuction(auction, entries) {
   if (!auction) return null;
-  const state = buildAuctionOutboxState(entries);
+  const idMap = getOfflineIdMapSync();
+  const state = buildAuctionOutboxState(entries, idMap);
   const id = String(auction.id);
   if (state.deletedIds.has(id)) return null;
   const upd = state.updates.get(id);
   const fin = state.finalizedByAuction.get(id);
-  const status = fin ? 'completed' : state.cancelledIds.has(id) ? 'cancelled' : auction.status;
+  const status = state.cancelledIds.has(id) ? 'cancelled' : fin ? 'completed' : auction.status;
 
   const extraDisbs = [];
   const reversedPaymentIds = new Set();
   for (const e of entries || []) {
-    if (e.kind === 'prize_disburse' && String(e.meta?.auction_id || '') === id) {
+    if (e.kind === 'prize_disburse' && resolveAuctionId(e.meta?.auction_id, idMap) === id) {
       extraDisbs.push({
         id: `offline-disb-${e.uuid}`,
         is_offline: true,
+        client_uuid: e.body?.client_uuid || null,
         receipt_number: `PENDING-${String(e.uuid).slice(0, 8).toUpperCase()}`,
         amount: Number(e.body?.amount || 0),
         payment_mode: e.body?.payment_mode || 'bank_transfer',
@@ -452,10 +474,16 @@ export function applyOutboxToAuction(auction, entries) {
     }
   }
 
+  const seenBidIds = new Set();
   const overlaidBids = [
     ...((auction.bids || []).filter((b) => !state.deletedBidIds.has(String(b.id)))),
     ...((state.bidsByAuction.get(id) || []).filter((b) => !state.deletedBidIds.has(String(b.id)))),
-  ];
+  ].filter((b) => {
+    const key = String(b.id);
+    if (seenBidIds.has(key)) return false;
+    seenBidIds.add(key);
+    return true;
+  });
 
   const base = {
     ...auction,
@@ -471,11 +499,16 @@ export function applyOutboxToAuction(auction, entries) {
   };
 
   if (status === 'completed') {
-    const existingPayments = (base.prize_payments || []).filter((p) => !reversedPaymentIds.has(String(p.id)));
-    const reversedSum = (base.prize_payments || [])
+    const basePayments = base.prize_payments || [];
+    const existingPayments = basePayments.filter((p) => !reversedPaymentIds.has(String(p.id)));
+    const existingClientUuids = new Set(existingPayments.map((p) => p.client_uuid).filter(Boolean));
+    const filteredExtraDisbs = extraDisbs.filter(
+      (d) => !reversedPaymentIds.has(String(d.id)) && (!d.client_uuid || !existingClientUuids.has(d.client_uuid))
+    );
+    const reversedSum = basePayments
       .filter((p) => reversedPaymentIds.has(String(p.id)))
       .reduce((s, p) => s + Number(p.amount || 0), 0);
-    const extraSum = extraDisbs.reduce((s, p) => s + Number(p.amount || 0), 0);
+    const extraSum = filteredExtraDisbs.reduce((s, d) => s + Number(d.amount || 0), 0);
     const prizeAmt = Number(base.prize_amount || 0);
     const paid = Math.max(0, round2(Number(base.paid_amount || 0) - reversedSum + extraSum));
     const remaining = Math.max(0, round2(prizeAmt - paid));
@@ -485,7 +518,7 @@ export function applyOutboxToAuction(auction, entries) {
     base.remaining_balance = remaining;
     base.workflow_status = wf;
     base.payment_status_label = label;
-    base.prize_payments = [...existingPayments, ...extraDisbs];
+    base.prize_payments = [...existingPayments, ...filteredExtraDisbs];
   }
 
   return {
@@ -501,7 +534,7 @@ export function getOfflineAuction(auctionId, entries) {
   if (state.deletedIds.has(String(auctionId))) return null;
   const entry = state.createEntries.find((e) => `offline-auction-${e.uuid}` === String(auctionId));
   if (!entry) return null;
-  return buildProvisionalAuction(entry, state);
+  return applyOutboxToAuction(buildProvisionalAuction(entry, state), entries);
 }
 
 export function applyOutboxToAuctions(items, pagination, entries, filters = {}, search = '') {
@@ -586,6 +619,7 @@ export function applyOutboxToAuctionBids(items, pagination, auctionId, entries) 
 
 export function applyOutboxToPrizePayments(items, pagination, entries, filters = {}, search = '') {
   if (!entries || entries.length === 0) return { items, pagination };
+  const idMap = getOfflineIdMapSync();
   const approvedSet = new Set();
   const revokedSet = new Set();
   const disbursementsByAuction = new Map();
@@ -593,18 +627,25 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
 
   for (const entry of entries) {
     if (entry.kind === 'prize_approve') {
-      approvedSet.add(String(entry.meta?.auction_id || ''));
-      revokedSet.delete(String(entry.meta?.auction_id || ''));
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
+      if (aid) {
+        approvedSet.add(aid);
+        revokedSet.delete(aid);
+      }
     } else if (entry.kind === 'prize_revoke') {
-      revokedSet.add(String(entry.meta?.auction_id || ''));
-      approvedSet.delete(String(entry.meta?.auction_id || ''));
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
+      if (aid) {
+        revokedSet.add(aid);
+        approvedSet.delete(aid);
+      }
     } else if (entry.kind === 'prize_disburse') {
-      const aid = String(entry.meta?.auction_id || '');
+      const aid = resolveAuctionId(entry.meta?.auction_id, idMap);
       if (aid) {
         if (!disbursementsByAuction.has(aid)) disbursementsByAuction.set(aid, []);
         disbursementsByAuction.get(aid).push({
           id: `offline-disb-${entry.uuid}`,
           is_offline: true,
+          client_uuid: entry.body?.client_uuid || null,
           receipt_number: `PENDING-${String(entry.uuid).slice(0, 8).toUpperCase()}`,
           amount: Number(entry.body?.amount || 0),
           payment_mode: entry.body?.payment_mode || 'bank_transfer',
@@ -625,7 +666,7 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
     }
   }
 
-  const auctionState = buildAuctionOutboxState(entries);
+  const auctionState = buildAuctionOutboxState(entries, idMap);
   const provisionalRows = [];
   for (const [aid, fin] of auctionState.finalizedByAuction.entries()) {
     const existsInBase = (items || []).some((r) => String(r.id) === aid);
@@ -634,11 +675,12 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
       const baseAuction = offAuction || { id: aid, group_id: null, group_name: 'Group', group_code: '' };
       provisionalRows.push({
         id: aid,
-        is_offline: true,
-        group_id: baseAuction.group_id,
-        group_name: baseAuction.group_name,
-        group_code: baseAuction.group_code,
-        installment_number: baseAuction.installment_number || 1,
+        is_offline: Boolean(offAuction) || String(aid).startsWith('offline-'),
+        group_id: fin.group_id ?? baseAuction.group_id,
+        group_name: fin.group_name || baseAuction.group_name,
+        group_code: fin.group_code || baseAuction.group_code,
+        installment_number: fin.installment_number ?? baseAuction.installment_number ?? 1,
+        auction_date: fin.auction_date || baseAuction.auction_date || '',
         winning_member_id: fin.winning_member_id,
         winning_member_name: fin.winning_member_name,
         winning_member_phone: fin.winning_member_phone,
@@ -660,16 +702,12 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
 
   const transformRow = (row) => {
     const aid = String(row.id);
-    let wf = row.workflow_status === 'pending_approval' ? 'approved_pending_disbursement' : row.workflow_status;
-    if (approvedSet.has(aid) && wf === 'pending_approval') {
-      wf = 'approved_pending_disbursement';
-    }
-    if (revokedSet.has(aid)) {
-      wf = 'approved_pending_disbursement';
-    }
     const basePayments = row.payments || row.disbursements || [];
     const existingDisbs = basePayments.filter((d) => !reversedPaymentIds.has(String(d.id)));
-    const extraDisbs = disbursementsByAuction.get(aid) || [];
+    const existingClientUuids = new Set(existingDisbs.map((d) => d.client_uuid).filter(Boolean));
+    const extraDisbs = (disbursementsByAuction.get(aid) || []).filter(
+      (d) => !reversedPaymentIds.has(String(d.id)) && (!d.client_uuid || !existingClientUuids.has(d.client_uuid))
+    );
     const reversedExistingSum = basePayments
       .filter((d) => reversedPaymentIds.has(String(d.id)))
       .reduce((s, d) => s + Number(d.amount || 0), 0);
@@ -677,14 +715,13 @@ export function applyOutboxToPrizePayments(items, pagination, entries, filters =
     const computedPrize = Number(row.computed_prize ?? row.prize_amount ?? 0);
     const paid = Math.max(0, round2(Number(row.paid_amount || 0) - reversedExistingSum + extraSum));
     const remaining = Math.max(0, round2(computedPrize - paid));
-    if (extraSum > 0 || reversedExistingSum > 0) {
-      if (paid <= 0) {
-        wf = 'approved_pending_disbursement';
-      } else if (remaining <= 0) {
-        wf = 'disbursed';
-      } else {
-        wf = 'partially_paid';
-      }
+    let wf;
+    if (paid > 0 && remaining <= 0) {
+      wf = 'disbursed';
+    } else if (paid > 0 && remaining > 0) {
+      wf = 'partially_paid';
+    } else {
+      wf = 'approved_pending_disbursement';
     }
     const paymentStatusLabel = wf === 'disbursed' ? 'Fully Paid' : wf === 'partially_paid' ? 'Partially Paid' : 'Unpaid';
     const changed = approvedSet.has(aid) || revokedSet.has(aid) || extraDisbs.length > 0 || reversedExistingSum > 0;
