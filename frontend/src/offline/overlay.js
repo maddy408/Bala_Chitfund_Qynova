@@ -105,10 +105,71 @@ function matchesPaymentFilters(p, filters = {}, search = '') {
   return true;
 }
 
-export function applyOutboxToInstallments(items, summary, entries) {
+function buildAuctionPeriodAdjustments(entries) {
+  const periodBaseByKey = new Map();
+  const winnerExtras = [];
+  const reversedExtras = [];
+  const today = new Date().toISOString().slice(0, 10);
+
+  for (const entry of entries || []) {
+    if (entry.kind === 'auction_finalize') {
+      const m = entry.meta || {};
+      const gid = m.group_id;
+      const instNum = Number(m.installment_number);
+      if (gid == null || !Number.isFinite(instNum) || instNum <= 0) continue;
+
+      let collectionPerTicket = m.collection_per_ticket != null ? Number(m.collection_per_ticket) : null;
+      if (collectionPerTicket == null || !Number.isFinite(collectionPerTicket)) {
+        const discount = Number(m.discount_amount || 0);
+        const prize = m.prize_amount != null
+          ? Number(m.prize_amount)
+          : Math.max(0, Number(m.chit_value || 0) - discount);
+        let ticketCount = Number(m.ticket_count || 0);
+        if (ticketCount <= 0 && Number(m.dividend_per_ticket || 0) > 0 && discount > 0) {
+          ticketCount = Math.round(discount / Number(m.dividend_per_ticket));
+        }
+        if (ticketCount > 0) {
+          collectionPerTicket = round2(prize / ticketCount);
+        }
+      }
+      if (collectionPerTicket != null && Number.isFinite(collectionPerTicket)) {
+        periodBaseByKey.set(`${gid}:${instNum}`, round2(collectionPerTicket));
+      }
+
+      const extra = round2(Number(m.winner_extra_monthly_amount || 0));
+      if (extra > 0 && m.winning_ticket_id != null) {
+        winnerExtras.push({
+          ticketId: String(m.winning_ticket_id),
+          afterInstNum: instNum,
+          extra,
+          completedOn: (entry.created_at || '').slice(0, 10) || today,
+        });
+      }
+    } else if (entry.kind === 'auction_cancel') {
+      const m = entry.meta || {};
+      if (m.previous_status === 'completed' && m.group_id != null && m.installment_number != null) {
+        const instNum = Number(m.installment_number);
+        if (m.monthly_installment != null && Number.isFinite(Number(m.monthly_installment))) {
+          periodBaseByKey.set(`${m.group_id}:${instNum}`, round2(Number(m.monthly_installment)));
+        }
+        if (m.winning_ticket_id != null && Number(m.winner_extra_monthly_amount || 0) > 0) {
+          reversedExtras.push({
+            ticketId: String(m.winning_ticket_id),
+            afterInstNum: instNum,
+          });
+        }
+      }
+    }
+  }
+
+  return { periodBaseByKey, winnerExtras, reversedExtras };
+}
+
+export function applyOutboxToInstallments(items, summary, entries, options = {}) {
   if (!entries || entries.length === 0) {
     return { items, summary };
   }
+  const { periodBaseByKey, winnerExtras, reversedExtras } = buildAuctionPeriodAdjustments(entries);
   const deltaByInst = new Map();
   for (const entry of entries) {
     if (entry.kind === 'payment_reverse' || entry.kind === 'payment_delete') {
@@ -132,18 +193,66 @@ export function applyOutboxToInstallments(items, summary, entries) {
   }
 
   let totalNetDelta = 0;
+  let totalDueDelta = 0;
   let paidCountDelta = 0;
   const today = new Date().toISOString().slice(0, 10);
 
   const nextItems = (items || []).map((inst) => {
-    const delta = deltaByInst.get(String(inst.id)) || 0;
-    if (delta === 0) return inst;
     const oldPaid = Number(inst.paid_amount || 0);
-    const due = Number(inst.due_amount || 0);
+    const oldDue = Number(inst.due_amount || 0);
+    let due = oldDue;
+    let winnerExtra = Number(inst.winner_extra_amount || 0);
+    let auctionTouched = false;
+
+    const gid = inst.group_id ?? options.groupId;
+    const instNum = Number(inst.installment_number);
+    if (gid != null && Number.isFinite(instNum)) {
+      const baseOverride = periodBaseByKey.get(`${gid}:${instNum}`);
+      if (baseOverride !== undefined) {
+        const candidateDue = round2(baseOverride + winnerExtra);
+        if (oldPaid <= candidateDue) {
+          due = candidateDue;
+          auctionTouched = true;
+        }
+      }
+    }
+
+    for (const we of winnerExtras) {
+      if (
+        String(inst.group_ticket_id) === we.ticketId &&
+        instNum > we.afterInstNum &&
+        (!inst.due_date || inst.due_date > we.completedOn) &&
+        inst.status !== 'paid' &&
+        oldPaid < due &&
+        winnerExtra === 0
+      ) {
+        due = round2(due + we.extra);
+        winnerExtra = we.extra;
+        auctionTouched = true;
+      }
+    }
+
+    for (const re of reversedExtras) {
+      if (
+        String(inst.group_ticket_id) === re.ticketId &&
+        instNum > re.afterInstNum &&
+        winnerExtra > 0 &&
+        oldPaid <= round2(due - winnerExtra)
+      ) {
+        due = round2(due - winnerExtra);
+        winnerExtra = 0;
+        auctionTouched = true;
+      }
+    }
+
+    const delta = deltaByInst.get(String(inst.id)) || 0;
+    if (delta === 0 && !auctionTouched) return inst;
+
     const newPaid = Math.max(0, round2(oldPaid + delta));
     totalNetDelta = round2(totalNetDelta + (newPaid - oldPaid));
+    totalDueDelta = round2(totalDueDelta + (due - oldDue));
 
-    const wasPaid = inst.status === 'paid' || oldPaid >= due;
+    const wasPaid = inst.status === 'paid' || oldPaid >= oldDue;
     let nextStatus;
     if (newPaid >= due) {
       nextStatus = 'paid';
@@ -158,17 +267,23 @@ export function applyOutboxToInstallments(items, summary, entries) {
 
     return {
       ...inst,
+      due_amount: due,
+      winner_extra_amount: winnerExtra,
       paid_amount: newPaid,
       status: nextStatus,
+      is_paid: isNowPaid,
       has_pending_sync: true,
     };
   });
 
+  const nextTotalDue = summary ? Math.max(0, round2(Number(summary.total_due || 0) + totalDueDelta)) : 0;
+  const nextCollected = summary ? Math.max(0, round2(Number(summary.collected || 0) + totalNetDelta)) : 0;
   const nextSummary = summary
     ? {
       ...summary,
-      collected: Math.max(0, round2(Number(summary.collected || 0) + totalNetDelta)),
-      balance: Math.max(0, round2(Number(summary.total_due || 0) - Math.max(0, round2(Number(summary.collected || 0) + totalNetDelta)))),
+      total_due: nextTotalDue,
+      collected: nextCollected,
+      balance: Math.max(0, round2(nextTotalDue - nextCollected)),
       paid_count: Math.max(0, Number(summary.paid_count || 0) + paidCountDelta),
     }
     : summary;
@@ -460,7 +575,6 @@ export function applyOutboxToMemberLedger(data, memberId, entries, filters = {},
   );
 
   const deltaByTicket = new Map();
-  const deltaByInst = new Map();
   for (const entry of memberPaymentEntries) {
     const tid = entry.meta?.group_ticket_id;
     const amt = Number(entry.body?.amount || 0);
@@ -469,38 +583,38 @@ export function applyOutboxToMemberLedger(data, memberId, entries, filters = {},
       const key = String(tid);
       deltaByTicket.set(key, round2((deltaByTicket.get(key) || 0) + delta));
     }
-    const instId = entryInstallmentId(entry);
-    if (instId) {
-      const iKey = String(instId);
-      deltaByInst.set(iKey, round2((deltaByInst.get(iKey) || 0) + delta));
-    }
   }
 
   const combinedTickets = [...offlineTickets, ...(baseData.tickets || [])].map((t) => {
     const delta = deltaByTicket.get(String(t.id)) || 0;
-    const nextInsts = Array.isArray(t.installments)
-      ? t.installments.map((inst) => {
-        const iDelta = deltaByInst.get(String(inst.id)) || 0;
-        if (iDelta === 0) return inst;
-        const paid = Math.max(0, round2(Number(inst.paid_amount || 0) + iDelta));
-        const due = Number(inst.due_amount || 0);
-        return {
-          ...inst,
-          paid_amount: paid,
-          status: paid >= due ? 'paid' : paid > 0 ? 'partial' : 'pending',
-          has_pending_sync: true,
-        };
-      })
-      : t.installments;
+    const overlaidInsts = Array.isArray(t.installments)
+      ? applyOutboxToInstallments(t.installments, null, entries, { groupId: t.group_id }).items
+      : null;
 
-    if (delta === 0 && !nextInsts) return t;
+    if (delta === 0 && !overlaidInsts) return t;
+    const dueDelta = overlaidInsts
+      ? round2(
+        overlaidInsts.reduce((s, inst, idx) => s + (Number(inst.due_amount || 0) - Number(t.installments[idx]?.due_amount || 0)), 0)
+      )
+      : 0;
+    const newTotalDue = Math.max(0, round2(Number(t.total_due || 0) + dueDelta));
     const newPaid = Math.max(0, round2(Number(t.total_paid || 0) + delta));
-    const newBal = Math.max(0, round2(Number(t.total_due || 0) - newPaid));
+    const newBal = Math.max(0, round2(newTotalDue - newPaid));
+    const nextUnpaid = overlaidInsts
+      ? overlaidInsts.find((i) => Number(i.due_amount || 0) - Number(i.paid_amount || 0) > 0.009)
+      : null;
+    const nextMonthlyPayable = nextUnpaid
+      ? Number(nextUnpaid.due_amount)
+      : overlaidInsts && overlaidInsts.length > 0
+        ? Number(overlaidInsts[overlaidInsts.length - 1].due_amount)
+        : t.current_monthly_payable;
     return {
       ...t,
+      total_due: newTotalDue,
       total_paid: newPaid,
       balance_due: newBal,
-      ...(nextInsts ? { installments: nextInsts } : {}),
+      ...(nextMonthlyPayable !== undefined ? { current_monthly_payable: nextMonthlyPayable } : {}),
+      ...(overlaidInsts ? { installments: overlaidInsts } : {}),
     };
   });
 

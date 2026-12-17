@@ -381,10 +381,10 @@ export default function MemberLedger() {
               <tbody>
                 {tickets.map((t) => {
                   const extra = Number(t.winner_extra_monthly_amount || 0);
-                  const payable = Number(t.current_monthly_payable ?? t.monthly_installment);
                   const firstUnpaid = Array.isArray(t.installments)
                     ? t.installments.find((i) => Number(i.due_amount) - Number(i.paid_amount) > 0.009)
                     : null;
+                  const payable = Number(firstUnpaid?.due_amount ?? t.current_monthly_payable ?? t.monthly_installment);
                   return (
                     <tr key={t.id}>
                       <td>{t.group_name} ({t.group_code})</td>

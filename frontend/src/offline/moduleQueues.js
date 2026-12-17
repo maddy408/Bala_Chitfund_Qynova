@@ -281,7 +281,15 @@ export async function saveAuctionOfflineEdit(auction, body, notifyFn = null) {
         method: 'PUT',
         endpoint: `/auctions/${aid}`,
         body: { ...body },
-        meta: { auction_id: aid, group_id: auction.group_id },
+        meta: {
+        auction_id: aid,
+        group_id: auction.group_id,
+        installment_number: auction.installment_number ?? null,
+        monthly_installment: auction.monthly_installment ?? null,
+        previous_status: auction.status ?? null,
+        winning_ticket_id: auction.winning_ticket_id ?? null,
+        winner_extra_monthly_amount: auction.winner_extra_monthly_amount ?? 0,
+      },
       })
     );
   }
@@ -297,7 +305,15 @@ export async function queueAuctionCancel(auction, reason = '', notifyFn = null) 
       method: 'POST',
       endpoint: `/auctions/${aid}/cancel`,
       body: { reason },
-      meta: { auction_id: aid, group_id: auction.group_id },
+      meta: {
+        auction_id: aid,
+        group_id: auction.group_id,
+        installment_number: auction.installment_number ?? null,
+        monthly_installment: auction.monthly_installment ?? null,
+        previous_status: auction.status ?? null,
+        winning_ticket_id: auction.winning_ticket_id ?? null,
+        winner_extra_monthly_amount: auction.winner_extra_monthly_amount ?? 0,
+      },
     })
   );
   if (notifyFn) await notifyFn();
@@ -333,7 +349,15 @@ export async function queueAuctionDelete(auction, reason = '', notifyFn = null) 
       method: 'DELETE',
       endpoint: `/auctions/${aid}`,
       body: { reason },
-      meta: { auction_id: aid, group_id: auction.group_id },
+      meta: {
+        auction_id: aid,
+        group_id: auction.group_id,
+        installment_number: auction.installment_number ?? null,
+        monthly_installment: auction.monthly_installment ?? null,
+        previous_status: auction.status ?? null,
+        winning_ticket_id: auction.winning_ticket_id ?? null,
+        winner_extra_monthly_amount: auction.winner_extra_monthly_amount ?? 0,
+      },
     })
   );
   if (notifyFn) await notifyFn();

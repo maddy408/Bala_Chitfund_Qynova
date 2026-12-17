@@ -171,7 +171,7 @@ export default function GroupDetail() {
         });
       }
       const activeOutbox = await getActiveOutboxEntries();
-      const overlaid = applyOutboxToInstallments(allInsts, null, activeOutbox);
+      const overlaid = applyOutboxToInstallments(allInsts, null, activeOutbox, { groupId: id });
       const totalPages = Math.max(1, Math.ceil(overlaid.items.length / limitNum));
       const start = (pageNum - 1) * limitNum;
       setInstState({
@@ -186,7 +186,7 @@ export default function GroupDetail() {
       .get(`/groups/${id}/installments?group_ticket_id=${ticketId}&page=${pageNum}&limit=${limitNum}`)
       .then(async (data) => {
         const activeOutbox = await getActiveOutboxEntries();
-        const overlaid = applyOutboxToInstallments(data.items || [], null, activeOutbox);
+        const overlaid = applyOutboxToInstallments(data.items || [], null, activeOutbox, { groupId: id });
         setInstState({
           items: overlaid.items || [],
           pagination: data.pagination || { page: pageNum, limit: limitNum, total_records: 0, total_pages: 0 },

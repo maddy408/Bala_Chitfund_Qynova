@@ -524,4 +524,115 @@ class InstallmentRepository
         ]);
         return $stmt->rowCount();
     }
+
+    /**
+     * Sets the base due amount for all installments in a group for a specific
+     * installment number (e.g. (chit_value - discount_amount) / ticket_count on
+     * auction finalization, or restoring monthly_installment on cancellation),
+     * preserving any winner_extra_amount and skipping already-overpaid rows.
+     */
+    public function setInstallmentPeriodBaseDue(
+        PDO $pdo,
+        int $groupId,
+        int $installmentNumber,
+        float $basePerTicketAmount
+    ): int {
+        $stmt = $pdo->prepare(
+            'SELECT i.id, i.paid_amount, i.due_date, i.winner_extra_amount
+             FROM installments i
+             JOIN group_tickets gt ON gt.id = i.group_ticket_id
+             WHERE gt.group_id = :group_id
+               AND i.installment_number = :installment_number'
+        );
+        $stmt->execute([
+            'group_id' => $groupId,
+            'installment_number' => $installmentNumber,
+        ]);
+        $rows = $stmt->fetchAll();
+        if (empty($rows)) {
+            return 0;
+        }
+
+        $today = date('Y-m-d');
+        $updateStmt = $pdo->prepare(
+            'UPDATE installments
+             SET due_amount = :due_amount,
+                 status = :status,
+                 updated_at = NOW()
+             WHERE id = :id'
+        );
+
+        $updated = 0;
+        foreach ($rows as $row) {
+            $newDue = round($basePerTicketAmount + (float) ($row['winner_extra_amount'] ?? 0), 2);
+            $paid = round((float) $row['paid_amount'], 2);
+
+            if ($paid > $newDue) {
+                continue;
+            }
+
+            if ($paid >= $newDue) {
+                $status = 'paid';
+            } elseif ($paid > 0) {
+                $status = 'partial';
+            } else {
+                $status = ($row['due_date'] < $today) ? 'overdue' : 'pending';
+            }
+
+            $updateStmt->execute([
+                'due_amount' => $newDue,
+                'status' => $status,
+                'id' => (int) $row['id'],
+            ]);
+            $updated++;
+        }
+
+        return $updated;
+    }
+
+    /**
+     * Applies any already-completed auctions' per-ticket collection amounts
+     * to a newly allocated ticket's installment schedule.
+     */
+    public function applyCompletedAuctionsToTicket(
+        PDO $pdo,
+        int $groupId,
+        int $groupTicketId,
+        int $ticketCount
+    ): void {
+        if ($ticketCount <= 0) {
+            return;
+        }
+
+        $stmt = $pdo->prepare(
+            "SELECT installment_number, prize_amount
+             FROM auctions
+             WHERE group_id = :group_id
+               AND status = 'completed'
+               AND prize_amount IS NOT NULL"
+        );
+        $stmt->execute(['group_id' => $groupId]);
+        $completedAuctions = $stmt->fetchAll();
+        if (empty($completedAuctions)) {
+            return;
+        }
+
+        $updateStmt = $pdo->prepare(
+            'UPDATE installments
+             SET due_amount = ROUND(:collection_per_ticket + COALESCE(winner_extra_amount, 0), 2),
+                 updated_at = NOW()
+             WHERE group_ticket_id = :ticket_id
+               AND installment_number = :installment_number
+               AND paid_amount = 0'
+        );
+
+        foreach ($completedAuctions as $a) {
+            $collectionPerTicket = round((float) $a['prize_amount'] / $ticketCount, 2);
+            $updateStmt->execute([
+                'collection_per_ticket' => $collectionPerTicket,
+                'ticket_id' => $groupTicketId,
+                'installment_number' => (int) $a['installment_number'],
+            ]);
+        }
+    }
 }

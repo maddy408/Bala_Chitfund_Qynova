@@ -498,6 +498,7 @@ class AuctionService
         $remainderPaise = $totalPaise - ($basePaise * $actualTicketCount);
         $dividendPerTicket = round($discountAmount / $actualTicketCount, 2);
         $prizeAmount = round((float) $auction['chit_value'] - $discountAmount, 2);
+        $collectionPerTicket = round($prizeAmount / $ticketCount, 2);
 
         $group = $this->groups->find((int) $auction['group_id']);
         $configuredExtra = round((float) ($group['winner_extra_monthly_amount'] ?? 0), 2);
@@ -555,6 +556,13 @@ class AuctionService
                 $this->dividends->createForTicket($pdo, $auctionId, (int) $ticket['id'], round($ticketPaise / 100, 2));
             }
 
+            $updatedInstallments = $this->installments->setInstallmentPeriodBaseDue(
+                $pdo,
+                (int) $auction['group_id'],
+                (int) $auction['installment_number'],
+                $collectionPerTicket
+            );
+
             $pdo->commit();
         } catch (\Throwable $e) {
             $pdo->rollBack();
@@ -566,8 +574,10 @@ class AuctionService
             'discount_amount' => $discountAmount,
             'dividend_per_ticket' => $dividendPerTicket,
             'prize_amount' => $prizeAmount,
+            'collection_per_ticket' => $collectionPerTicket,
             'winner_extra_monthly_amount' => $winnerExtraAmount,
             'adjusted_installments' => $adjustedInstallments,
+            'updated_installments' => $updatedInstallments,
         ]);
 
         (new ChitGroupService())->evaluateCompletion((int) $auction['group_id'], $userId);
@@ -647,6 +657,12 @@ class AuctionService
             }
             $this->bids->clearWinnerForAuction($pdo, $id);
             $this->dividends->deleteForAuction($pdo, $id);
+            $this->installments->setInstallmentPeriodBaseDue(
+                $pdo,
+                (int) $auction['group_id'],
+                (int) $auction['installment_number'],
+                (float) $auction['monthly_installment']
+            );
             $this->auctions->cancelCompleted($pdo, $id);
             $pdo->commit();
         } catch (\Throwable $e) {

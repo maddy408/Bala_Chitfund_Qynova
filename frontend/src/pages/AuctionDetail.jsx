@@ -417,10 +417,15 @@ export default function AuctionDetail() {
     const ticketCount = Math.max(1, Number(auction?.ticket_count || 1));
     const prizeAmt = Math.max(0, chitVal - discountAmt);
     const divPerTicket = Math.round((discountAmt / ticketCount) * 100) / 100;
+    const collectionPerTicket = Math.round((prizeAmt / ticketCount) * 100) / 100;
     const finMeta = {
       group_id: auction?.group_id ?? null,
       group_name: auction?.group_name || '',
       group_code: auction?.group_code || '',
+      chit_value: chitVal,
+      ticket_count: ticketCount,
+      monthly_installment: Number(auction?.monthly_installment || 0),
+      winner_extra_monthly_amount: Number(auction?.winner_extra_monthly_amount || 0),
       installment_number: auction?.installment_number ?? null,
       auction_date: auction?.auction_date ?? null,
       winning_ticket_id: targetTicketId ?? null,
@@ -431,14 +436,15 @@ export default function AuctionDetail() {
       discount_amount: discountAmt,
       prize_amount: prizeAmt,
       dividend_per_ticket: divPerTicket,
+      collection_per_ticket: collectionPerTicket,
     };
 
     const payload = winningBid
       ? { winning_bid_id: isOfflineId(selectedWinner) ? selectedWinner : Number(selectedWinner) }
       : {
-          winning_ticket_id: isOfflineId(targetTicketId) ? targetTicketId : Number(targetTicketId),
-          discount_amount: discountAmt,
-        };
+        winning_ticket_id: isOfflineId(targetTicketId) ? targetTicketId : Number(targetTicketId),
+        discount_amount: discountAmt,
+      };
 
     const offlineOnly =
       isOfflineId(id) ||
@@ -626,6 +632,7 @@ export default function AuctionDetail() {
   const modalTicketCount = Math.max(1, Number(auction.ticket_count || 1));
   const modalPrize = Number.isFinite(modalDiscount) && modalDiscount > 0 ? Math.max(0, modalChitVal - modalDiscount) : null;
   const modalDividend = Number.isFinite(modalDiscount) && modalDiscount > 0 ? Math.round((modalDiscount / modalTicketCount) * 100) / 100 : null;
+  const modalCollectionPerTicket = modalPrize != null ? Math.round((modalPrize / modalTicketCount) * 100) / 100 : null;
   const paidAmount = Number(auction.paid_amount ?? 0);
   const prizeAmountNum = Number(auction.prize_amount ?? 0);
   const remainingBalance = Number(auction.remaining_balance ?? Math.max(0, prizeAmountNum - paidAmount));
@@ -735,6 +742,14 @@ export default function AuctionDetail() {
           <span className="auction-meta-label">Winner&apos;s Extra Monthly Amount:</span>
           <span className="auction-meta-value">{formatCurrency(displayedWinnerExtra)}</span>
         </div>
+        {auction.prize_amount != null && (
+          <div className="auction-meta-item">
+            <span className="auction-meta-label">Collection Per Ticket:</span>
+            <span className="auction-meta-value">
+              {formatCurrency(Math.round((Number(auction.prize_amount) / Math.max(1, Number(auction.ticket_count || 1))) * 100) / 100)}
+            </span>
+          </div>
+        )}
       </div>
 
       {auction.status === 'completed' && auction.winning_member_name && (
@@ -810,10 +825,10 @@ export default function AuctionDetail() {
         const qInt = interestedSearch.trim().toLowerCase();
         const filteredForInterest = qInt
           ? availableForInterest.filter((tk) =>
-              String(tk.ticket_number || '').toLowerCase().includes(qInt) ||
-              String(tk.member_name || '').toLowerCase().includes(qInt) ||
-              String(tk.member_phone || '').toLowerCase().includes(qInt)
-            )
+            String(tk.ticket_number || '').toLowerCase().includes(qInt) ||
+            String(tk.member_name || '').toLowerCase().includes(qInt) ||
+            String(tk.member_phone || '').toLowerCase().includes(qInt)
+          )
           : availableForInterest;
 
         const tabs = [
@@ -1271,6 +1286,10 @@ export default function AuctionDetail() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                     <span style={{ color: 'var(--color-muted)' }}>Dividend Per Ticket</span>
                     <strong>{modalDividend != null ? formatCurrency(modalDividend) : '-'}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                    <span style={{ color: 'var(--color-muted)' }}>Collection Per Ticket</span>
+                    <strong>{modalCollectionPerTicket != null ? formatCurrency(modalCollectionPerTicket) : '-'}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                     <span style={{ color: 'var(--color-muted)' }}>Normal Monthly Due</span>

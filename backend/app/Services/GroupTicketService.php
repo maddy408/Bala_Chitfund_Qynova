@@ -98,6 +98,13 @@ class GroupTicketService
                 $group['start_date']
             );
 
+            $this->installments->applyCompletedAuctionsToTicket(
+                $pdo,
+                $groupId,
+                $ticketId,
+                (int) $group['ticket_count']
+            );
+
             $pdo->commit();
         } catch (\Throwable $e) {
             $pdo->rollBack();
@@ -187,6 +194,13 @@ class GroupTicketService
                     (int) $group['duration_months'],
                     (float) $group['monthly_installment'],
                     $group['start_date']
+                );
+
+                $this->installments->applyCompletedAuctionsToTicket(
+                    $pdo,
+                    $groupId,
+                    $ticketId,
+                    $ticketCount
                 );
 
                 $createdTickets[] = $ticketId;
