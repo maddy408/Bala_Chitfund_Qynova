@@ -1,4 +1,5 @@
 import { cacheGetAllByPrefix, outboxAll } from './db.js';
+import { groupInstallmentRows, unwrapInstallmentRows } from '../utils/groupInstallments.js';
 
 export function isRefundEntry(entry) {
   return entry?.kind === 'refund' || /^\/installments\/(offline-inst-[a-zA-Z0-9-]+|\d+)\/refund$/.test(entry?.endpoint || '');
@@ -11,9 +12,9 @@ export function isMemberEntry(entry) {
 export function isNonPaymentEntry(entry) {
   if (!entry) return false;
   if (entry.kind) {
-    return entry.kind !== 'collection' && entry.kind !== 'refund';
+    return entry.kind !== 'collection' && entry.kind !== 'collection_bulk' && entry.kind !== 'refund';
   }
-  return entry.endpoint !== '/payments' && !isRefundEntry(entry);
+  return entry.endpoint !== '/payments' && entry.endpoint !== '/payments/bulk' && !isRefundEntry(entry);
 }
 
 export async function getActiveOutboxEntries() {
@@ -75,6 +76,39 @@ function toProvisionalPayment(entry) {
     installment_number: meta.installment_number ?? '',
     created_at: entry.created_at,
   };
+}
+
+function toProvisionalPayments(entry) {
+  if (entry?.kind === 'collection_bulk' || Array.isArray(entry?.body?.allocations)) {
+    const allocs = entry.body?.allocations || [];
+    const metaAllocs = entry.meta?.allocations || [];
+    const isMulti = allocs.length > 1;
+    const baseUuid = entry.body?.client_uuid || null;
+    return allocs.map((a, idx) => {
+      const mA = metaAllocs[idx] || {};
+      const p = toProvisionalPayment({
+        ...entry,
+        body: {
+          ...entry.body,
+          amount: a.amount,
+          installment_id: a.installment_id,
+          client_uuid: baseUuid ? (isMulti ? `${baseUuid}-${idx}` : baseUuid) : null,
+        },
+        meta: {
+          ...(entry.meta || {}),
+          group_ticket_id: mA.group_ticket_id ?? entry.meta?.group_ticket_id ?? null,
+          ticket_number: mA.ticket_number ?? entry.meta?.ticket_number ?? '',
+          installment_number: mA.installment_number ?? entry.meta?.installment_number ?? '',
+          installment_id: a.installment_id,
+        },
+      });
+      return {
+        ...p,
+        id: `offline-${entry.uuid}-${idx}`,
+      };
+    });
+  }
+  return [toProvisionalPayment(entry)];
 }
 
 function matchesPaymentFilters(p, filters = {}, search = '') {
@@ -183,6 +217,16 @@ export function applyOutboxToInstallments(items, summary, entries, options = {})
       continue;
     }
     if (isNonPaymentEntry(entry)) continue;
+    if (entry.kind === 'collection_bulk' || Array.isArray(entry.body?.allocations)) {
+      for (const a of entry.body?.allocations || []) {
+        const instId = a?.installment_id;
+        const amt = Number(a?.amount || 0);
+        if (!instId || !Number.isFinite(amt) || amt <= 0) continue;
+        const key = String(instId);
+        deltaByInst.set(key, round2((deltaByInst.get(key) || 0) + amt));
+      }
+      continue;
+    }
     const instId = entryInstallmentId(entry);
     if (!instId) continue;
     const amt = Number(entry.body?.amount || 0);
@@ -319,18 +363,18 @@ export function applyOutboxToPayments(items, pagination, entries, filters = {}, 
       continue;
     }
     if (isNonPaymentEntry(entry)) continue;
-    const cUuid = entry.body?.client_uuid;
-    if (cUuid && existingUuids.has(cUuid)) continue;
-    const p = toProvisionalPayment(entry);
-    if (p.payment_type === 'refund' && p.refund_of_payment_id) {
-      const origKey = String(p.refund_of_payment_id);
-      pendingRefundByOrig.set(
-        origKey,
-        round2((pendingRefundByOrig.get(origKey) || 0) + p.amount)
-      );
-    }
-    if (matchesPaymentFilters(p, filters, search)) {
-      provisional.push(p);
+    for (const p of toProvisionalPayments(entry)) {
+      if (p.client_uuid && existingUuids.has(p.client_uuid)) continue;
+      if (p.payment_type === 'refund' && p.refund_of_payment_id) {
+        const origKey = String(p.refund_of_payment_id);
+        pendingRefundByOrig.set(
+          origKey,
+          round2((pendingRefundByOrig.get(origKey) || 0) + p.amount)
+        );
+      }
+      if (matchesPaymentFilters(p, filters, search)) {
+        provisional.push(p);
+      }
     }
   }
 
@@ -639,8 +683,16 @@ export function applyOutboxToMemberLedger(data, memberId, entries, filters = {},
 
 export function applyOutboxToInstallmentHistory(data, installmentId, entries) {
   if (!entries || entries.length === 0 || !data) return data;
-  const relevant = entries.filter((e) => !isNonPaymentEntry(e) && String(entryInstallmentId(e)) === String(installmentId));
-  if (relevant.length === 0) return data;
+  const matchedPayments = [];
+  for (const e of entries) {
+    if (isNonPaymentEntry(e)) continue;
+    for (const p of toProvisionalPayments(e)) {
+      if (String(p.installment_id) === String(installmentId)) {
+        matchedPayments.push(p);
+      }
+    }
+  }
+  if (matchedPayments.length === 0) return data;
 
   const existingUuids = new Set((data.transactions || []).map((t) => t.client_uuid).filter(Boolean));
   let addedCollected = 0;
@@ -648,9 +700,8 @@ export function applyOutboxToInstallmentHistory(data, installmentId, entries) {
   const pendingRefundByOrig = new Map();
   const provisional = [];
 
-  for (const entry of relevant) {
-    if (entry.body?.client_uuid && existingUuids.has(entry.body.client_uuid)) continue;
-    const p = toProvisionalPayment(entry);
+  for (const p of matchedPayments) {
+    if (p.client_uuid && existingUuids.has(p.client_uuid)) continue;
     if (p.payment_type === 'refund') {
       addedRefunded = round2(addedRefunded + p.amount);
       if (p.refund_of_payment_id) {
@@ -710,7 +761,9 @@ export function applyOutboxToDashboard(summary, entries) {
 
   for (const entry of entries) {
     if (isNonPaymentEntry(entry)) continue;
-    const amt = Number(entry.body?.amount || 0);
+    const amt = (entry.kind === 'collection_bulk' || Array.isArray(entry.body?.allocations))
+      ? round2((entry.body?.allocations || []).reduce((s, a) => s + Number(a?.amount || 0), 0))
+      : Number(entry.body?.amount || 0);
     if (!Number.isFinite(amt) || amt <= 0) continue;
     const isRefund = isRefundEntry(entry);
     const signed = isRefund ? -amt : amt;
@@ -1190,10 +1243,12 @@ export function applyOutboxToGroupTickets(items, pagination, groupId, entries, m
 }
 
 export function applyOutboxToDueInstallments(items, summary, pagination, entries, opts = {}) {
+  const { month = '', groupId = '', status = '', search = '', grouped = false } = opts;
+  const flatInput = unwrapInstallmentRows(items);
   if (!entries || entries.length === 0) {
-    return { items, summary, pagination };
+    const outItems = grouped ? groupInstallmentRows(flatInput) : items;
+    return { items: outItems, summary, pagination };
   }
-  const { month = '', groupId = '', status = '', search = '' } = opts;
   const memberState = buildMemberOutboxState(entries);
   const memberById = new Map();
   for (const entry of memberState.createEntries) {
@@ -1210,7 +1265,7 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
 
   const today = new Date().toISOString().slice(0, 10);
   const q = String(search || '').trim().toLowerCase();
-  const existingIds = new Set((items || []).map((i) => String(i.id)));
+  const existingIds = new Set(flatInput.map((i) => String(i.id)));
   const extraItems = [];
 
   const pushIfMatchingMonth = ({
@@ -1349,7 +1404,7 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
 
   const page = Number(pagination?.page || 1);
   const limit = Number(pagination?.limit || 10);
-  const combinedItems = page === 1 ? [...extraItems.reverse(), ...(items || [])] : (items || []);
+  const combinedItems = page === 1 ? [...extraItems.reverse(), ...flatInput] : flatInput;
   const extraDueSum = round2(extraItems.reduce((s, i) => s + Number(i.due_amount || 0), 0));
   const baseSummary = summary
     ? {
@@ -1369,9 +1424,12 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
     return true;
   });
 
-  const nextTotal = Math.max(filteredItems.length, Number(pagination?.total_records || 0) + extraItems.length);
+  const finalItems = grouped ? groupInstallmentRows(filteredItems) : filteredItems;
+  const nextTotal = grouped
+    ? Math.max(finalItems.length, Number(pagination?.total_records || 0))
+    : Math.max(filteredItems.length, Number(pagination?.total_records || 0) + extraItems.length);
   return {
-    items: filteredItems,
+    items: finalItems,
     summary: overlaid.summary,
     pagination: pagination
       ? {

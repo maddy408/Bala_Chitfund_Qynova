@@ -38,33 +38,50 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const isMultiTicket = Array.isArray(installment.tickets) && installment.tickets.length > 1;
+  const tickets = isMultiTicket ? installment.tickets : [installment];
+
   useEffect(() => {
     let active = true;
     setLoading(true);
-    const loadHistory = isOfflineId(installment.id)
-      ? Promise.resolve({
-          summary: {
-            due_amount: Number(installment.due_amount || 0),
-            total_collected: 0,
-            total_refunded: 0,
-            net_paid: 0,
-            balance: Number(installment.due_amount || 0),
-          },
-          transactions: [],
-        })
-      : api.get(`/installments/${installment.id}/history`);
-    loadHistory
-      .then(async (res) => {
+    const outboxPromise = getActiveOutboxEntries();
+
+    const loadOne = (tk) => {
+      const base = isOfflineId(tk.id)
+        ? Promise.resolve({
+            summary: {
+              due_amount: Number(tk.due_amount || 0),
+              total_collected: 0,
+              total_refunded: 0,
+              net_paid: 0,
+              balance: Number(tk.due_amount || 0),
+            },
+            transactions: [],
+          })
+        : api.get(`/installments/${tk.id}/history`);
+      return Promise.all([base, outboxPromise]).then(([res, outboxEntries]) => {
+        const overlaid = applyOutboxToInstallmentHistory(res, tk.id, outboxEntries);
+        return (overlaid.transactions || [])
+          .filter(
+            (tx) =>
+              tx.payment_type === 'collection' &&
+              tx.status !== 'cancelled' &&
+              Number(tx.refundable_amount ?? tx.amount) > 0
+          )
+          .map((tx) => ({
+            ...tx,
+            ticket_number: tx.ticket_number ?? tk.ticket_number,
+            _ticket: tk,
+          }));
+      });
+    };
+
+    Promise.all(tickets.map(loadOne))
+      .then((lists) => {
         if (!active) return;
-        const outboxEntries = await getActiveOutboxEntries();
-        const overlaid = applyOutboxToInstallmentHistory(res, installment.id, outboxEntries);
-        if (!active) return;
-        const list = (overlaid.transactions || []).filter(
-          (tx) =>
-            tx.payment_type === 'collection' &&
-            tx.status !== 'cancelled' &&
-            Number(tx.refundable_amount ?? tx.amount) > 0
-        );
+        const list = lists
+          .flat()
+          .sort((a, b) => String(b.created_at || b.payment_date || '').localeCompare(String(a.created_at || a.payment_date || '')));
         setRefundablePayments(list);
         if (list.length > 0) {
           setSelectedPaymentId(String(list[0].id));
@@ -172,30 +189,31 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
       reason: form.reason.trim(),
       client_uuid: clientUuid,
     };
+    const targetTicket = selectedPayment._ticket || installment;
     const meta = {
-      member_id: installment.member_id ?? null,
-      member_name: installment.member_name,
-      member_code: installment.member_code || '',
-      member_phone: installment.member_phone,
-      group_id: installment.group_id ?? null,
-      group_ticket_id: installment.group_ticket_id ?? null,
-      group_name: installment.group_name,
-      group_code: installment.group_code,
-      ticket_number: installment.ticket_number,
-      installment_id: installment.id,
-      installment_number: installment.installment_number,
-      due_date: installment.due_date,
+      member_id: targetTicket.member_id ?? installment.member_id ?? null,
+      member_name: targetTicket.member_name || installment.member_name,
+      member_code: targetTicket.member_code || installment.member_code || '',
+      member_phone: targetTicket.member_phone || installment.member_phone,
+      group_id: targetTicket.group_id ?? installment.group_id ?? null,
+      group_ticket_id: targetTicket.group_ticket_id ?? null,
+      group_name: targetTicket.group_name || installment.group_name,
+      group_code: targetTicket.group_code || installment.group_code,
+      ticket_number: targetTicket.ticket_number ?? selectedPayment.ticket_number,
+      installment_id: targetTicket.id,
+      installment_number: targetTicket.installment_number ?? installment.installment_number,
+      due_date: targetTicket.due_date || installment.due_date,
       refund_of_receipt_number: selectedPayment.receipt_number || null,
       bank_name: selectedBank?.bank_name || null,
       bank_account_number: selectedBank?.account_number || null,
     };
     const offlineOnly =
-      isOfflineId(installment.id) ||
+      isOfflineId(targetTicket.id) ||
       isOfflineId(selectedPayment.id) ||
       (typeof navigator !== 'undefined' && !navigator.onLine);
     try {
       if (offlineOnly) {
-        const entry = await queueRefund(installment.id, body, meta);
+        const entry = await queueRefund(targetTicket.id, body, meta);
         onSaved({
           ...body,
           payment_type: 'refund',
@@ -205,11 +223,11 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
         });
         return;
       }
-      const refund = await api.post(`/installments/${installment.id}/refund`, body);
+      const refund = await api.post(`/installments/${targetTicket.id}/refund`, body);
       onSaved(refund);
     } catch (err) {
       if (err instanceof ApiError && err.status === 0) {
-        const entry = await queueRefund(installment.id, body, meta);
+        const entry = await queueRefund(targetTicket.id, body, meta);
         onSaved({
           ...body,
           payment_type: 'refund',
@@ -293,6 +311,7 @@ export default function InstallmentRefundModal({ installment, onClose, onSaved }
                 <select value={selectedPaymentId} onChange={(e) => handleSelectPayment(e.target.value)}>
                   {refundablePayments.map((p) => (
                     <option key={p.id} value={p.id}>
+                      {isMultiTicket && p.ticket_number ? `Ticket #${p.ticket_number} · ` : ''}
                       {p.receipt_number} · Paid {formatCurrency(p.amount)} · Refundable {formatCurrency(p.refundable_amount)}
                     </option>
                   ))}

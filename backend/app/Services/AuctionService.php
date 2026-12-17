@@ -498,7 +498,7 @@ class AuctionService
         $remainderPaise = $totalPaise - ($basePaise * $actualTicketCount);
         $dividendPerTicket = round($discountAmount / $actualTicketCount, 2);
         $prizeAmount = round((float) $auction['chit_value'] - $discountAmount, 2);
-        $collectionPerTicket = round($prizeAmount / $ticketCount, 2);
+        $collectionPerTicket = round($prizeAmount / $actualTicketCount, 2);
 
         $group = $this->groups->find((int) $auction['group_id']);
         $configuredExtra = round((float) ($group['winner_extra_monthly_amount'] ?? 0), 2);

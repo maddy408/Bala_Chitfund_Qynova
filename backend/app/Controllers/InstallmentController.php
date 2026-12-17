@@ -76,6 +76,8 @@ class InstallmentController extends Controller
             $toDate = '';
         }
 
+        $grouped = in_array((string) $request->input('grouped', ''), ['1', 'true'], true);
+
         $filters = [
             'group_id' => $groupId,
             'status' => $status,
@@ -83,6 +85,7 @@ class InstallmentController extends Controller
             'month' => $month,
             'to_date' => $toDate,
             'search' => $p['search'],
+            'grouped' => $grouped,
         ];
 
         $result = $this->repository->dueListPaginated(

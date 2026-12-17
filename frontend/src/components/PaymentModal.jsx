@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import { api, ApiError } from '../services/api';
 import { formatCurrency, formatDate } from '../utils/format';
-import { queuePayment, isOfflineId } from '../offline/sync';
+import { queueBulkPayment, queuePayment, isOfflineId } from '../offline/sync';
 import { applyOutboxToDueInstallments, applyOutboxToInstallments, getActiveOutboxEntries } from '../offline/overlay';
+import { allocateAmountAcrossTickets } from '../utils/groupInstallments';
 import BankAccountSelect, { useBankAccountOptions } from './BankAccountSelect';
 import ChequeFields, { validateChequeFields } from './ChequeFields';
 import { useLanguage } from '../context/LanguageContext';
@@ -31,18 +32,47 @@ function makeClientUuid() {
 
 export default function PaymentModal({ installment, onClose, onSaved }) {
   const { t } = useLanguage();
-  const defaultRemaining = Math.max(0, Number(installment.due_amount) - Number(installment.paid_amount));
+  const isMultiTicket = Array.isArray(installment.tickets) && installment.tickets.length > 1;
+  const baseInstallment =
+    Array.isArray(installment.tickets) && installment.tickets.length === 1
+      ? installment.tickets[0]
+      : installment;
+
+  const multiTickets = useMemo(() => {
+    if (!isMultiTicket) return [];
+    return [...installment.tickets].sort((a, b) =>
+      String(a.ticket_number ?? '').localeCompare(String(b.ticket_number ?? ''), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      })
+    );
+  }, [isMultiTicket, installment.tickets]);
+
+  const combinedRemaining = useMemo(() => {
+    if (!isMultiTicket) {
+      return Math.max(0, Number(baseInstallment.due_amount) - Number(baseInstallment.paid_amount));
+    }
+    const sum = multiTickets.reduce(
+      (acc, tk) => acc + Math.max(0, Number(tk.due_amount || 0) - Number(tk.paid_amount || 0)),
+      0
+    );
+    return Math.round((sum + Number.EPSILON) * 100) / 100;
+  }, [isMultiTicket, multiTickets, baseInstallment.due_amount, baseInstallment.paid_amount]);
+
+  const [combinedAmount, setCombinedAmount] = useState(() => combinedRemaining.toFixed(2));
   const [clientUuid] = useState(makeClientUuid);
   const [schedule, setSchedule] = useState(
-    Array.isArray(installment.schedule) && installment.schedule.length > 0
-      ? installment.schedule
-      : [installment]
+    Array.isArray(baseInstallment.schedule) && baseInstallment.schedule.length > 0
+      ? baseInstallment.schedule
+      : [baseInstallment]
   );
   const [loadingSchedule, setLoadingSchedule] = useState(
-    !(Array.isArray(installment.schedule) && installment.schedule.length > 0) && !isOfflineId(installment.group_ticket_id)
+    !isMultiTicket &&
+      !(Array.isArray(baseInstallment.schedule) && baseInstallment.schedule.length > 0) &&
+      !isOfflineId(baseInstallment.group_ticket_id)
   );
   const [selectedMap, setSelectedMap] = useState({
-    [installment.id]: defaultRemaining.toFixed(2),
+    [baseInstallment.id]: combinedRemaining.toFixed(2),
   });
   const [form, setForm] = useState({
     payment_mode: 'cash',
@@ -58,20 +88,24 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (Array.isArray(installment.schedule) && installment.schedule.length > 0) {
-      setSchedule(installment.schedule);
+    if (isMultiTicket) {
+      setLoadingSchedule(false);
+      return undefined;
+    }
+    if (Array.isArray(baseInstallment.schedule) && baseInstallment.schedule.length > 0) {
+      setSchedule(baseInstallment.schedule);
       setLoadingSchedule(false);
       return undefined;
     }
     let active = true;
     setLoadingSchedule(true);
-    if (isOfflineId(installment.group_ticket_id)) {
+    if (isOfflineId(baseInstallment.group_ticket_id)) {
       getActiveOutboxEntries()
         .then((activeOutbox) => {
           if (!active) return;
           const overlaid = applyOutboxToDueInstallments([], null, null, activeOutbox, {});
           const ticketRows = (overlaid.items || [])
-            .filter((row) => String(row.group_ticket_id) === String(installment.group_ticket_id))
+            .filter((row) => String(row.group_ticket_id) === String(baseInstallment.group_ticket_id))
             .sort((a, b) => Number(a.installment_number) - Number(b.installment_number));
           if (ticketRows.length > 0) {
             setSchedule(ticketRows);
@@ -86,7 +120,7 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       };
     }
     api
-      .get(`/tickets/${installment.group_ticket_id}/installments`)
+      .get(`/tickets/${baseInstallment.group_ticket_id}/installments`)
       .then(async (rows) => {
         if (!active || !Array.isArray(rows) || rows.length === 0) return;
         const activeOutbox = await getActiveOutboxEntries();
@@ -103,9 +137,24 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
     return () => {
       active = false;
     };
-  }, [installment.group_ticket_id, installment.schedule]);
+  }, [isMultiTicket, baseInstallment.group_ticket_id, baseInstallment.schedule]);
+
+  const multiAllocations = useMemo(() => {
+    if (!isMultiTicket) return [];
+    return allocateAmountAcrossTickets(multiTickets, combinedAmount);
+  }, [isMultiTicket, multiTickets, combinedAmount]);
 
   const allocations = useMemo(() => {
+    if (isMultiTicket) {
+      return multiAllocations
+        .filter((a) => a.amount > 0)
+        .map((a) => ({
+          installment: a.ticket,
+          remaining: a.remaining,
+          amount: a.amount.toFixed(2),
+          remainingAfter: a.remainingAfter,
+        }));
+    }
     const list = [];
     for (const row of schedule) {
       if (selectedMap[row.id] !== undefined) {
@@ -120,14 +169,18 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       }
     }
     return list;
-  }, [schedule, selectedMap]);
+  }, [isMultiTicket, multiAllocations, schedule, selectedMap]);
 
   const totalAmount = useMemo(() => {
+    if (isMultiTicket) {
+      const val = Number(combinedAmount);
+      return Number.isFinite(val) && val > 0 ? Math.min(val, combinedRemaining) : 0;
+    }
     return allocations.reduce((sum, item) => {
       const val = Number(item.amount);
       return sum + (Number.isFinite(val) && val > 0 ? val : 0);
     }, 0);
-  }, [allocations]);
+  }, [isMultiTicket, combinedAmount, combinedRemaining, allocations]);
 
   function toggleInstallment(row) {
     const rem = Math.max(0, Number(row.due_amount) - Number(row.paid_amount));
@@ -153,6 +206,18 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+
+    if (isMultiTicket) {
+      const amt = Number(combinedAmount);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setError('Enter a valid payment amount greater than zero.');
+        return;
+      }
+      if (amt > combinedRemaining + 0.001) {
+        setError(`Amount cannot exceed combined remaining balance of ${formatCurrency(combinedRemaining)}.`);
+        return;
+      }
+    }
 
     if (allocations.length === 0) {
       setError('Please select at least one unpaid installment.');
@@ -197,8 +262,47 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
       cheque_bank: form.payment_mode === 'cheque' ? form.cheque_bank.trim() : null,
     };
 
-    const hasOfflineInst = allocations.some((item) => isOfflineId(item.installment.id));
-    if (hasOfflineInst || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    const queueOffline = async () => {
+      if (isMultiTicket && allocations.length > 1) {
+        const bulkBody = {
+          ...payloadBase,
+          client_uuid: clientUuid,
+          allocations: allocations.map((a) => ({
+            installment_id: a.installment.id,
+            amount: Number(a.amount).toFixed(2),
+          })),
+        };
+        const entry = await queueBulkPayment(bulkBody, {
+          member_id: baseInstallment.member_id ?? null,
+          member_name: baseInstallment.member_name,
+          member_code: baseInstallment.member_code || '',
+          member_phone: baseInstallment.member_phone,
+          group_id: baseInstallment.group_id ?? null,
+          group_name: baseInstallment.group_name,
+          group_code: baseInstallment.group_code,
+          installment_number: baseInstallment.installment_number,
+          due_date: baseInstallment.due_date,
+          total_amount: totalAmount.toFixed(2),
+          bank_name: selectedBank?.bank_name || null,
+          bank_account_number: selectedBank?.account_number || null,
+          allocations: allocations.map((a) => ({
+            installment_id: a.installment.id,
+            group_ticket_id: a.installment.group_ticket_id ?? null,
+            ticket_number: a.installment.ticket_number,
+            installment_number: a.installment.installment_number,
+            due_date: a.installment.due_date,
+            amount: Number(a.amount).toFixed(2),
+          })),
+        });
+        return {
+          ...payloadBase,
+          queued: true,
+          offline_uuid: entry?.uuid,
+          amount: totalAmount.toFixed(2),
+          receipt_number: null,
+        };
+      }
+
       let lastEntry = null;
       for (const item of allocations) {
         const body = {
@@ -207,14 +311,16 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
           installment_id: item.installment.id,
         };
         lastEntry = await queuePayment(body, {
-          member_id: installment.member_id ?? null,
-          group_ticket_id: installment.group_ticket_id ?? null,
-          group_id: installment.group_id ?? null,
-          member_name: installment.member_name,
-          member_code: installment.member_code,
-          group_name: installment.group_name,
-          group_code: installment.group_code,
-          ticket_number: installment.ticket_number,
+          member_id: item.installment.member_id ?? baseInstallment.member_id ?? null,
+          member_name: item.installment.member_name || baseInstallment.member_name,
+          member_code: item.installment.member_code || baseInstallment.member_code || '',
+          member_phone: item.installment.member_phone || baseInstallment.member_phone,
+          group_id: item.installment.group_id ?? baseInstallment.group_id ?? null,
+          group_ticket_id: item.installment.group_ticket_id ?? baseInstallment.group_ticket_id ?? null,
+          group_name: item.installment.group_name || baseInstallment.group_name,
+          group_code: item.installment.group_code || baseInstallment.group_code,
+          ticket_number: item.installment.ticket_number ?? baseInstallment.ticket_number,
+          installment_id: item.installment.id,
           installment_number: item.installment.installment_number,
           due_date: item.installment.due_date,
           amount: Number(item.amount).toFixed(2),
@@ -222,11 +328,22 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
           bank_account_number: selectedBank?.account_number || null,
         });
       }
-      setSubmitting(false);
-      onSaved({
+      return {
+        ...payloadBase,
         queued: true,
-        amount: totalAmount.toFixed(2),
         offline_uuid: lastEntry?.uuid,
+        amount: totalAmount.toFixed(2),
+        receipt_number: null,
+      };
+    };
+
+    const hasOfflineInst = allocations.some((item) => isOfflineId(item.installment.id));
+    if (hasOfflineInst || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      const queuedRes = await queueOffline();
+      setSubmitting(false);
+      onSaved(queuedRes, {
+        isPartial: isMultiTicket && totalAmount + 0.009 < combinedRemaining,
+        installment: allocations[0]?.installment || baseInstallment,
       });
       return;
     }
@@ -257,43 +374,20 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
         })),
       };
       const payment = await api.post('/payments/bulk', bulkBody);
+      const partialTicket = isMultiTicket
+        ? (multiAllocations.find((a) => a.remainingAfter > 0.009)?.ticket || allocations[0].installment)
+        : allocations[0].installment;
       onSaved(payment, {
-        isPartial: false,
-        installment: allocations[0].installment,
+        isPartial: isMultiTicket ? totalAmount + 0.009 < combinedRemaining : false,
+        installment: partialTicket,
         multiCount: allocations.length,
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 0) {
-        let lastEntry = null;
-        for (const item of allocations) {
-          const body = {
-            ...payloadBase,
-            amount: Number(item.amount).toFixed(2),
-            installment_id: item.installment.id,
-          };
-          lastEntry = await queuePayment(body, {
-            member_id: installment.member_id ?? null,
-            member_name: installment.member_name,
-            member_code: installment.member_code || '',
-            member_phone: installment.member_phone,
-            group_id: installment.group_id ?? null,
-            group_ticket_id: installment.group_ticket_id ?? null,
-            group_name: installment.group_name,
-            group_code: installment.group_code,
-            ticket_number: installment.ticket_number,
-            installment_id: item.installment.id,
-            installment_number: item.installment.installment_number,
-            due_date: item.installment.due_date,
-            bank_name: selectedBank?.bank_name || null,
-            bank_account_number: selectedBank?.account_number || null,
-          });
-        }
-        onSaved({
-          ...payloadBase,
-          queued: true,
-          offline_uuid: lastEntry?.uuid,
-          amount: totalAmount.toFixed(2),
-          receipt_number: null,
+        const queuedRes = await queueOffline();
+        onSaved(queuedRes, {
+          isPartial: isMultiTicket && totalAmount + 0.009 < combinedRemaining,
+          installment: allocations[0]?.installment || baseInstallment,
         });
         return;
       }
@@ -304,12 +398,23 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
   }
 
   return (
-    <Modal title="Collect Payment" onClose={onClose} width={640}>
+    <Modal title="Collect Payment" onClose={onClose} width={isMultiTicket ? 680 : 640}>
       <div className="card card-subtle form-summary-card">
         <div>
-          <div><strong>{installment.member_name}</strong> ({installment.member_phone})</div>
-          <div>{installment.group_name} ({installment.group_code}) · Ticket #{installment.ticket_number}</div>
-          <div>{allocations.length} installment(s) selected</div>
+          <div><strong>{baseInstallment.member_name}</strong> ({baseInstallment.member_phone})</div>
+          {isMultiTicket ? (
+            <>
+              <div>
+                {baseInstallment.group_name} ({baseInstallment.group_code}) · Installment #{baseInstallment.installment_number} ({formatMonthLabel(baseInstallment.due_date)})
+              </div>
+              <div>{multiTickets.length} Tickets · Combined Balance {formatCurrency(combinedRemaining)}</div>
+            </>
+          ) : (
+            <>
+              <div>{baseInstallment.group_name} ({baseInstallment.group_code}) · Ticket #{baseInstallment.ticket_number}</div>
+              <div>{allocations.length} installment(s) selected</div>
+            </>
+          )}
         </div>
         <div className="form-summary-highlight">
           Total Payment
@@ -321,59 +426,131 @@ export default function PaymentModal({ installment, onClose, onSaved }) {
         <div className="form-fields">
           {error && <div className="banner-error">{error}</div>}
 
-          <div className="field">
-            <label>Select Installments (Current, Overdue &amp; Advance Future Months)</label>
-            <div className="assign-member-list" style={{ maxHeight: 210, border: '1px solid var(--color-border)', borderRadius: 8, padding: 6 }}>
-              {loadingSchedule ? (
-                <div className="empty-state" style={{ padding: 12 }}>Loading ticket installments...</div>
-              ) : (
-                schedule.map((row) => {
-                  const rem = Math.max(0, Number(row.due_amount) - Number(row.paid_amount));
-                  const isPaid = row.status === 'paid' || rem <= 0;
-                  const isChecked = selectedMap[row.id] !== undefined && !isPaid;
+          {isMultiTicket ? (
+            <>
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ marginBottom: 0 }}>Combined Payment Amount (₹) *</label>
+                  {Math.abs((Number(combinedAmount) || 0) - combinedRemaining) > 0.009 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setCombinedAmount(combinedRemaining.toFixed(2))}
+                    >
+                      Pay Full Balance ({formatCurrency(combinedRemaining)})
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  max={combinedRemaining}
+                  value={combinedAmount}
+                  onChange={(e) => setCombinedAmount(e.target.value)}
+                  placeholder="Enter full or partial amount"
+                  aria-label="Combined payment amount"
+                  required
+                />
+              </div>
 
-                  return (
-                    <div key={row.id} className="assign-member-row" style={{ opacity: isPaid ? 0.65 : 1 }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, margin: 0, cursor: isPaid ? 'default' : 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          disabled={isPaid}
-                          onChange={() => toggleInstallment(row)}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 13, fontWeight: 600 }}>
-                            #{row.installment_number} · {formatMonthLabel(row.due_date)}{' '}
-                            <span className={`badge ${statusBadgeClass(row.status, isPaid)}`} style={{ marginLeft: 4 }}>
-                              {row.status}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>
-                            Due {formatDate(row.due_date)} · Due {formatCurrency(row.due_amount)}
-                            {Number(row.winner_extra_amount || 0) > 0 ? ` (incl. +${formatCurrency(row.winner_extra_amount)} winner extra)` : ''} · Remaining {formatCurrency(rem)}
-                          </div>
-                        </div>
-                      </label>
+              <div className="field">
+                <label>Ticket-Wise Allocation</label>
+                <div className="table-wrap" style={{ maxHeight: 220, border: '1px solid var(--color-border)', borderRadius: 8 }}>
+                  <table style={{ fontSize: 13, margin: 0 }}>
+                    <thead>
+                      <tr>
+                        <th>Ticket</th>
+                        <th style={{ textAlign: 'right' }}>Due</th>
+                        <th style={{ textAlign: 'right' }}>Paid</th>
+                        <th style={{ textAlign: 'right' }}>Balance</th>
+                        <th style={{ textAlign: 'right' }}>This Payment</th>
+                        <th style={{ textAlign: 'right' }}>New Bal</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {multiAllocations.map(({ ticket, remaining, amount, remainingAfter }) => {
+                        const isTicketPaid = remaining <= 0.009;
+                        return (
+                          <tr key={ticket.id} style={{ opacity: isTicketPaid ? 0.65 : 1 }}>
+                            <td style={{ fontWeight: 600 }}>
+                              #{ticket.ticket_number}
+                              {isTicketPaid && (
+                                <span className="badge badge-success" style={{ marginLeft: 6, fontSize: 10.5 }}>
+                                  Paid
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>{formatCurrency(ticket.due_amount)}</td>
+                            <td style={{ textAlign: 'right' }}>{formatCurrency(ticket.paid_amount)}</td>
+                            <td style={{ textAlign: 'right' }}>{formatCurrency(remaining)}</td>
+                            <td style={{ textAlign: 'right', fontWeight: amount > 0 ? 600 : 400, color: amount > 0 ? 'var(--color-primary)' : 'var(--color-muted)' }}>
+                              {formatCurrency(amount)}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>{formatCurrency(remainingAfter)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="field">
+              <label>Select Installments (Current, Overdue &amp; Advance Future Months)</label>
+              <div className="assign-member-list" style={{ maxHeight: 210, border: '1px solid var(--color-border)', borderRadius: 8, padding: 6 }}>
+                {loadingSchedule ? (
+                  <div className="empty-state" style={{ padding: 12 }}>Loading ticket installments...</div>
+                ) : (
+                  schedule.map((row) => {
+                    const rem = Math.max(0, Number(row.due_amount) - Number(row.paid_amount));
+                    const isPaid = row.status === 'paid' || rem <= 0;
+                    const isChecked = selectedMap[row.id] !== undefined && !isPaid;
 
-                      {isChecked && (
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          max={rem}
-                          value={selectedMap[row.id]}
-                          onChange={(e) => updateAllocationAmount(row.id, e.target.value)}
-                          style={{ width: 105 }}
-                          aria-label={`Amount for installment #${row.installment_number}`}
-                          required
-                        />
-                      )}
-                    </div>
-                  );
-                })
-              )}
+                    return (
+                      <div key={row.id} className="assign-member-row" style={{ opacity: isPaid ? 0.65 : 1 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, margin: 0, cursor: isPaid ? 'default' : 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            disabled={isPaid}
+                            onChange={() => toggleInstallment(row)}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600 }}>
+                              #{row.installment_number} · {formatMonthLabel(row.due_date)}{' '}
+                              <span className={`badge ${statusBadgeClass(row.status, isPaid)}`} style={{ marginLeft: 4 }}>
+                                {row.status}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--color-muted)' }}>
+                              Due {formatDate(row.due_date)} · Due {formatCurrency(row.due_amount)}
+                              {Number(row.winner_extra_amount || 0) > 0 ? ` (incl. +${formatCurrency(row.winner_extra_amount)} winner extra)` : ''} · Remaining {formatCurrency(rem)}
+                            </div>
+                          </div>
+                        </label>
+
+                        {isChecked && (
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            max={rem}
+                            value={selectedMap[row.id]}
+                            onChange={(e) => updateAllocationAmount(row.id, e.target.value)}
+                            style={{ width: 105 }}
+                            aria-label={`Amount for installment #${row.installment_number}`}
+                            required
+                          />
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="form-grid form-grid-2">
             <div className="field">

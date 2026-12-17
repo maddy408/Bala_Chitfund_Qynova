@@ -162,6 +162,25 @@ export async function queuePayment(body, meta = null) {
   return entry;
 }
 
+export async function queueBulkPayment(body, meta = null) {
+  const entryId = uuid();
+  const entry = {
+    uuid: entryId,
+    kind: 'collection_bulk',
+    endpoint: '/payments/bulk',
+    body: { ...body, client_uuid: body.client_uuid || uuid() },
+    meta,
+    status: 'pending',
+    error_message: null,
+    error_status: null,
+    failed_at: null,
+    created_at: new Date().toISOString(),
+  };
+  await outboxAdd(entry);
+  await notify();
+  return entry;
+}
+
 /**
  * Queues an installment refund while offline. The client_uuid ensures
  * idempotent replay when connectivity returns, and the server revalidates
@@ -572,6 +591,12 @@ function resolveEntryForSync(entry, idMap) {
         member_id: resolveEntityId(a.member_id, idMap.members, 'customer creation'),
       }));
     }
+    if (Array.isArray(body.allocations)) {
+      body.allocations = body.allocations.map((a) => ({
+        ...a,
+        installment_id: resolveEntityId(a.installment_id, idMap.installments, 'ticket allocation'),
+      }));
+    }
   }
 
   return { endpoint, body };
@@ -642,7 +667,7 @@ export async function syncOutbox() {
             // Ignore if no tickets
           }
           await saveIdMap(idMap);
-        } else if (entry.kind === 'collection' && result?.id) {
+        } else if ((entry.kind === 'collection' || entry.kind === 'collection_bulk') && result?.id) {
           idMap.payments[`offline-${entry.uuid}`] = Number(result.id);
           await saveIdMap(idMap);
         } else if (entry.kind === 'prize_disburse' && result?.id) {

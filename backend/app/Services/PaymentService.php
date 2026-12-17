@@ -200,8 +200,8 @@ class PaymentService
         }
 
         $seenIds = [];
-        $ticketId = null;
         $memberId = null;
+        $groupId = null;
         $validatedRows = [];
 
         foreach ($allocations as $item) {
@@ -228,11 +228,11 @@ class PaymentService
             if (!$ticket) {
                 throw new InvalidArgumentException('Ticket not found for selected installment.');
             }
-            if ($ticketId === null) {
-                $ticketId = (int) $ticket['id'];
+            if ($memberId === null) {
                 $memberId = (int) $ticket['member_id'];
-            } elseif ($ticketId !== (int) $ticket['id']) {
-                throw new InvalidArgumentException('All selected installments must belong to the same member ticket.');
+                $groupId = (int) $ticket['group_id'];
+            } elseif ($memberId !== (int) $ticket['member_id'] || $groupId !== (int) $ticket['group_id']) {
+                throw new InvalidArgumentException('All selected installments must belong to the same member and chit group.');
             }
 
             $group = $this->groups->find((int) $ticket['group_id']);
@@ -254,7 +254,11 @@ class PaymentService
                 throw new InvalidArgumentException("Amount ₹{$amt} exceeds remaining due of ₹{$remaining} for Installment #{$installment['installment_number']}.");
             }
 
-            $validatedRows[] = ['installment' => $installment, 'amount' => $amt];
+            $validatedRows[] = [
+                'installment' => $installment,
+                'ticket_id' => (int) $ticket['id'],
+                'amount' => $amt,
+            ];
         }
 
         $bankAccountId = $this->resolveBankAccountId((string) $data['payment_mode'], $data['bank_account_id'] ?? null);
@@ -276,7 +280,7 @@ class PaymentService
                 $paymentId = $this->payments->create($pdo, [
                     'payment_type' => 'collection',
                     'member_id' => $memberId,
-                    'group_ticket_id' => $ticketId,
+                    'group_ticket_id' => $row['ticket_id'],
                     'installment_id' => $instId,
                     'amount' => $amt,
                     'payment_mode' => $data['payment_mode'],
@@ -309,11 +313,8 @@ class PaymentService
             ]);
         }
 
-        if ($ticketId !== null) {
-            $t = $this->tickets->find($ticketId);
-            if ($t) {
-                (new ChitGroupService())->evaluateCompletion((int) $t['group_id'], $userId);
-            }
+        if ($groupId !== null) {
+            (new ChitGroupService())->evaluateCompletion($groupId, $userId);
         }
 
         return $this->payments->find($createdIds[0]);

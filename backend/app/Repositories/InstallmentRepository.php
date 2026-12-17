@@ -283,6 +283,10 @@ class InstallmentRepository
             "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
         );
 
+        if (!empty($filters['grouped'])) {
+            return $this->dueListGroupedPaginated($filters, $page, $limit, $sortExpr, $sortDir);
+        }
+
         [$whereSql, $countJoins, $params, $needsMemberJoinForCount] = $this->buildDueWhere($filters);
 
         $countStmt = $pdo->prepare("SELECT COUNT(*) FROM installments i $countJoins $whereSql");
@@ -330,6 +334,163 @@ class InstallmentRepository
         Paginator::bindAndExecute($stmt, $params, $limit, $offset);
 
         return ['data' => $stmt->fetchAll(), 'total' => $total];
+    }
+
+    private function dueListGroupedPaginated(
+        array $filters,
+        int $page,
+        int $limit,
+        string $sortExpr = 'i.due_date',
+        string $sortDir = 'ASC'
+    ): array {
+        $pdo = Database::connection();
+        [$whereSql, $baseJoins, $params, $hasMemberJoin] = $this->buildDueWhere($filters);
+        $joins = $baseJoins . ($hasMemberJoin ? '' : ' JOIN members m ON m.id = gt.member_id');
+
+        $countStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM (
+                SELECT gt.member_id, gt.group_id, i.installment_number
+                FROM installments i
+                $joins
+                $whereSql
+                GROUP BY gt.member_id, gt.group_id, i.installment_number
+            ) grouped_due"
+        );
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        if ($total === 0) {
+            return ['data' => [], 'total' => 0];
+        }
+
+        $groupSortExpr = match ($sortExpr) {
+            'i.due_date' => 'MIN(i.due_date)',
+            'i.installment_number' => 'i.installment_number',
+            'i.due_amount' => 'SUM(i.due_amount)',
+            'm.name' => 'MIN(m.name)',
+            'g.name' => 'MIN(g.name)',
+            'i.status' => "CASE WHEN SUM(i.paid_amount) >= SUM(i.due_amount) THEN 'paid' WHEN SUM(i.paid_amount) > 0 THEN 'partial' WHEN MIN(CASE WHEN i.status = 'overdue' THEN 0 ELSE 1 END) = 0 THEN 'overdue' ELSE 'pending' END",
+            default => 'MIN(i.due_date)',
+        };
+
+        $offset = ($page - 1) * $limit;
+        $keySql = "SELECT gt.member_id, gt.group_id, i.installment_number
+                   FROM installments i
+                   $joins
+                   $whereSql
+                   GROUP BY gt.member_id, gt.group_id, i.installment_number
+                   ORDER BY $groupSortExpr $sortDir, MIN(m.name) ASC, MIN(g.name) ASC, i.installment_number ASC
+                   LIMIT :limit OFFSET :offset";
+
+        $keyStmt = $pdo->prepare($keySql);
+        Paginator::bindAndExecute($keyStmt, $params, $limit, $offset);
+        $keys = $keyStmt->fetchAll();
+
+        if (empty($keys)) {
+            return ['data' => [], 'total' => $total];
+        }
+
+        $tupleClauses = [];
+        $detailParams = $params;
+        foreach ($keys as $idx => $k) {
+            $tupleClauses[] = "(gt.member_id = :gm_$idx AND gt.group_id = :gg_$idx AND i.installment_number = :gi_$idx)";
+            $detailParams["gm_$idx"] = (int) $k['member_id'];
+            $detailParams["gg_$idx"] = (int) $k['group_id'];
+            $detailParams["gi_$idx"] = (int) $k['installment_number'];
+        }
+        $tupleSql = implode(' OR ', $tupleClauses);
+
+        $detailSql = "SELECT i.id, i.group_ticket_id, i.installment_number, i.due_date, i.due_amount, i.winner_extra_amount, i.paid_amount, i.status,
+                             gt.ticket_number, gt.group_id, g.name AS group_name, g.group_code, g.status AS group_status, g.monthly_installment AS base_monthly_installment,
+                             m.id AS member_id, m.name AS member_name, m.member_code, m.phone AS member_phone
+                      FROM installments i
+                      JOIN group_tickets gt ON gt.id = i.group_ticket_id
+                      JOIN chit_groups g ON g.id = gt.group_id
+                      JOIN members m ON m.id = gt.member_id
+                      $whereSql AND ($tupleSql)
+                      ORDER BY gt.ticket_number ASC, i.id ASC";
+
+        $detailStmt = $pdo->prepare($detailSql);
+        $detailStmt->execute($detailParams);
+        $rows = $detailStmt->fetchAll();
+
+        $buckets = [];
+        foreach ($rows as $r) {
+            $bKey = "{$r['member_id']}:{$r['group_id']}:{$r['installment_number']}";
+            $buckets[$bKey][] = $r;
+        }
+
+        $grouped = [];
+        foreach ($keys as $k) {
+            $bKey = "{$k['member_id']}:{$k['group_id']}:{$k['installment_number']}";
+            $tickets = $buckets[$bKey] ?? [];
+            if (empty($tickets)) {
+                continue;
+            }
+            $first = $tickets[0];
+            $sumDue = 0.0;
+            $sumExtra = 0.0;
+            $sumPaid = 0.0;
+            $minDueDate = $first['due_date'];
+            $hasOverdue = false;
+
+            foreach ($tickets as $t) {
+                $sumDue += (float) $t['due_amount'];
+                $sumExtra += (float) ($t['winner_extra_amount'] ?? 0);
+                $sumPaid += (float) $t['paid_amount'];
+                if ($t['due_date'] && (!$minDueDate || $t['due_date'] < $minDueDate)) {
+                    $minDueDate = $t['due_date'];
+                }
+                if ($t['status'] === 'overdue') {
+                    $hasOverdue = true;
+                }
+            }
+
+            $sumDue = round($sumDue, 2);
+            $sumExtra = round($sumExtra, 2);
+            $sumPaid = round($sumPaid, 2);
+            $balance = max(0.0, round($sumDue - $sumPaid, 2));
+
+            if ($balance <= 0.009) {
+                $status = 'paid';
+            } elseif ($sumPaid > 0.009) {
+                $status = 'partial';
+            } elseif ($hasOverdue) {
+                $status = 'overdue';
+            } else {
+                $status = 'pending';
+            }
+
+            $grouped[] = [
+                'id' => "grp-{$k['member_id']}-{$k['group_id']}-{$k['installment_number']}",
+                'is_grouped' => true,
+                'member_id' => (int) $first['member_id'],
+                'member_name' => $first['member_name'],
+                'member_code' => $first['member_code'],
+                'member_phone' => $first['member_phone'],
+                'group_id' => (int) $first['group_id'],
+                'group_name' => $first['group_name'],
+                'group_code' => $first['group_code'],
+                'group_status' => $first['group_status'],
+                'base_monthly_installment' => $first['base_monthly_installment'],
+                'installment_number' => (int) $first['installment_number'],
+                'due_date' => $minDueDate,
+                'due_amount' => $sumDue,
+                'winner_extra_amount' => $sumExtra,
+                'paid_amount' => $sumPaid,
+                'balance' => $balance,
+                'status' => $status,
+                'is_paid' => $status === 'paid',
+                'ticket_count' => count($tickets),
+                'ticket_numbers' => array_map(fn ($t) => $t['ticket_number'], $tickets),
+                'tickets' => $tickets,
+                'installment_id' => count($tickets) === 1 ? (int) $first['id'] : null,
+                'group_ticket_id' => count($tickets) === 1 ? (int) $first['group_ticket_id'] : null,
+                'ticket_number' => count($tickets) === 1 ? $first['ticket_number'] : null,
+            ];
+        }
+
+        return ['data' => $grouped, 'total' => $total];
     }
 
     public function monthlySummary(array $filters): array

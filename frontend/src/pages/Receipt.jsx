@@ -29,6 +29,21 @@ export default function Receipt() {
             return;
           }
           const isRefund = entry.kind === 'refund' || /^\/installments\/\d+\/refund$/.test(entry.endpoint || '');
+          const isBulk = entry.kind === 'collection_bulk' || Array.isArray(entry.body?.allocations);
+          const bulkItems = isBulk
+            ? (entry.meta?.allocations || entry.body?.allocations || []).map((a, idx) => ({
+                id: `${entry.uuid}-${idx}`,
+                receipt_number: `PENDING-${entry.uuid.slice(0, 8).toUpperCase()}`,
+                ticket_number: a.ticket_number || '',
+                installment_number: a.installment_number || entry.meta?.installment_number || '',
+                due_date: a.due_date || entry.meta?.due_date || '',
+                amount: a.amount,
+              }))
+            : null;
+          const totalAmt = isBulk
+            ? entry.meta?.total_amount ||
+              (entry.body?.allocations || []).reduce((s, a) => s + Number(a.amount || 0), 0).toFixed(2)
+            : entry.body.amount;
           setPayment({
             receipt_number: `PENDING-${entry.uuid.slice(0, 8).toUpperCase()}`,
             payment_type: isRefund ? 'refund' : 'collection',
@@ -48,7 +63,9 @@ export default function Receipt() {
             bank_name: entry.meta?.bank_name || '',
             bank_account_number: entry.meta?.bank_account_number || '',
             verification_notes: entry.body.reason || '',
-            amount: entry.body.amount,
+            amount: totalAmt,
+            batch_items: bulkItems && bulkItems.length > 1 ? bulkItems : null,
+            batch_total: bulkItems && bulkItems.length > 1 ? totalAmt : null,
             is_offline: true,
             sync_status: entry.status === 'failed' ? 'Failed Sync' : 'Pending Sync',
           });
@@ -63,6 +80,10 @@ export default function Receipt() {
   if (!payment) return <div className="empty-state">Loading...</div>;
 
   const footerNote = settings?.receipt_footer_note?.trim() || 'This is a system-generated receipt.';
+  const batchTickets = Array.isArray(payment.batch_items)
+    ? [...new Set(payment.batch_items.map((i) => i.ticket_number).filter((t) => t !== undefined && t !== null && t !== ''))]
+    : [];
+  const hasMultiTickets = batchTickets.length > 1;
 
   return (
     <div className="receipt-wrap">
@@ -104,7 +125,14 @@ export default function Receipt() {
               <tr><td>Phone</td><td style={{ textAlign: 'right' }}>{payment.member_phone}</td></tr>
             )}
             {payment.group_name && (
-              <tr><td>Group / Ticket</td><td style={{ textAlign: 'right' }}>{payment.group_name} #{payment.ticket_number}</td></tr>
+              <tr>
+                <td>{hasMultiTickets ? 'Group / Tickets' : 'Group / Ticket'}</td>
+                <td style={{ textAlign: 'right' }}>
+                  {hasMultiTickets
+                    ? `${payment.group_name} (${batchTickets.map((tn) => `#${tn}`).join(', ')})`
+                    : `${payment.group_name}${payment.ticket_number ? ` #${payment.ticket_number}` : ''}`}
+                </td>
+              </tr>
             )}
             {payment.installment_number && (
               <tr>
@@ -150,11 +178,12 @@ export default function Receipt() {
         {Array.isArray(payment.batch_items) && payment.batch_items.length > 1 && (
           <>
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-              Month-Wise Installment Allocation
+              {hasMultiTickets ? 'Ticket-Wise Payment Allocation' : 'Month-Wise Installment Allocation'}
             </div>
             <table style={{ width: '100%', fontSize: 13, marginBottom: 10 }}>
               <thead>
                 <tr>
+                  {hasMultiTickets && <th style={{ textAlign: 'left' }}>Ticket #</th>}
                   <th style={{ textAlign: 'left' }}>Inst #</th>
                   <th style={{ textAlign: 'left' }}>Month</th>
                   <th style={{ textAlign: 'left' }}>Due Date</th>
@@ -165,6 +194,7 @@ export default function Receipt() {
               <tbody>
                 {payment.batch_items.map((item) => (
                   <tr key={item.id}>
+                    {hasMultiTickets && <td>#{item.ticket_number}</td>}
                     <td>#{item.installment_number}</td>
                     <td>{formatMonthLabel(item.due_date) || '-'}</td>
                     <td>{formatDate(item.due_date)}</td>

@@ -189,12 +189,13 @@ class PaymentRepository
             $meta = json_decode((string) $row['documents_json'], true);
             if (is_array($meta) && !empty($meta['batch_id'])) {
                 $batchStmt = Database::connection()->prepare(
-                    'SELECT p.id, p.receipt_number, p.installment_id, p.amount, p.status,
-                            i.installment_number, i.due_date
+                    'SELECT p.id, p.receipt_number, p.installment_id, p.group_ticket_id, p.amount, p.status,
+                            i.installment_number, i.due_date, gt.ticket_number
                      FROM payments p
                      LEFT JOIN installments i ON i.id = p.installment_id
+                     LEFT JOIN group_tickets gt ON gt.id = p.group_ticket_id
                      WHERE p.documents_json = :dj
-                     ORDER BY i.installment_number ASC, p.id ASC'
+                     ORDER BY gt.ticket_number ASC, i.installment_number ASC, p.id ASC'
                 );
                 $batchStmt->execute(['dj' => $row['documents_json']]);
                 $items = $batchStmt->fetchAll();

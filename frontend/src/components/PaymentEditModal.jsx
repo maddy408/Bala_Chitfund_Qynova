@@ -27,29 +27,44 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const isMultiTicket = Array.isArray(installment.tickets) && installment.tickets.length > 1;
+  const tickets = isMultiTicket ? installment.tickets : [installment];
+
   useEffect(() => {
     let active = true;
     setLoading(true);
-    const loadHistory = isOfflineId(installment.id)
-      ? Promise.resolve({
-          summary: {
-            due_amount: Number(installment.due_amount || 0),
-            total_collected: 0,
-            total_refunded: 0,
-            net_paid: 0,
-            balance: Number(installment.due_amount || 0),
-          },
-          transactions: [],
-        })
-      : api.get(`/installments/${installment.id}/history`);
-    loadHistory
-      .then(async (res) => {
+    const outboxPromise = getActiveOutboxEntries();
+
+    const loadOne = (tk) => {
+      const base = isOfflineId(tk.id)
+        ? Promise.resolve({
+            summary: {
+              due_amount: Number(tk.due_amount || 0),
+              total_collected: 0,
+              total_refunded: 0,
+              net_paid: 0,
+              balance: Number(tk.due_amount || 0),
+            },
+            transactions: [],
+          })
+        : api.get(`/installments/${tk.id}/history`);
+      return Promise.all([base, outboxPromise]).then(([res, activeOutbox]) => {
+        const overlaid = applyOutboxToInstallmentHistory(res, tk.id, activeOutbox);
+        return (overlaid.transactions || [])
+          .filter((tx) => tx.payment_type === 'collection' && tx.status !== 'cancelled')
+          .map((tx) => ({
+            ...tx,
+            ticket_number: tx.ticket_number ?? tk.ticket_number,
+          }));
+      });
+    };
+
+    Promise.all(tickets.map(loadOne))
+      .then((lists) => {
         if (!active) return;
-        const activeOutbox = await getActiveOutboxEntries();
-        const overlaid = applyOutboxToInstallmentHistory(res, installment.id, activeOutbox);
-        const list = (overlaid.transactions || []).filter(
-          (tx) => tx.payment_type === 'collection' && tx.status !== 'cancelled'
-        );
+        const list = lists
+          .flat()
+          .sort((a, b) => String(b.created_at || b.payment_date || '').localeCompare(String(a.created_at || a.payment_date || '')));
         setPayments(list);
         if (list.length > 0) {
           const first = list[0];
@@ -198,6 +213,7 @@ export default function PaymentEditModal({ installment, onClose, onSaved }) {
                 <select value={selectedId} onChange={(e) => handleSelect(e.target.value)}>
                   {payments.map((p) => (
                     <option key={p.id} value={p.id}>
+                      {isMultiTicket && p.ticket_number ? `Ticket #${p.ticket_number} · ` : ''}
                       {p.receipt_number} · {formatCurrency(p.amount)} · {p.payment_date}
                     </option>
                   ))}

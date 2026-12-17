@@ -76,6 +76,28 @@ function formatInstallmentMonth(dateStr) {
   return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 }
 
+function formatTicketSummary(item) {
+  const count = Number(item.ticket_count || (Array.isArray(item.tickets) ? item.tickets.length : 1));
+  if (count <= 1) {
+    const num = item.ticket_number ?? item.tickets?.[0]?.ticket_number ?? '';
+    return num !== '' ? `Ticket #${num}` : '';
+  }
+  const nums = (item.ticket_numbers || item.tickets?.map((t) => t.ticket_number) || []).filter(
+    (n) => n !== undefined && n !== null && n !== ''
+  );
+  const preview = nums.slice(0, 4).map((n) => `#${n}`).join(', ');
+  const more = nums.length > 4 ? ` +${nums.length - 4} more` : '';
+  return preview ? `${count} Tickets (${preview}${more})` : `${count} Tickets`;
+}
+
+function getTargetTicketInstallment(item) {
+  if (!Array.isArray(item?.tickets) || item.tickets.length === 0) return item;
+  const unpaid = item.tickets.find(
+    (t) => t.status !== 'paid' && Number(t.due_amount || 0) - Number(t.paid_amount || 0) > 0.009
+  );
+  return unpaid || item.tickets[0];
+}
+
 function statusBadgeClass(status, isPaid) {
   if (isPaid || status === 'paid') return 'badge-success';
   if (status === 'partial') return 'badge-warning';
@@ -200,7 +222,7 @@ export default function Collections() {
     const dueToDate = dueParams.filters.to_date || '';
     const monthParam = dueToDate ? '' : `&view=month&month=${encodeURIComponent(selectedMonth)}`;
     api
-      .getWithMeta(`/installments/due?${dueQueryStr}${monthParam}`)
+      .getWithMeta(`/installments/due?${dueQueryStr}${monthParam}&grouped=1`)
       .then(async ({ data, fromCache, cachedAt }) => {
         if (data.pagination?.total_pages > 0 && dueParams.page > data.pagination.total_pages) {
           dueParams.setPage(data.pagination.total_pages);
@@ -218,6 +240,7 @@ export default function Collections() {
             groupId: dueParams.filters.group_id,
             status: dueParams.filters.status,
             search: dueParams.search,
+            grouped: true,
           }
         );
         let filteredItems =
@@ -244,6 +267,7 @@ export default function Collections() {
             groupId: dueParams.filters.group_id,
             status: dueParams.filters.status,
             search: dueParams.search,
+            grouped: true,
           });
           setDue(overlaid.items);
           setDueSummary(overlaid.summary);
@@ -399,19 +423,20 @@ export default function Collections() {
   }
 
   function openReminderWhatsApp(i) {
+    const target = getTargetTicketInstallment(i);
     const templateKey =
-      i.status === 'partial'
+      target.status === 'partial'
         ? 'partial_payment_reminder'
-        : i.status === 'overdue'
+        : target.status === 'overdue'
           ? 'overdue_reminder'
           : 'due_reminder';
-    const existingQueued = findReminderForInstallment(reminderQueue, i.id, templateKey);
+    const existingQueued = findReminderForInstallment(reminderQueue, target.id, templateKey);
     setWhatsAppCtx({
       templateKey,
-      context: { installment_id: i.id },
-      memberId: i.member_id,
-      groupTicketId: i.group_ticket_id,
-      installment: i,
+      context: { installment_id: target.id },
+      memberId: target.member_id,
+      groupTicketId: target.group_ticket_id,
+      installment: target,
       queuedReminder: existingQueued && existingQueued.status !== 'sent' ? existingQueued : null,
     });
   }
@@ -697,9 +722,12 @@ export default function Collections() {
                   <tbody>
                     {due.map((i, idx) => {
                       const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
-                      const isPaid = i.status === 'paid' || rem <= 0;
+                      const isPaid = i.status === 'paid' || rem <= 0.009;
                       const instMonth = formatInstallmentMonth(i.due_date);
-                      const rowReminder = findReminderForInstallment(reminderQueue, i.id);
+                      const rowReminder = (i.tickets || [i])
+                        .map((tk) => findReminderForInstallment(reminderQueue, tk.id))
+                        .find(Boolean);
+                      const ticketSummary = formatTicketSummary(i);
                       return (
                         <tr key={i.id}>
                           <td>{(duePagination.page - 1) * duePagination.limit + idx + 1}</td>
@@ -713,7 +741,7 @@ export default function Collections() {
                             <div className="collections-member-name">
                               {i.group_name}{i.group_code ? ` (${i.group_code})` : ''}
                             </div>
-                            <div className="collections-member-sub">Ticket #{i.ticket_number}</div>
+                            <div className="collections-member-sub">{ticketSummary}</div>
                           </td>
                           <td>
                             <div className="collections-member-name">#{i.installment_number}</div>
@@ -816,9 +844,12 @@ export default function Collections() {
               <div className="collections-mobile-list">
                 {due.map((i) => {
                   const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
-                  const isPaid = i.status === 'paid' || rem <= 0;
+                  const isPaid = i.status === 'paid' || rem <= 0.009;
                   const instMonth = formatInstallmentMonth(i.due_date);
-                  const rowReminder = findReminderForInstallment(reminderQueue, i.id);
+                  const rowReminder = (i.tickets || [i])
+                    .map((tk) => findReminderForInstallment(reminderQueue, tk.id))
+                    .find(Boolean);
+                  const ticketSummary = formatTicketSummary(i);
                   return (
                     <div key={i.id} className="collection-mobile-card">
                       <div className="collection-mobile-top">
@@ -849,7 +880,7 @@ export default function Collections() {
                         </div>
                       </div>
                       <div className="collection-mobile-meta">
-                        <span>{i.group_name}{i.group_code ? ` (${i.group_code})` : ''} #{i.ticket_number}</span>
+                        <span>{i.group_name}{i.group_code ? ` (${i.group_code})` : ''} · {ticketSummary}</span>
                         <span>Inst #{i.installment_number}{instMonth ? ` (${instMonth})` : ''}</span>
                         <span>Due {formatDate(i.due_date)}</span>
                       </div>

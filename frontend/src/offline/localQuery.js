@@ -1,5 +1,6 @@
 import { cacheGetAllByPrefix, cacheGetEntry } from './db.js';
 import { applyOutboxToDueInstallments, applyOutboxToMembers, getActiveOutboxEntries } from './overlay.js';
+import { groupInstallmentRows } from '../utils/groupInstallments.js';
 
 function parsePath(path) {
   const [pathname, qs = ''] = String(path || '').split('?');
@@ -7,7 +8,7 @@ function parsePath(path) {
   return { pathname, params };
 }
 
-function collectCachedItems(entries, dedupeKey = 'id') {
+function collectCachedItems(entries, dedupeKey = 'id', unwrapTickets = false) {
   const map = new Map();
   let latestCachedAt = null;
   const ordered = [...(entries || [])].sort((a, b) => (b?.cachedAt || 0) - (a?.cachedAt || 0));
@@ -16,7 +17,10 @@ function collectCachedItems(entries, dedupeKey = 'id') {
       latestCachedAt = entry.cachedAt;
     }
     const data = entry?.data;
-    const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+    const rawList = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+    const list = unwrapTickets
+      ? rawList.flatMap((it) => (Array.isArray(it?.tickets) && it.tickets.length > 0 ? it.tickets : [it]))
+      : rawList;
     for (const item of list) {
       if (!item || item[dedupeKey] === undefined || item[dedupeKey] === null) continue;
       const k = String(item[dedupeKey]);
@@ -379,7 +383,7 @@ export async function resolveOfflineGet(path) {
     const ticketId = ticketInstMatch[1];
     const groupRows = (await cacheGetAllByPrefix('/groups/')).filter((r) => /^\/groups\/\d+\/installments/.test(r.key));
     const dueRows = await cacheGetAllByPrefix('/installments/due');
-    const { items, cachedAt } = collectCachedItems([...groupRows, ...dueRows]);
+    const { items, cachedAt } = collectCachedItems([...groupRows, ...dueRows], 'id', true);
     const filtered = items.filter((i) => String(i.group_ticket_id) === ticketId);
     if (filtered.length === 0) return null;
     return { data: sortItems(filtered, 'installment_number', 'asc'), cachedAt };
@@ -393,7 +397,7 @@ export async function resolveOfflineGet(path) {
 
     const groupRows = (await cacheGetAllByPrefix('/groups/')).filter((r) => /^\/groups\/\d+\/installments/.test(r.key));
     const dueRows = await cacheGetAllByPrefix('/installments/due');
-    const { items: allInsts, cachedAt: instCachedAt } = collectCachedItems([...dueRows, ...groupRows]);
+    const { items: allInsts, cachedAt: instCachedAt } = collectCachedItems([...dueRows, ...groupRows], 'id', true);
     const inst = allInsts.find((i) => String(i.id) === instId);
     if (!inst) return null;
 
@@ -475,12 +479,13 @@ export async function resolveOfflineGet(path) {
       };
     });
 
-    const { items, cachedAt } = collectCachedItems([...dueRows, ...enrichedGroupInstRows]);
+    const { items, cachedAt } = collectCachedItems([...dueRows, ...enrichedGroupInstRows], 'id', true);
     const month = params.get('month') || '';
     const toDate = params.get('to_date') || '';
     const status = params.get('status') || '';
     const groupId = params.get('group_id') || '';
     const search = params.get('search') || '';
+    const grouped = params.get('grouped') === '1' || params.get('grouped') === 'true';
     const filtered = items.filter((inst) => {
       if (inst.group_status === 'cancelled') return false;
       if (month && inst.due_date && !String(inst.due_date).startsWith(month)) return false;
@@ -492,7 +497,8 @@ export async function resolveOfflineGet(path) {
       if (status && status !== 'unpaid' && status !== 'collected' && inst.status !== status) return false;
       return matchesSearch(inst, search, ['member_name', 'member_phone', 'member_code', 'group_name', 'group_code', 'ticket_number']);
     });
-    const sorted = sortItems(filtered, params.get('sort_by') || 'due_date', params.get('sort_dir') || 'asc');
+    const listToSort = grouped ? groupInstallmentRows(filtered) : filtered;
+    const sorted = sortItems(listToSort, params.get('sort_by') || 'due_date', params.get('sort_dir') || 'asc');
     const totalDue = round2(filtered.reduce((s, i) => s + Number(i.due_amount || 0), 0));
     const collected = round2(filtered.reduce((s, i) => s + Number(i.paid_amount || 0), 0));
     const paidCount = filtered.filter((i) => i.is_paid || i.status === 'paid').length;
