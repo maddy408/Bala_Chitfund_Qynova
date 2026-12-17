@@ -8,6 +8,7 @@ use App\Repositories\ChitGroupRepository;
 use App\Repositories\GroupTicketRepository;
 use App\Repositories\InstallmentRepository;
 use App\Repositories\MemberRepository;
+use App\Repositories\TicketTransferRepository;
 use InvalidArgumentException;
 
 class GroupTicketService
@@ -17,6 +18,7 @@ class GroupTicketService
         private InstallmentRepository $installments = new InstallmentRepository(),
         private ChitGroupRepository $groups = new ChitGroupRepository(),
         private MemberRepository $members = new MemberRepository(),
+        private TicketTransferRepository $transfers = new TicketTransferRepository(),
     ) {
     }
 
@@ -226,8 +228,84 @@ class GroupTicketService
         return array_values(array_filter(array_map(fn ($id) => $this->tickets->find($id), $createdTickets)));
     }
 
-    public function replaceMember(int $groupId, int $ticketId, int $newMemberId, ?int $userId, string $reason = ''): array
+    public function transferHistory(int $groupId, ?int $ticketId = null): array
     {
+        return $this->transfers->forGroup($groupId, $ticketId);
+    }
+
+    public function replacePreview(int $groupId, int $ticketId, string $effectiveDate): array
+    {
+        $ticket = $this->tickets->find($ticketId);
+        if (!$ticket || (int) $ticket['group_id'] !== $groupId) {
+            throw new InvalidArgumentException('Ticket not found in this chit group');
+        }
+
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $effectiveDate);
+        if (!$dt || $dt->format('Y-m-d') !== $effectiveDate) {
+            throw new InvalidArgumentException('Effective date must be a valid date (YYYY-MM-DD)');
+        }
+
+        $pdo = Database::connection();
+        $instRows = $this->installments->forTicket($ticketId);
+        $oldMemberId = (int) $ticket['member_id'];
+
+        $paidTotal = 0.0;
+        $pastUnpaidTotal = 0.0;
+        $futureUnpaidTotal = 0.0;
+        $pastUnpaidCount = 0;
+        $futureEligibleCount = 0;
+
+        foreach ($instRows as $row) {
+            $ownerId = (int) ($row['member_id'] ?? $oldMemberId);
+            if ($ownerId !== $oldMemberId) {
+                continue;
+            }
+            $due = round((float) $row['due_amount'], 2);
+            $paid = round((float) $row['paid_amount'], 2);
+            $rem = max(0.0, round($due - $paid, 2));
+            $paidTotal = round($paidTotal + $paid, 2);
+
+            if ($rem > 0.009) {
+                if ((string) $row['due_date'] < $effectiveDate) {
+                    $pastUnpaidTotal = round($pastUnpaidTotal + $rem, 2);
+                    $pastUnpaidCount++;
+                } else {
+                    $futureUnpaidTotal = round($futureUnpaidTotal + $rem, 2);
+                    $futureEligibleCount++;
+                }
+            }
+        }
+
+        $prizeStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM payments WHERE group_ticket_id = :tid AND payment_type = 'prize' AND status != 'cancelled'"
+        );
+        $prizeStmt->execute(['tid' => $ticketId]);
+        $hasPrizeSettlement = (int) $prizeStmt->fetchColumn() > 0;
+        $isWinnerTicket = ($ticket['status'] ?? '') === 'won' || !empty($ticket['won_auction_id']);
+
+        return [
+            'ticket' => $ticket,
+            'effective_date' => $effectiveDate,
+            'paid_amount_at_transfer' => $paidTotal,
+            'past_unpaid_balance' => $pastUnpaidTotal,
+            'past_unpaid_count' => $pastUnpaidCount,
+            'future_unpaid_balance' => $futureUnpaidTotal,
+            'future_eligible_count' => $futureEligibleCount,
+            'is_winner_ticket' => $isWinnerTicket,
+            'has_prize_settlement' => $hasPrizeSettlement,
+        ];
+    }
+
+    public function replaceMember(int $groupId, int $ticketId, array $payload, ?int $userId, string $userRole = 'staff'): array
+    {
+        $clientUuid = !empty($payload['client_uuid']) ? trim((string) $payload['client_uuid']) : null;
+        if ($clientUuid) {
+            $existing = $this->transfers->findByClientUuid($clientUuid);
+            if ($existing) {
+                return $this->tickets->find((int) $existing['group_ticket_id']);
+            }
+        }
+
         $group = $this->groups->find($groupId);
         if (!$group) {
             throw new InvalidArgumentException('Chit group not found');
@@ -236,17 +314,23 @@ class GroupTicketService
             throw new InvalidArgumentException('Members can only be replaced in an active chit group');
         }
 
-        $ticket = $this->tickets->find($ticketId);
-        if (!$ticket || (int) $ticket['group_id'] !== $groupId) {
-            throw new InvalidArgumentException('Ticket not found in this chit group');
-        }
-        if ($ticket['status'] !== 'active' || !empty($ticket['won_auction_id'])) {
-            throw new InvalidArgumentException('Cannot replace member on a ticket that has already won an auction or is completed; winner status cannot be transferred.');
+        $newMemberId = (int) ($payload['member_id'] ?? 0);
+        if ($newMemberId <= 0) {
+            throw new InvalidArgumentException('Replacement member is required');
         }
 
-        $oldMemberId = (int) $ticket['member_id'];
-        if ($newMemberId === $oldMemberId) {
-            throw new InvalidArgumentException('Please select a different member to replace the current member.');
+        $effectiveDate = trim((string) ($payload['effective_date'] ?? date('Y-m-d')));
+        $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $effectiveDate);
+        if (!$dt || $dt->format('Y-m-d') !== $effectiveDate) {
+            throw new InvalidArgumentException('Effective date must be a valid date (YYYY-MM-DD)');
+        }
+
+        $transferOutstandingBalance = !empty($payload['transfer_outstanding_balance']);
+        $approveWinnerTransfer = !empty($payload['approve_winner_transfer']);
+        $reason = trim((string) ($payload['reason'] ?? ''));
+
+        if ($transferOutstandingBalance && $userRole !== 'owner') {
+            throw new InvalidArgumentException('Only the owner can approve transferring old unpaid balances to the new member.');
         }
 
         $newMember = $this->members->find($newMemberId);
@@ -257,13 +341,98 @@ class GroupTicketService
             throw new InvalidArgumentException('Cannot assign an inactive member to a ticket');
         }
 
-        $oldMember = $this->members->find($oldMemberId);
-
         $pdo = Database::connection();
         $pdo->beginTransaction();
         try {
-            // Only updates group_tickets.member_id; existing payments, ledgers, and auction records remain untouched.
+            $lock = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+            $tStmt = $pdo->prepare("SELECT * FROM group_tickets WHERE id = :id AND group_id = :gid$lock");
+            $tStmt->execute(['id' => $ticketId, 'gid' => $groupId]);
+            $ticket = $tStmt->fetch();
+            if (!$ticket) {
+                throw new InvalidArgumentException('Ticket not found in this chit group');
+            }
+            if (!in_array($ticket['status'], ['active', 'won'], true)) {
+                throw new InvalidArgumentException('Cannot replace member on a completed ticket.');
+            }
+
+            $oldMemberId = (int) $ticket['member_id'];
+            if ($newMemberId === $oldMemberId) {
+                throw new InvalidArgumentException('Please select a different member to replace the current member.');
+            }
+
+            $prizeStmt = $pdo->prepare(
+                "SELECT COUNT(*) FROM payments WHERE group_ticket_id = :tid AND payment_type = 'prize' AND status != 'cancelled'"
+            );
+            $prizeStmt->execute(['tid' => $ticketId]);
+            $hasPrizeSettlement = (int) $prizeStmt->fetchColumn() > 0;
+            $isWinnerTicket = $ticket['status'] === 'won' || !empty($ticket['won_auction_id']);
+
+            if ($isWinnerTicket || $hasPrizeSettlement) {
+                if ($userRole !== 'owner' || !$approveWinnerTransfer) {
+                    throw new InvalidArgumentException(
+                        'Transferring a ticket with a previous auction win or prize settlement requires explicit Owner special approval.'
+                    );
+                }
+            }
+
+            $oldMember = $this->members->find($oldMemberId);
+
+            // Lock and inspect installments for this ticket
+            $instStmt = $pdo->prepare(
+                "SELECT id, due_date, due_amount, paid_amount, member_id FROM installments WHERE group_ticket_id = :tid$lock"
+            );
+            $instStmt->execute(['tid' => $ticketId]);
+            $instRows = $instStmt->fetchAll();
+
+            $paidAtTransfer = 0.0;
+            $outstandingPastBalance = 0.0;
+            $updInstStmt = $pdo->prepare('UPDATE installments SET member_id = :member_id, updated_at = NOW() WHERE id = :id');
+
+            foreach ($instRows as $inst) {
+                $currentOwner = $inst['member_id'] !== null ? (int) $inst['member_id'] : $oldMemberId;
+                // Do not reassign historical unpaid dues belonging to an even earlier member
+                if ($currentOwner !== $oldMemberId) {
+                    continue;
+                }
+                $due = round((float) $inst['due_amount'], 2);
+                $paid = round((float) $inst['paid_amount'], 2);
+                $rem = max(0.0, round($due - $paid, 2));
+                $paidAtTransfer = round($paidAtTransfer + $paid, 2);
+
+                if ($rem <= 0.009) {
+                    // Already fully paid: pin to old member so payment & ledger history stays intact
+                    $updInstStmt->execute(['member_id' => $oldMemberId, 'id' => (int) $inst['id']]);
+                } elseif ((string) $inst['due_date'] < $effectiveDate) {
+                    $outstandingPastBalance = round($outstandingPastBalance + $rem, 2);
+                    $targetMember = $transferOutstandingBalance ? $newMemberId : $oldMemberId;
+                    $updInstStmt->execute(['member_id' => $targetMember, 'id' => (int) $inst['id']]);
+                } else {
+                    // Eligible future installment from effective_date onwards
+                    $updInstStmt->execute(['member_id' => $newMemberId, 'id' => (int) $inst['id']]);
+                }
+            }
+
+            // Update group_tickets.member_id; won_auction_id, status, payments, and dividends remain untouched.
             $this->tickets->replaceMember($pdo, $ticketId, $newMemberId);
+
+            $transferId = $this->transfers->create($pdo, [
+                'group_id' => $groupId,
+                'group_ticket_id' => $ticketId,
+                'old_member_id' => $oldMemberId,
+                'new_member_id' => $newMemberId,
+                'effective_date' => $effectiveDate,
+                'transfer_outstanding_balance' => $transferOutstandingBalance,
+                'outstanding_balance_amount' => $outstandingPastBalance,
+                'paid_amount_at_transfer' => $paidAtTransfer,
+                'is_winner_ticket' => $isWinnerTicket,
+                'has_prize_settlement' => $hasPrizeSettlement,
+                'winner_approval_confirmed' => ($isWinnerTicket || $hasPrizeSettlement) && $approveWinnerTransfer,
+                'balance_approved_by' => $transferOutstandingBalance ? $userId : null,
+                'reason' => $reason !== '' ? $reason : null,
+                'transferred_by' => $userId,
+                'client_uuid' => $clientUuid,
+            ]);
+
             $pdo->commit();
         } catch (\Throwable $e) {
             $pdo->rollBack();
@@ -271,6 +440,7 @@ class GroupTicketService
         }
 
         Audit::log($userId, 'replace_member', 'group_ticket', $ticketId, [
+            'transfer_id' => $transferId,
             'group_id' => $groupId,
             'group_code' => $group['group_code'],
             'ticket_number' => (int) $ticket['ticket_number'],
@@ -278,7 +448,13 @@ class GroupTicketService
             'old_member_name' => $oldMember['name'] ?? null,
             'new_member_id' => $newMemberId,
             'new_member_name' => $newMember['name'],
-            'reason' => trim($reason) !== '' ? trim($reason) : 'Member replaced on active ticket',
+            'effective_date' => $effectiveDate,
+            'transfer_outstanding_balance' => $transferOutstandingBalance,
+            'outstanding_balance_amount' => $outstandingPastBalance,
+            'paid_amount_at_transfer' => $paidAtTransfer,
+            'is_winner_ticket' => $isWinnerTicket,
+            'has_prize_settlement' => $hasPrizeSettlement,
+            'reason' => $reason !== '' ? $reason : 'Member replaced on ticket',
         ]);
 
         return $this->tickets->find($ticketId);

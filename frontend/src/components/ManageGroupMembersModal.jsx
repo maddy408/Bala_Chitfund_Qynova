@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from './Modal';
 import MemberFormModal from './MemberFormModal';
 import MemberSearchInput from './MemberSearchInput';
+import TicketReplaceModal from './TicketReplaceModal';
+import TransferHistoryModal from './TransferHistoryModal';
+import { getTicketReplaceEligibility } from '../utils/ticketReplace';
 import { api, ApiError } from '../services/api';
 import { applyOutboxToGroupTickets, applyOutboxToMemberOptions, getActiveOutboxEntries } from '../offline/overlay';
 import { applyTicketMutationsToList } from '../offline/moduleOverlays';
-import { isOfflineId, queueTicketAllocation, queueTicketDelete, queueTicketReplace } from '../offline/sync';
+import { isOfflineId, queueTicketAllocation, queueTicketDelete } from '../offline/sync';
 
 export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
   const [tickets, setTickets] = useState([]);
@@ -23,8 +26,9 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
   // Filter current group tickets
   const [listFilter, setListFilter] = useState('');
 
-  // Inline replace state: { ticket, search, selectedMember }
-  const [replaceState, setReplaceState] = useState(null);
+  // Replace modal target ticket
+  const [replaceTicket, setReplaceTicket] = useState(null);
+  const [showTransferHistory, setShowTransferHistory] = useState(false);
 
   // Inline remove confirmation: ticketId
   const [confirmRemoveId, setConfirmRemoveId] = useState(null);
@@ -89,12 +93,6 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
     }
     return map;
   }, [tickets]);
-
-  const replacePool = useMemo(() => {
-    if (!replaceState) return [];
-    const currentId = String(replaceState.ticket.member_id);
-    return members.filter((m) => String(m.id) !== currentId);
-  }, [members, replaceState]);
 
   const filteredTickets = useMemo(() => {
     const q = listFilter.trim().toLowerCase();
@@ -172,48 +170,6 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
         return;
       }
       setError(err.message || 'Failed to assign member');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleConfirmReplace() {
-    if (!replaceState?.selectedMember) return;
-    const { ticket, selectedMember } = replaceState;
-    setError('');
-    setNotice('');
-    setBusy(true);
-    const offlineOnly =
-      isOfflineId(group.id) ||
-      isOfflineId(ticket.id) ||
-      isOfflineId(selectedMember.id) ||
-      (typeof navigator !== 'undefined' && !navigator.onLine);
-    try {
-      if (offlineOnly) {
-        await queueTicketReplace(group.id, ticket, selectedMember);
-        setReplaceState(null);
-        await notifyParentAndReload(
-          `Ticket #${ticket.ticket_number} reassigned to ${selectedMember.name} (queued for sync).`
-        );
-        return;
-      }
-      await api.post(`/groups/${group.id}/tickets/${ticket.id}/replace`, {
-        member_id: Number(selectedMember.id),
-      });
-      setReplaceState(null);
-      await notifyParentAndReload(
-        `Ticket #${ticket.ticket_number} reassigned to ${selectedMember.name}. Previous member history preserved.`
-      );
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 0) {
-        await queueTicketReplace(group.id, ticket, selectedMember);
-        setReplaceState(null);
-        await notifyParentAndReload(
-          `Ticket #${ticket.ticket_number} reassigned to ${selectedMember.name} (queued for sync).`
-        );
-        return;
-      }
-      setError(err.message || 'Failed to replace member');
     } finally {
       setBusy(false);
     }
@@ -361,63 +317,20 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
               </button>
             </div>
 
-            {/* Inline Replace Panel */}
-            {replaceState && (
-              <div className="manage-replace-panel">
-                <div className="manage-replace-header">
-                  <span>
-                    Replace member on <strong>Ticket #{replaceState.ticket.ticket_number}</strong>{' '}
-                    (currently <strong>{replaceState.ticket.member_name}</strong>)
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-secondary"
-                    onClick={() => setReplaceState(null)}
-                    disabled={busy}
-                  >
-                    Cancel
-                  </button>
-                </div>
-                <div className="manage-replace-note">
-                  Previous member&apos;s payments and ledger history remain preserved. Winner status is never transferred.
-                </div>
-                <div className="manage-replace-controls">
-                  <MemberSearchInput
-                    members={replacePool}
-                    value={replaceState.search}
-                    onChange={(nextSearch) =>
-                      setReplaceState((prev) => ({
-                        ...prev,
-                        search: nextSearch,
-                        selectedMember: null,
-                      }))
-                    }
-                    onSelect={(m) =>
-                      setReplaceState((prev) => ({
-                        ...prev,
-                        search: `${m.name} (${m.member_code})`,
-                        selectedMember: m,
-                      }))
-                    }
-                    loading={loading}
-                    disabled={busy}
-                    autoFocus
-                    ariaLabel="Search replacement member"
-                    placeholder="Search replacement member by name, phone or code..."
-                    emptyText="No matching active members found."
-                    emptyAllText="No other active members available."
-                    renderAction={() => 'Select'}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busy || !replaceState.selectedMember}
-                    onClick={handleConfirmReplace}
-                  >
-                    {busy ? 'Replacing...' : 'Confirm Replace'}
-                  </button>
-                </div>
-              </div>
+            {replaceTicket && (
+              <TicketReplaceModal
+                group={group}
+                ticket={replaceTicket}
+                members={members}
+                onClose={() => setReplaceTicket(null)}
+                onMemberCreated={(created) => {
+                  setMembers((prev) => [created, ...prev.filter((m) => String(m.id) !== String(created.id))]);
+                }}
+                onReplaced={async (msg) => {
+                  setReplaceTicket(null);
+                  await notifyParentAndReload(msg);
+                }}
+              />
             )}
 
             {/* Current Tickets Filter & List */}
@@ -445,7 +358,8 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
               <div className="manage-ticket-list">
                 {filteredTickets.map((t) => {
                   const isConfirmingRemove = confirmRemoveId === t.id;
-                  const canReplace = t.can_replace ?? (t.status === 'active' && !t.won_auction_id);
+                  const replaceCheck = getTicketReplaceEligibility(t, group?.status);
+                  const canReplace = replaceCheck.eligible;
                   const canDelete = Boolean(t.can_delete);
                   return (
                     <div key={t.id} className="manage-ticket-row">
@@ -492,18 +406,10 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
                               type="button"
                               className="btn btn-xs btn-secondary"
                               disabled={busy || !canReplace}
-                              title={
-                                canReplace
-                                  ? 'Replace member on this ticket'
-                                  : 'Won or completed tickets cannot transfer winner status'
-                              }
+                              title={replaceCheck.reason}
                               onClick={() => {
                                 setConfirmRemoveId(null);
-                                setReplaceState({
-                                  ticket: t,
-                                  search: '',
-                                  selectedMember: null,
-                                });
+                                setReplaceTicket(t);
                               }}
                             >
                               Replace
@@ -518,7 +424,7 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
                                   : 'Cannot remove: ticket has payments, bids, dividends, or win'
                               }
                               onClick={() => {
-                                setReplaceState(null);
+                                setReplaceTicket(null);
                                 setConfirmRemoveId(t.id);
                               }}
                             >
@@ -534,7 +440,15 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
             )}
           </div>
 
-          <div className="form-actions">
+          <div className="form-actions" style={{ justifyContent: 'space-between' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setShowTransferHistory(true)}
+              disabled={busy}
+            >
+              Transfer History
+            </button>
             <button
               type="button"
               className="btn"
@@ -546,6 +460,13 @@ export default function ManageGroupMembersModal({ group, onClose, onChanged }) {
           </div>
         </div>
       </Modal>
+
+      {showTransferHistory && (
+        <TransferHistoryModal
+          group={group}
+          onClose={() => setShowTransferHistory(false)}
+        />
+      )}
 
       {showNewMember && (
         <MemberFormModal

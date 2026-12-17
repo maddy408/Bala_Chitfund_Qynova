@@ -120,7 +120,7 @@ class ReportService
 
             case 'dues':
                 Database::connection()->exec(
-                    "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
+                    "UPDATE installments SET status = 'overdue' WHERE status IN ('pending', 'partial') AND paid_amount < due_amount AND due_date < CURDATE()"
                 );
                 [$where, $params] = $this->duesFilterConditions($f);
                 $fullJoinCount = false;
@@ -130,7 +130,7 @@ class ReportService
                     $fullJoinCount = true;
                 }
                 $whereSql = implode(' AND ', $where);
-                $joins = 'JOIN group_tickets gt ON gt.id = i.group_ticket_id JOIN chit_groups g ON g.id = gt.group_id JOIN members m ON m.id = gt.member_id';
+                $joins = 'JOIN group_tickets gt ON gt.id = i.group_ticket_id JOIN chit_groups g ON g.id = gt.group_id JOIN members m ON m.id = COALESCE(i.member_id, gt.member_id)';
                 $countJoins = $fullJoinCount ? $joins : 'JOIN group_tickets gt ON gt.id = i.group_ticket_id JOIN chit_groups g ON g.id = gt.group_id';
                 return [
                     'columns' => ['Member', 'Group', 'Ticket', 'Installment #', 'Due Date', 'Due Amount', 'Paid', 'Remaining', 'Status'],
@@ -334,7 +334,7 @@ class ReportService
     private function dues(array $f): array
     {
         Database::connection()->exec(
-            "UPDATE installments SET status = 'overdue' WHERE status = 'pending' AND due_date < CURDATE()"
+            "UPDATE installments SET status = 'overdue' WHERE status IN ('pending', 'partial') AND paid_amount < due_amount AND due_date < CURDATE()"
         );
         [$where, $params] = $this->duesFilterConditions($f);
 
@@ -370,9 +370,14 @@ class ReportService
             $where[] = 'gt.group_id = :group_id';
             $params['group_id'] = (int) $f['group_id'];
         }
-        if (!empty($f['payment_status']) && in_array($f['payment_status'], ['pending', 'partial', 'overdue'], true)) {
-            $where[] = 'i.status = :payment_status';
-            $params['payment_status'] = $f['payment_status'];
+        if (!empty($f['payment_status'])) {
+            if ($f['payment_status'] === 'pending') {
+                $where[] = "i.status != 'paid' AND i.paid_amount < i.due_amount AND i.due_date >= CURDATE()";
+            } elseif ($f['payment_status'] === 'overdue') {
+                $where[] = "i.status != 'paid' AND i.paid_amount < i.due_amount AND i.due_date < CURDATE()";
+            } elseif ($f['payment_status'] === 'partial') {
+                $where[] = "i.status != 'paid' AND i.paid_amount > 0 AND i.paid_amount < i.due_amount";
+            }
         }
         return [$where, $params];
     }

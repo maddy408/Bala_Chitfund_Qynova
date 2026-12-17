@@ -125,7 +125,10 @@ class PaymentService
             throw new InvalidArgumentException("Cannot record payment for a {$statusLabel} chit group");
         }
 
-        $member = $this->members->find((int) $ticket['member_id']);
+        $responsibleMemberId = !empty($installment['member_id'])
+            ? (int) $installment['member_id']
+            : (int) $ticket['member_id'];
+        $member = $this->members->find($responsibleMemberId);
         if (!$member || !(int) $member['is_active']) {
             throw new InvalidArgumentException('Cannot record payment for a deactivated member');
         }
@@ -154,7 +157,7 @@ class PaymentService
         try {
             $paymentId = $this->payments->create($pdo, [
                 'payment_type' => 'collection',
-                'member_id' => $ticket['member_id'],
+                'member_id' => $responsibleMemberId,
                 'group_ticket_id' => $ticket['id'],
                 'installment_id' => $installment['id'],
                 'amount' => $amount,
@@ -228,10 +231,13 @@ class PaymentService
             if (!$ticket) {
                 throw new InvalidArgumentException('Ticket not found for selected installment.');
             }
+            $responsibleMemberId = !empty($installment['member_id'])
+                ? (int) $installment['member_id']
+                : (int) $ticket['member_id'];
             if ($memberId === null) {
-                $memberId = (int) $ticket['member_id'];
+                $memberId = $responsibleMemberId;
                 $groupId = (int) $ticket['group_id'];
-            } elseif ($memberId !== (int) $ticket['member_id'] || $groupId !== (int) $ticket['group_id']) {
+            } elseif ($memberId !== $responsibleMemberId || $groupId !== (int) $ticket['group_id']) {
                 throw new InvalidArgumentException('All selected installments must belong to the same member and chit group.');
             }
 

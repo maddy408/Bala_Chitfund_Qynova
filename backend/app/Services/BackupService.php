@@ -17,7 +17,7 @@ class BackupService
     /** Tables in FK-safe insert order. */
     private const TABLES = [
         'users', 'licenses', 'registered_devices', 'members', 'chit_groups', 'group_tickets', 'installments',
-        'auctions', 'auction_bids', 'payments', 'dividends', 'message_logs',
+        'auctions', 'auction_bids', 'payments', 'dividends', 'ticket_transfers', 'message_logs',
         'audit_logs', 'app_settings', 'schema_migrations',
     ];
 

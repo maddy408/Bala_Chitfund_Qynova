@@ -512,9 +512,11 @@ class MemberRepository
     public function ledgerTickets(int $memberId): array
     {
         $tickets = Database::connection()->prepare(
-            'SELECT gt.id, gt.ticket_number, gt.status, g.id AS group_id, g.name AS group_name, g.group_code,
+            'SELECT gt.id, gt.ticket_number, gt.member_id, gt.status, gt.won_auction_id,
+                    g.id AS group_id, g.name AS group_name, g.group_code, g.status AS group_status,
                     g.chit_value, g.monthly_installment,
                     COALESCE(a.winner_extra_monthly_amount, 0) AS winner_extra_monthly_amount,
+                    (SELECT COUNT(*) FROM payments p WHERE p.group_ticket_id = gt.id AND p.payment_type = \'prize\' AND p.status != \'cancelled\') AS prize_count,
                     COALESCE(
                         (SELECT i.due_amount
                          FROM installments i
@@ -529,17 +531,35 @@ class MemberRepository
                          LIMIT 1),
                         (g.monthly_installment + COALESCE(a.winner_extra_monthly_amount, 0))
                     ) AS current_monthly_payable,
-                    (SELECT COALESCE(SUM(i.due_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id) AS total_due,
-                    (SELECT COALESCE(SUM(i.paid_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id) AS total_paid,
-                    (SELECT COALESCE(SUM(i.due_amount - i.paid_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id) AS balance_due
+                    (SELECT COALESCE(SUM(i.due_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id AND COALESCE(i.member_id, gt.member_id) = :m_due) AS total_due,
+                    (SELECT COALESCE(SUM(i.paid_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id AND COALESCE(i.member_id, gt.member_id) = :m_paid) AS total_paid,
+                    (SELECT COALESCE(SUM(i.due_amount - i.paid_amount), 0) FROM installments i WHERE i.group_ticket_id = gt.id AND COALESCE(i.member_id, gt.member_id) = :m_bal) AS balance_due
              FROM group_tickets gt
              JOIN chit_groups g ON g.id = gt.group_id
              LEFT JOIN auctions a ON a.id = gt.won_auction_id
              WHERE gt.member_id = :member_id
+                OR EXISTS (
+                    SELECT 1 FROM installments i
+                    WHERE i.group_ticket_id = gt.id AND i.member_id = :m_inst
+                )
              ORDER BY g.name, gt.ticket_number'
         );
-        $tickets->execute(['member_id' => $memberId]);
-        return $tickets->fetchAll();
+        $tickets->execute([
+            'member_id' => $memberId,
+            'm_due' => $memberId,
+            'm_paid' => $memberId,
+            'm_bal' => $memberId,
+            'm_inst' => $memberId,
+        ]);
+        $rows = $tickets->fetchAll();
+        foreach ($rows as &$row) {
+            $row['is_winner_ticket'] = (($row['status'] ?? '') === 'won') || !empty($row['won_auction_id']);
+            $row['has_prize_settlement'] = (int) ($row['prize_count'] ?? 0) > 0;
+            $row['can_replace'] = ((int) $row['member_id'] === $memberId)
+                && (($row['group_status'] ?? 'active') === 'active')
+                && in_array(($row['status'] ?? ''), ['active', 'won'], true);
+        }
+        return $rows;
     }
 
     public function ledgerPaymentsPaginate(

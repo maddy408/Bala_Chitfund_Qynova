@@ -220,19 +220,46 @@ export async function queueTicketDelete(groupId, ticket, reason = '', notifyFn =
   return { deletedLocally: false, queued: true };
 }
 
-export async function queueTicketReplace(groupId, ticket, newMember, reason = '', notifyFn = null) {
+export async function queueTicketReplace(groupId, ticket, newMember, optionsOrReason = '', notifyFn = null) {
+  const opts = typeof optionsOrReason === 'string' ? { reason: optionsOrReason } : (optionsOrReason || {});
+  const effectiveDate = opts.effective_date || new Date().toISOString().slice(0, 10);
+  const transferOutstanding = Boolean(opts.transfer_outstanding_balance);
+  const approveWinner = Boolean(opts.approve_winner_transfer);
+  const reason = (opts.reason || '').trim();
+  const clientUuid = opts.client_uuid || makeUuid();
+
   const entry = makeEntry({
     kind: 'ticket_replace',
     method: 'POST',
     endpoint: `/groups/${groupId}/tickets/${ticket.id}/replace`,
-    body: { member_id: newMember.id, reason },
+    body: {
+      member_id: newMember.id,
+      effective_date: effectiveDate,
+      transfer_outstanding_balance: transferOutstanding,
+      approve_winner_transfer: approveWinner,
+      reason,
+      client_uuid: clientUuid,
+    },
     meta: {
       group_id: groupId,
       ticket_id: ticket.id,
       ticket_number: ticket.ticket_number,
+      old_member_id: ticket.member_id ?? null,
+      old_member_name: ticket.member_name || '',
+      old_member_code: ticket.member_code || '',
+      old_member_phone: ticket.member_phone || '',
+      new_member_id: newMember.id,
       new_member_name: newMember.name,
       new_member_phone: newMember.phone || '',
       new_member_code: newMember.member_code || '',
+      effective_date: effectiveDate,
+      transfer_outstanding_balance: transferOutstanding,
+      outstanding_balance_amount: Number(opts.outstanding_balance_amount || 0),
+      paid_amount_at_transfer: Number(opts.paid_amount_at_transfer || 0),
+      is_winner_ticket: Boolean(opts.is_winner_ticket),
+      has_prize_settlement: Boolean(opts.has_prize_settlement),
+      winner_approval_confirmed: approveWinner,
+      reason,
     },
   });
   await outboxAdd(entry);

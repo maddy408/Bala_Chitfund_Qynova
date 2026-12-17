@@ -1,6 +1,6 @@
 import { cacheGetAllByPrefix, cacheGetEntry } from './db.js';
 import { applyOutboxToDueInstallments, applyOutboxToMembers, getActiveOutboxEntries } from './overlay.js';
-import { groupInstallmentRows } from '../utils/groupInstallments.js';
+import { getLocalTodayStr, groupInstallmentRows, matchesInstallmentStatusFilter } from '../utils/groupInstallments.js';
 
 function parsePath(path) {
   const [pathname, qs = ''] = String(path || '').split('?');
@@ -486,22 +486,21 @@ export async function resolveOfflineGet(path) {
     const groupId = params.get('group_id') || '';
     const search = params.get('search') || '';
     const grouped = params.get('grouped') === '1' || params.get('grouped') === 'true';
+    const todayStr = getLocalTodayStr();
     const filtered = items.filter((inst) => {
       if (inst.group_status === 'cancelled') return false;
       if (month && inst.due_date && !String(inst.due_date).startsWith(month)) return false;
       if (!month && toDate && inst.due_date && String(inst.due_date) > toDate) return false;
-      if (!month && toDate && Number(inst.paid_amount || 0) >= Number(inst.due_amount || 0)) return false;
+      if (!month && toDate && (inst.is_paid || inst.status === 'paid' || Number(inst.paid_amount || 0) >= Number(inst.due_amount || 0))) return false;
       if (groupId && String(inst.group_id || '') !== String(groupId)) return false;
-      if (status === 'unpaid' && (inst.is_paid || inst.status === 'paid')) return false;
-      if (status === 'collected' && !inst.is_paid && inst.status !== 'paid' && inst.status !== 'partial') return false;
-      if (status && status !== 'unpaid' && status !== 'collected' && inst.status !== status) return false;
+      if (status && !matchesInstallmentStatusFilter(inst, status, todayStr)) return false;
       return matchesSearch(inst, search, ['member_name', 'member_phone', 'member_code', 'group_name', 'group_code', 'ticket_number']);
     });
     const listToSort = grouped ? groupInstallmentRows(filtered) : filtered;
     const sorted = sortItems(listToSort, params.get('sort_by') || 'due_date', params.get('sort_dir') || 'asc');
     const totalDue = round2(filtered.reduce((s, i) => s + Number(i.due_amount || 0), 0));
     const collected = round2(filtered.reduce((s, i) => s + Number(i.paid_amount || 0), 0));
-    const paidCount = filtered.filter((i) => i.is_paid || i.status === 'paid').length;
+    const paidCount = filtered.filter((i) => i.is_paid || i.status === 'paid' || Number(i.paid_amount || 0) >= Number(i.due_amount || 0)).length;
     const paginated = paginateItems(sorted, params);
     return {
       data: {

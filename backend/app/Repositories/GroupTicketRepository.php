@@ -238,6 +238,8 @@ class GroupTicketRepository
         $bids = $fetchMap("SELECT group_ticket_id, COUNT(*) AS cnt FROM auction_bids WHERE group_ticket_id IN ($placeholders) GROUP BY group_ticket_id");
         $dividends = $fetchMap("SELECT group_ticket_id, COUNT(*) AS cnt FROM dividends WHERE group_ticket_id IN ($placeholders) GROUP BY group_ticket_id");
         $paidInst = $fetchMap("SELECT group_ticket_id, COUNT(*) AS cnt FROM installments WHERE group_ticket_id IN ($placeholders) AND paid_amount > 0 GROUP BY group_ticket_id");
+        $prizes = $fetchMap("SELECT group_ticket_id, COUNT(*) AS cnt FROM payments WHERE group_ticket_id IN ($placeholders) AND payment_type = 'prize' AND status != 'cancelled' GROUP BY group_ticket_id");
+        $transfers = $fetchMap("SELECT group_ticket_id, COUNT(*) AS cnt FROM ticket_transfers WHERE group_ticket_id IN ($placeholders) GROUP BY group_ticket_id");
 
         foreach ($rows as &$row) {
             $id = (int) $row['id'];
@@ -248,8 +250,10 @@ class GroupTicketRepository
             $row['can_delete'] = (($row['status'] ?? '') === 'active')
                 && (($row['group_status'] ?? 'active') === 'active')
                 && !$hasDeps;
-            $row['can_replace'] = (($row['status'] ?? '') === 'active')
-                && empty($row['won_auction_id'])
+            $row['is_winner_ticket'] = (($row['status'] ?? '') === 'won') || !empty($row['won_auction_id']);
+            $row['has_prize_settlement'] = ($prizes[$id] ?? 0) > 0;
+            $row['transfer_count'] = $transfers[$id] ?? 0;
+            $row['can_replace'] = in_array(($row['status'] ?? ''), ['active', 'won'], true)
                 && (($row['group_status'] ?? 'active') === 'active');
         }
 

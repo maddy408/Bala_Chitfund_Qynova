@@ -89,15 +89,22 @@ class GroupTicketController extends Controller
         $data = $this->validate($request->body, [
             'member_id' => 'required|integer',
         ]);
-        $reason = trim((string) $request->input('reason', ''));
+        $payload = [
+            'member_id' => (int) $data['member_id'],
+            'effective_date' => $request->input('effective_date', date('Y-m-d')),
+            'transfer_outstanding_balance' => (bool) $request->input('transfer_outstanding_balance', false),
+            'approve_winner_transfer' => (bool) $request->input('approve_winner_transfer', false),
+            'reason' => trim((string) $request->input('reason', '')),
+            'client_uuid' => $request->input('client_uuid'),
+        ];
 
         try {
             $ticket = $this->service->replaceMember(
                 (int) $request->params['groupId'],
                 (int) $request->params['ticketId'],
-                (int) $data['member_id'],
+                $payload,
                 $request->user['user_id'] ?? null,
-                $reason
+                (string) ($request->user['role'] ?? 'staff')
             );
         } catch (InvalidArgumentException $e) {
             $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
@@ -105,6 +112,29 @@ class GroupTicketController extends Controller
         }
 
         Response::success($ticket, 'Member replaced on ticket');
+    }
+
+    public function replacePreview(Request $request): void
+    {
+        $effectiveDate = trim((string) $request->input('effective_date', date('Y-m-d')));
+        try {
+            $preview = $this->service->replacePreview(
+                (int) $request->params['groupId'],
+                (int) $request->params['ticketId'],
+                $effectiveDate
+            );
+        } catch (InvalidArgumentException $e) {
+            $code = str_contains(strtolower($e->getMessage()), 'not found') ? 404 : 422;
+            Response::error($e->getMessage(), $code);
+        }
+
+        Response::success($preview);
+    }
+
+    public function transfers(Request $request): void
+    {
+        $ticketId = $request->input('ticket_id') ? (int) $request->input('ticket_id') : null;
+        Response::success($this->service->transferHistory((int) $request->params['groupId'], $ticketId));
     }
 
     public function destroy(Request $request): void

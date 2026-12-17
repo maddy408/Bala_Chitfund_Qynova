@@ -796,7 +796,8 @@ export const saveGroupOfflineEdit = (group, body) => mq.saveGroupOfflineEdit(gro
 export const queueGroupStatusChange = (group, action, reason) => mq.queueGroupStatusChange(group, action, reason, notify);
 export const queueGroupDelete = (group, reason) => mq.queueGroupDelete(group, reason, notify);
 export const queueTicketDelete = (groupId, ticket, reason) => mq.queueTicketDelete(groupId, ticket, reason, notify);
-export const queueTicketReplace = (groupId, ticket, newMember, reason) => mq.queueTicketReplace(groupId, ticket, newMember, reason, notify);
+export const queueTicketReplace = (groupId, ticket, newMember, optionsOrReason) =>
+  mq.queueTicketReplace(groupId, ticket, newMember, optionsOrReason, notify);
 export const queueAuction = (body, meta) => mq.queueAuction(body, meta, notify);
 export const saveAuctionOfflineEdit = (auction, body) => mq.saveAuctionOfflineEdit(auction, body, notify);
 export const queueAuctionCancel = (auction, reason) => mq.queueAuctionCancel(auction, reason, notify);

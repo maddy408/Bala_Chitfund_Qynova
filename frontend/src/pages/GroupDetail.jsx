@@ -22,9 +22,13 @@ import {
   resolveSyncedGroupId,
 } from '../offline/sync';
 import { formatCurrency, formatDate } from '../utils/format';
+import { addMonthsToDateStr, getLocalTodayStr } from '../utils/groupInstallments';
 import ConfirmDialog from '../components/ConfirmDialog';
 import GroupFormModal from '../components/GroupFormModal';
 import GroupMemberAssignModal from '../components/GroupMemberAssignModal';
+import TicketReplaceModal from '../components/TicketReplaceModal';
+import TransferHistoryModal from '../components/TransferHistoryModal';
+import { getTicketReplaceEligibility } from '../utils/ticketReplace';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
@@ -61,6 +65,8 @@ export default function GroupDetail() {
   const [showEditGroup, setShowEditGroup] = useState(false);
   const [showGroupInfo, setShowGroupInfo] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // { type: 'delete_group'|'cancel_group'|'restore_group'|'delete_ticket', ticket? }
+  const [replaceTicket, setReplaceTicket] = useState(null);
+  const [showTransferHistory, setShowTransferHistory] = useState(false);
 
   const [expandedTicket, setExpandedTicket] = useState(null);
   const [instState, setInstState] = useState({
@@ -147,9 +153,9 @@ export default function GroupDetail() {
       const monthly = Number(group?.monthly_installment || 0);
       const startDate = group?.start_date || new Date().toISOString().slice(0, 10);
       const allInsts = [];
+      const todayStr = getLocalTodayStr();
       for (let i = 1; i <= duration; i++) {
-        const d = new Date(startDate);
-        if (!Number.isNaN(d.getTime())) d.setMonth(d.getMonth() + (i - 1));
+        const dueDate = addMonthsToDateStr(startDate, i - 1);
         let instId = `offline-inst-${ticketId}-${i}`;
         if (ticketObj?.offline_uuid) {
           if (String(ticketId).startsWith('offline-ticket-grp-')) {
@@ -164,10 +170,10 @@ export default function GroupDetail() {
           id: instId,
           group_ticket_id: ticketId,
           installment_number: i,
-          due_date: Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10),
+          due_date: dueDate,
           due_amount: monthly,
           paid_amount: 0,
-          status: 'pending',
+          status: dueDate < todayStr ? 'overdue' : 'pending',
         });
       }
       const activeOutbox = await getActiveOutboxEntries();
@@ -499,9 +505,18 @@ export default function GroupDetail() {
       <div className="card group-tickets-card">
         <div className="group-tickets-header">
           <h3>Assigned Members &amp; Tickets</h3>
-          <span className="group-tickets-count">
-            {ticketsPagination.total_records} {ticketsPagination.total_records === 1 ? 'ticket' : 'tickets'}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowTransferHistory(true)}
+            >
+              Transfer History
+            </button>
+            <span className="group-tickets-count">
+              {ticketsPagination.total_records} {ticketsPagination.total_records === 1 ? 'ticket' : 'tickets'}
+            </span>
+          </div>
         </div>
 
         {group.status === 'active' && remainingSlots > 0 && (
@@ -599,9 +614,17 @@ export default function GroupDetail() {
                 </tr>
               </thead>
               <tbody>
-                {tickets.map((t) => {
-                  const multiCount = Number(t.member_tickets_in_group || 1);
-                  return (
+                {(() => {
+                  const seenMembers = new Set();
+                  return tickets.map((t) => {
+                    const multiCount = Number(t.member_tickets_in_group || 1);
+                    const memberKey = String(t.member_id ?? t.member_code ?? t.member_name ?? t.id);
+                    const isFirstMemberRow = !seenMembers.has(memberKey);
+                    if (isFirstMemberRow) {
+                      seenMembers.add(memberKey);
+                    }
+                    const showMultiBadge = multiCount > 1 && isFirstMemberRow;
+                    return (
                     <Fragment key={t.id}>
                       <tr>
                         <td className="ticket-num-cell">#{t.ticket_number}</td>
@@ -609,7 +632,7 @@ export default function GroupDetail() {
                           <div className="ticket-member-cell">
                             <strong>{t.member_name}</strong>
                             <span className="ticket-member-code">{t.member_code}</span>
-                            {multiCount > 1 && (
+                            {showMultiBadge && (
                               <span
                                 className="ticket-multi-badge"
                                 title={`This member holds ${multiCount} tickets in this group`}
@@ -644,6 +667,25 @@ export default function GroupDetail() {
                             >
                               {expandedTicket === t.id ? <EyeOffIcon /> : <EyeIcon />}
                             </button>
+                            {(() => {
+                              const replaceCheck = getTicketReplaceEligibility(t, group.status);
+                              return (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-xs"
+                                  disabled={!replaceCheck.eligible}
+                                  title={replaceCheck.reason}
+                                  aria-label={
+                                    replaceCheck.eligible
+                                      ? `Replace member on ticket #${t.ticket_number}`
+                                      : `Replace unavailable: ${replaceCheck.reason}`
+                                  }
+                                  onClick={() => setReplaceTicket(t)}
+                                >
+                                  Replace
+                                </button>
+                              );
+                            })()}
                             {isOwner && t.can_delete && (
                               <button
                                 type="button"
@@ -687,7 +729,8 @@ export default function GroupDetail() {
                       )}
                     </Fragment>
                   );
-                })}
+                });
+                })()}
               </tbody>
             </table>
           </div>
@@ -780,6 +823,34 @@ export default function GroupDetail() {
             loadGroupAndOptions();
             loadTickets();
           }}
+        />
+      )}
+
+      {replaceTicket && (
+        <TicketReplaceModal
+          group={group}
+          ticket={replaceTicket}
+          members={members}
+          onClose={() => setReplaceTicket(null)}
+          onMemberCreated={(created) => {
+            setMembers((prev) => [created, ...prev.filter((m) => String(m.id) !== String(created.id))]);
+          }}
+          onReplaced={(msg) => {
+            setReplaceTicket(null);
+            setBannerSuccess(msg);
+            loadGroupAndOptions();
+            loadTickets();
+            if (expandedTicket === replaceTicket.id) {
+              loadTicketInstallments(replaceTicket.id, instPage, instLimit);
+            }
+          }}
+        />
+      )}
+
+      {showTransferHistory && (
+        <TransferHistoryModal
+          group={group}
+          onClose={() => setShowTransferHistory(false)}
         />
       )}
 

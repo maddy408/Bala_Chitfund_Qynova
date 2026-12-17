@@ -2,6 +2,58 @@ function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+export function getLocalTodayStr() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export function addMonthsToDateStr(dateStr, monthsToAdd) {
+  const match = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return String(dateStr || '');
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const totalMonths = year * 12 + monthIndex + Number(monthsToAdd || 0);
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
+  const targetDay = Math.min(day, daysInTargetMonth);
+  return `${targetYear}-${String(targetMonthIndex + 1).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
+}
+
+export function getEffectiveInstallmentStatus(inst, todayStr = getLocalTodayStr()) {
+  const dueAmt = Number(inst?.due_amount || 0);
+  const paidAmt = Number(inst?.paid_amount || 0);
+  const rem = Math.max(0, round2(dueAmt - paidAmt));
+  if (inst?.is_paid || inst?.status === 'paid' || rem <= 0.009) {
+    return 'paid';
+  }
+  if (inst?.due_date ? String(inst.due_date) < todayStr : inst?.status === 'overdue') {
+    return 'overdue';
+  }
+  if (paidAmt > 0.009 || inst?.status === 'partial') {
+    return 'partial';
+  }
+  return 'pending';
+}
+
+export function matchesInstallmentStatusFilter(inst, statusFilter, todayStr = getLocalTodayStr()) {
+  if (!statusFilter) return true;
+  const dueAmt = Number(inst?.due_amount || 0);
+  const paidAmt = Number(inst?.paid_amount || 0);
+  const rem = Math.max(0, round2(dueAmt - paidAmt));
+  const isPaid = Boolean(inst?.is_paid || inst?.status === 'paid' || rem <= 0.009);
+  const isOverdue = !isPaid && (inst?.due_date ? String(inst.due_date) < todayStr : inst?.status === 'overdue');
+
+  if (statusFilter === 'paid') return isPaid;
+  if (statusFilter === 'unpaid') return !isPaid;
+  if (statusFilter === 'collected') return isPaid || paidAmt > 0.009;
+  if (statusFilter === 'pending') return !isPaid && !isOverdue;
+  if (statusFilter === 'overdue') return isOverdue;
+  if (statusFilter === 'partial') return !isPaid && paidAmt > 0.009;
+  return inst?.status === statusFilter;
+}
+
 function compareTickets(a, b) {
   return String(a?.ticket_number ?? '').localeCompare(String(b?.ticket_number ?? ''), undefined, {
     numeric: true,
@@ -46,14 +98,20 @@ export function groupInstallmentRows(items) {
     let hasOverdue = false;
     let hasPendingSync = false;
 
+    const todayStr = getLocalTodayStr();
     for (const t of tickets) {
-      sumDue += Number(t.due_amount || 0);
+      const tDue = Number(t.due_amount || 0);
+      const tPaid = Number(t.paid_amount || 0);
+      sumDue += tDue;
       sumExtra += Number(t.winner_extra_amount || 0);
-      sumPaid += Number(t.paid_amount || 0);
+      sumPaid += tPaid;
       if (t.due_date && (!minDueDate || t.due_date < minDueDate)) {
         minDueDate = t.due_date;
       }
-      if (t.status === 'overdue') hasOverdue = true;
+      const tRem = round2(tDue - tPaid);
+      if (t.status !== 'paid' && tRem > 0.009 && (t.status === 'overdue' || (t.due_date && String(t.due_date) < todayStr))) {
+        hasOverdue = true;
+      }
       if (t.has_pending_sync || t.is_offline) hasPendingSync = true;
     }
 
@@ -65,10 +123,10 @@ export function groupInstallmentRows(items) {
     let status;
     if (balance <= 0.009) {
       status = 'paid';
-    } else if (sumPaid > 0.009) {
-      status = 'partial';
     } else if (hasOverdue) {
       status = 'overdue';
+    } else if (sumPaid > 0.009) {
+      status = 'partial';
     } else {
       status = 'pending';
     }

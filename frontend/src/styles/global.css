@@ -3188,6 +3188,36 @@ tbody tr.clickable-row:hover .row-chevron {
   background: #FFFFFF;
   box-shadow: var(--shadow-sm);
   min-height: 74px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.collections-stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(24, 24, 48, 0.08);
+}
+
+.collections-stat-card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.collections-stat-card--due.is-active {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px rgba(91, 61, 224, 0.16);
+}
+
+.collections-stat-card--collected.is-active {
+  border-color: var(--color-success);
+  box-shadow: 0 0 0 2px rgba(18, 161, 80, 0.16);
+}
+
+.collections-stat-card--balance.is-active {
+  border-color: var(--color-warning);
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.18);
 }
 
 .collections-stat-card--due {
@@ -3258,6 +3288,68 @@ tbody tr.clickable-row:hover .row-chevron {
   color: var(--color-text);
 }
 
+.collections-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.collections-status-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: #FFFFFF;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.collections-status-pill:hover {
+  border-color: var(--color-primary);
+  color: var(--color-text);
+}
+
+.collections-status-pill.is-active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #FFFFFF;
+}
+
+.collections-status-pill--pending.is-active {
+  background: #6D28D9;
+  border-color: #6D28D9;
+}
+
+.collections-status-pill--overdue.is-active {
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.collections-status-pill--partial.is-active {
+  background: var(--color-warning);
+  border-color: var(--color-warning);
+}
+
+.collections-status-pill--paid.is-active {
+  background: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.badge-clickable {
+  border: none;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.badge-clickable:hover {
+  opacity: 0.86;
+  transform: translateY(-0.5px);
+}
+
 .collections-count-pill {
   font-size: 11.5px;
   font-weight: 600;
@@ -3266,6 +3358,17 @@ tbody tr.clickable-row:hover .row-chevron {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
   padding: 2px 9px;
+}
+
+.collections-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.collections-history-btn {
+  gap: 6px;
 }
 
 .month-nav-controls {
@@ -3669,6 +3772,11 @@ tbody tr.clickable-row:hover .row-chevron {
     text-align: center;
     padding: 6px 8px;
     font-size: 12.5px;
+  }
+
+  .collections-header-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 
   .month-nav-controls {

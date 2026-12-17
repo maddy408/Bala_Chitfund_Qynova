@@ -34,8 +34,9 @@ import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import SearchableSelect from '../components/SearchableSelect';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
+import { getEffectiveInstallmentStatus } from '../utils/groupInstallments';
 import { RupeeIcon } from '../components/ThemeIcons';
-import { EyeIcon, PencilIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
+import { ArrowLeftIcon, DownloadIcon, EyeIcon, HistoryIcon, PencilIcon, PrinterIcon, RotateCcwIcon, WhatsAppLogoIcon } from '../components/ActionIcons';
 
 const STATUS_FILTERS = [
   { value: '', labelKey: 'common.all' },
@@ -50,6 +51,14 @@ const STATUS_FILTERS = [
 const VIEW_OPTIONS = [
   { value: 'installments', labelKey: 'collections.installmentsTab' },
   { value: 'history', labelKey: 'collections.historyTab' },
+];
+
+const QUICK_STATUS_PILLS = [
+  { value: '', labelKey: 'common.all' },
+  { value: 'pending', labelKey: 'collections.pending' },
+  { value: 'overdue', labelKey: 'collections.overdue' },
+  { value: 'partial', labelKey: 'collections.partial' },
+  { value: 'paid', labelKey: 'collections.paid' },
 ];
 
 function currentMonthStr() {
@@ -105,11 +114,11 @@ function statusBadgeClass(status, isPaid) {
   return 'badge-pending';
 }
 
-function statusLabel(status, isPaid) {
-  if (isPaid || status === 'paid') return 'Paid';
-  if (status === 'partial') return 'Partial';
-  if (status === 'overdue') return 'Overdue';
-  return 'Pending';
+function statusLabel(status, isPaid, t) {
+  if (isPaid || status === 'paid') return t ? t('collections.paid') : 'Paid';
+  if (status === 'partial') return t ? t('collections.partial') : 'Partial';
+  if (status === 'overdue') return t ? t('collections.overdue') : 'Overdue';
+  return t ? t('collections.pending') : 'Pending';
 }
 
 function formatModeLabel(mode, t) {
@@ -187,6 +196,8 @@ export default function Collections() {
   const [isOnline, setIsOnline] = useState(
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
+  const [activeSummaryCard, setActiveSummaryCard] = useState(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   useEffect(() => subscribeReminderQueue(setReminderQueue), []);
 
@@ -195,7 +206,8 @@ export default function Collections() {
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-    return () => {
+
+  return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
@@ -213,7 +225,8 @@ export default function Collections() {
   useEffect(() => {
     refreshGroups();
     window.addEventListener('chitfund:outbox-synced', refreshGroups);
-    return () => window.removeEventListener('chitfund:outbox-synced', refreshGroups);
+
+  return () => window.removeEventListener('chitfund:outbox-synced', refreshGroups);
   }, [refreshGroups]);
 
   const loadDue = useCallback(() => {
@@ -245,7 +258,7 @@ export default function Collections() {
         );
         let filteredItems =
           dueParams.filters.status === 'collected'
-            ? overlaid.items.filter((item) => item.is_paid || item.status === 'paid' || item.status === 'partial')
+            ? overlaid.items.filter((item) => item.is_paid || item.status === 'paid' || Number(item.paid_amount || 0) > 0.009)
             : overlaid.items;
         if (dueToDate) {
           filteredItems = filteredItems.filter((item) => !item.due_date || item.due_date <= dueToDate);
@@ -263,7 +276,7 @@ export default function Collections() {
           const basePagination = { page: dueParams.page, limit: dueParams.limit, total_records: 0, total_pages: 0 };
           const baseSummary = { total_due: 0, collected: 0, balance: 0, total_count: 0, paid_count: 0 };
           const overlaid = applyOutboxToDueInstallments([], baseSummary, basePagination, activeOutbox, {
-            month: selectedMonth,
+            month: dueToDate ? '' : selectedMonth,
             groupId: dueParams.filters.group_id,
             status: dueParams.filters.status,
             search: dueParams.search,
@@ -326,13 +339,15 @@ export default function Collections() {
     };
     window.addEventListener('chitfund:outbox-synced', onSynced);
     window.addEventListener('chitfund:outbox-changed', loadAll);
-    return () => {
+
+  return () => {
       window.removeEventListener('chitfund:outbox-synced', onSynced);
       window.removeEventListener('chitfund:outbox-changed', loadAll);
     };
   }, [loadAll]);
 
   function handleViewChange(nextView) {
+    setActiveSummaryCard(null);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete('tab');
@@ -343,6 +358,47 @@ export default function Collections() {
         next.delete('view');
         next.delete('due_page');
       }
+      return next;
+    });
+  }
+
+  function handleDueStatusChange(nextStatus) {
+    setActiveSummaryCard(null);
+    dueParams.setFilter('status', nextStatus);
+  }
+
+  function handleTotalDueClick() {
+    setActiveSummaryCard('due');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tab');
+      next.delete('view');
+      next.delete('due_page');
+      next.set('due_status', 'unpaid');
+      return next;
+    });
+  }
+
+  function handleCollectedClick() {
+    setActiveSummaryCard('collected');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tab');
+      next.set('view', 'history');
+      next.set('pay_payment_type', 'collection');
+      next.delete('pay_page');
+      return next;
+    });
+  }
+
+  function handleBalanceClick() {
+    setActiveSummaryCard('balance');
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tab');
+      next.delete('view');
+      next.delete('due_page');
+      next.set('due_status', 'unpaid');
       return next;
     });
   }
@@ -424,10 +480,11 @@ export default function Collections() {
 
   function openReminderWhatsApp(i) {
     const target = getTargetTicketInstallment(i);
+    const targetStatus = getEffectiveInstallmentStatus(target);
     const templateKey =
-      target.status === 'partial'
+      Number(target.paid_amount || 0) > 0.009 && targetStatus !== 'paid'
         ? 'partial_payment_reminder'
-        : target.status === 'overdue'
+        : targetStatus === 'overdue'
           ? 'overdue_reminder'
           : 'due_reminder';
     const existingQueued = findReminderForInstallment(reminderQueue, target.id, templateKey);
@@ -531,50 +588,191 @@ export default function Collections() {
     return `No installments are scheduled or due for ${monthLabel}.`;
   }, [selectedMonth, selectedGroup, selectedGroupLabel, dueParams.search, dueParams.filters.status]);
 
+  const hasHistoryFilters = Boolean(
+    payParams.search ||
+    payParams.filters.group_id ||
+    payParams.filters.payment_type ||
+    payParams.filters.payment_mode ||
+    payParams.filters.from_date ||
+    payParams.filters.to_date ||
+    payParams.filters.status
+  );
+
+  async function handleExportCsv() {
+    setExportingCsv(true);
+    setError('');
+    try {
+      const exportQuery = payParams.buildQuery({ page: 1, limit: 1000 });
+      const [data, activeOutbox] = await Promise.all([
+        api.get(`/payments?${exportQuery}`),
+        getActiveOutboxEntries(),
+      ]);
+      const basePagination = data?.pagination || { page: 1, limit: 1000, total_records: 0, total_pages: 1 };
+      const overlaid = applyOutboxToPayments(
+        data?.items || [],
+        basePagination,
+        activeOutbox,
+        payParams.filters,
+        payParams.search
+      );
+      const exportItems =
+        payParams.filters.status === 'completed'
+          ? (overlaid.items || []).filter((item) => item.status !== 'cancelled' && item.sync_status !== 'Failed Sync')
+          : (overlaid.items || []);
+
+      const headers = [
+        'Receipt #',
+        'Type',
+        'Member',
+        'Member Phone',
+        'Group',
+        'Ticket #',
+        'Installment #',
+        'Amount',
+        'Payment Mode',
+        'Reference / Cheque',
+        'Payment Date',
+        'Status',
+      ];
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = exportItems.map((p) => {
+        const typeLabel =
+          p.payment_type === 'refund'
+            ? 'Refund'
+            : p.payment_type === 'prize'
+              ? 'Prize Payout'
+              : 'Collection';
+        const refDetail =
+          p.payment_mode === 'cheque'
+            ? formatChequeSummary(p)
+            : p.transaction_reference || '';
+        const signedAmount =
+          p.payment_type === 'refund'
+            ? -Math.abs(Number(p.amount || 0))
+            : Number(p.amount || 0);
+        return [
+          p.receipt_number || '',
+          typeLabel,
+          p.member_name || '',
+          p.member_phone || '',
+          p.group_name || '',
+          p.ticket_number ?? '',
+          p.installment_number ?? '',
+          signedAmount.toFixed(2),
+          formatModeLabel(p.payment_mode, t),
+          refDetail,
+          p.payment_date || '',
+          paymentStatusLabel(p),
+        ]
+          .map(esc)
+          .join(',');
+      });
+      const csv = `\uFEFF${[headers.map(esc).join(','), ...rows].join('\n')}`;
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `collection-history-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err?.message || 'Failed to export CSV.');
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
+  const isDueCardActive = activeView === 'installments' && dueParams.filters.status === 'unpaid' && activeSummaryCard === 'due';
+  const isCollectedCardActive = activeView === 'history' && payParams.filters.payment_type === 'collection' && (activeSummaryCard === 'collected' || !activeSummaryCard);
+  const isBalanceCardActive = activeView === 'installments' && dueParams.filters.status === 'unpaid' && activeSummaryCard === 'balance';
+
   return (
     <div className="collections-page">
-      <div className="collections-header">
-        <div className="page-header-title">
-          <span className="page-header-icon">
-            <RupeeIcon size={18} />
-          </span>
-          <h2>{t('collections.title')}</h2>
-        </div>
+      {activeView === 'history' ? (
+        <div className="collections-header">
+          <div className="page-header-title">
+            <span className="page-header-icon">
+              <HistoryIcon size={18} />
+            </span>
+            <h2>{t('collections.collectionHistory')}</h2>
+          </div>
 
-        <div className="month-nav-controls" role="group" aria-label="Month navigation">
-          <button
-            type="button"
-            className="btn btn-secondary month-nav-btn"
-            onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
-            title={t('common.prev')}
-          >
-            &lsaquo; {t('common.prev')}
-          </button>
-          <input
-            type="month"
-            className="month-nav-input"
-            value={selectedMonth}
-            onChange={(e) => { if (e.target.value) { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
-            aria-label={t('collections.month')}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary month-nav-btn"
-            onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
-            title={t('common.next')}
-          >
-            {t('common.next')} &rsaquo;
-          </button>
-          <button
-            type="button"
-            className={`btn month-nav-btn ${isCurrentMonth && !dueToDate ? 'btn-secondary' : ''}`}
-            onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth(currentMonthStr()); dueParams.setPage(1); }}
-            disabled={isCurrentMonth && !dueToDate}
-          >
-            Today
-          </button>
+          <div className="collections-header-actions">
+            <button
+              type="button"
+              className="btn btn-secondary month-nav-btn"
+              onClick={handleExportCsv}
+              disabled={exportingCsv || payLoading}
+              title={t('collections.exportCsv')}
+            >
+              <DownloadIcon size={15} />
+              <span>{exportingCsv ? t('collections.exportingCsv') : t('collections.exportCsv')}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary month-nav-btn"
+              onClick={() => handleViewChange('installments')}
+            >
+              <ArrowLeftIcon size={15} />
+              <span>{t('collections.backToCollections')}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="collections-header">
+          <div className="page-header-title">
+            <span className="page-header-icon">
+              <RupeeIcon size={18} />
+            </span>
+            <h2>{t('collections.title')}</h2>
+          </div>
+
+          <div className="collections-header-actions">
+            <div className="month-nav-controls" role="group" aria-label="Month navigation">
+              <button
+                type="button"
+                className="btn btn-secondary month-nav-btn"
+                onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth((m) => shiftMonth(m, -1)); dueParams.setPage(1); }}
+                title={t('common.prev')}
+              >
+                &lsaquo; {t('common.prev')}
+              </button>
+              <input
+                type="month"
+                className="month-nav-input"
+                value={selectedMonth}
+                onChange={(e) => { if (e.target.value) { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth(e.target.value); dueParams.setPage(1); } }}
+                aria-label={t('collections.month')}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary month-nav-btn"
+                onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth((m) => shiftMonth(m, 1)); dueParams.setPage(1); }}
+                title={t('common.next')}
+              >
+                {t('common.next')} &rsaquo;
+              </button>
+              <button
+                type="button"
+                className={`btn month-nav-btn ${isCurrentMonth && !dueToDate ? 'btn-secondary' : ''}`}
+                onClick={() => { if (dueToDate) dueParams.setFilter('to_date', ''); setSelectedMonth(currentMonthStr()); dueParams.setPage(1); }}
+                disabled={isCurrentMonth && !dueToDate}
+              >
+                Today
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary month-nav-btn collections-history-btn"
+              onClick={() => handleViewChange('history')}
+              title={t('collections.collectionHistory')}
+            >
+              <HistoryIcon size={15} />
+              <span>{t('collections.collectionHistory')}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       <CachedDataBanner fromCache={isFromCache} cachedAt={cachedAt} />
       {error && <div className="banner-error">{error}</div>}
@@ -613,20 +811,40 @@ export default function Collections() {
         </div>
       )}
 
-      <div className="collections-summary-grid">
-        <div className="collections-stat-card collections-stat-card--due">
-          <div className="collections-stat-label">{t('collections.totalDue')} &middot; {scopeLabel}</div>
-          <div className="collections-stat-value">{formatCurrency(dueSummary.total_due)}</div>
+      {activeView === 'installments' && (
+        <div className="collections-summary-grid">
+          <button
+            type="button"
+            className={`collections-stat-card collections-stat-card--due${isDueCardActive ? ' is-active' : ''}`}
+            onClick={handleTotalDueClick}
+            aria-pressed={isDueCardActive}
+            title={t('collections.pendingDues')}
+          >
+            <div className="collections-stat-label">{t('collections.totalDue')} &middot; {scopeLabel}</div>
+            <div className="collections-stat-value">{formatCurrency(dueSummary.total_due)}</div>
+          </button>
+          <button
+            type="button"
+            className={`collections-stat-card collections-stat-card--collected${isCollectedCardActive ? ' is-active' : ''}`}
+            onClick={handleCollectedClick}
+            aria-pressed={isCollectedCardActive}
+            title={t('collections.historyTab')}
+          >
+            <div className="collections-stat-label">{t('collections.collected')} &middot; {scopeLabel}</div>
+            <div className="collections-stat-value">{formatCurrency(dueSummary.collected)}</div>
+          </button>
+          <button
+            type="button"
+            className={`collections-stat-card collections-stat-card--balance${isBalanceCardActive ? ' is-active' : ''}`}
+            onClick={handleBalanceClick}
+            aria-pressed={isBalanceCardActive}
+            title={t('collections.pendingDues')}
+          >
+            <div className="collections-stat-label">{t('collections.balance')} &middot; {scopeLabel}</div>
+            <div className="collections-stat-value">{formatCurrency(dueSummary.balance)}</div>
+          </button>
         </div>
-        <div className="collections-stat-card collections-stat-card--collected">
-          <div className="collections-stat-label">{t('collections.collected')} &middot; {scopeLabel}</div>
-          <div className="collections-stat-value">{formatCurrency(dueSummary.collected)}</div>
-        </div>
-        <div className="collections-stat-card collections-stat-card--balance">
-          <div className="collections-stat-label">{t('collections.balance')} &middot; {scopeLabel}</div>
-          <div className="collections-stat-value">{formatCurrency(dueSummary.balance)}</div>
-        </div>
-      </div>
+      )}
 
       {activeView === 'installments' && (
         <div className="card collections-main-card">
@@ -638,6 +856,22 @@ export default function Collections() {
                   {t('collections.paidCount', { paid: dueSummary.paid_count, total: dueSummary.total_count })}
                 </span>
               )}
+            </div>
+            <div className="collections-status-pills" role="group" aria-label={t('common.status')}>
+              {QUICK_STATUS_PILLS.map((pill) => {
+                const isActive = dueParams.filters.status === pill.value;
+                return (
+                  <button
+                    key={pill.value || 'all'}
+                    type="button"
+                    className={`collections-status-pill${isActive ? ' is-active' : ''}${pill.value ? ` collections-status-pill--${pill.value}` : ''}`}
+                    onClick={() => handleDueStatusChange(pill.value)}
+                    aria-pressed={isActive}
+                  >
+                    {t(pill.labelKey)}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -652,7 +886,7 @@ export default function Collections() {
             </div>
             <div className={`field list-toolbar-filter${dueParams.filters.status ? ' filter-active' : ''}`}>
               <label>{t('common.status')}</label>
-              <select value={dueParams.filters.status} onChange={(e) => dueParams.setFilter('status', e.target.value)}>
+              <select value={dueParams.filters.status} onChange={(e) => handleDueStatusChange(e.target.value)}>
                 {STATUS_FILTERS.map((s) => (
                   <option key={s.value} value={s.value}>{t(s.labelKey)}</option>
                 ))}
@@ -722,13 +956,15 @@ export default function Collections() {
                   <tbody>
                     {due.map((i, idx) => {
                       const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
-                      const isPaid = i.status === 'paid' || rem <= 0.009;
+                      const effectiveStatus = getEffectiveInstallmentStatus(i);
+                      const isPaid = effectiveStatus === 'paid';
                       const instMonth = formatInstallmentMonth(i.due_date);
                       const rowReminder = (i.tickets || [i])
                         .map((tk) => findReminderForInstallment(reminderQueue, tk.id))
                         .find(Boolean);
                       const ticketSummary = formatTicketSummary(i);
-                      return (
+
+  return (
                         <tr key={i.id}>
                           <td>{(duePagination.page - 1) * duePagination.limit + idx + 1}</td>
                           <td>
@@ -763,9 +999,14 @@ export default function Collections() {
                             <div>{formatCurrency(isPaid ? 0 : rem)}</div>
                           </td>
                           <td>
-                            <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
-                              {statusLabel(i.status, isPaid)}
-                            </span>
+                            <button
+                              type="button"
+                              className={`badge ${statusBadgeClass(effectiveStatus, isPaid)} badge-clickable`}
+                              onClick={() => handleDueStatusChange(dueParams.filters.status === effectiveStatus ? '' : effectiveStatus)}
+                              title={statusLabel(effectiveStatus, isPaid, t)}
+                            >
+                              {statusLabel(effectiveStatus, isPaid, t)}
+                            </button>
                             {rowReminder && (
                               <div style={{ marginTop: 4 }}>
                                 <span
@@ -844,13 +1085,15 @@ export default function Collections() {
               <div className="collections-mobile-list">
                 {due.map((i) => {
                   const rem = Math.max(0, Number(i.due_amount) - Number(i.paid_amount));
-                  const isPaid = i.status === 'paid' || rem <= 0.009;
+                  const effectiveStatus = getEffectiveInstallmentStatus(i);
+                  const isPaid = effectiveStatus === 'paid';
                   const instMonth = formatInstallmentMonth(i.due_date);
                   const rowReminder = (i.tickets || [i])
                     .map((tk) => findReminderForInstallment(reminderQueue, tk.id))
                     .find(Boolean);
                   const ticketSummary = formatTicketSummary(i);
-                  return (
+
+  return (
                     <div key={i.id} className="collection-mobile-card">
                       <div className="collection-mobile-top">
                         <div>
@@ -860,9 +1103,14 @@ export default function Collections() {
                           </div>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                          <span className={`badge ${statusBadgeClass(i.status, isPaid)}`}>
-                            {statusLabel(i.status, isPaid)}
-                          </span>
+                          <button
+                            type="button"
+                            className={`badge ${statusBadgeClass(effectiveStatus, isPaid)} badge-clickable`}
+                            onClick={() => handleDueStatusChange(dueParams.filters.status === effectiveStatus ? '' : effectiveStatus)}
+                            title={statusLabel(effectiveStatus, isPaid, t)}
+                          >
+                            {statusLabel(effectiveStatus, isPaid, t)}
+                          </button>
                           {rowReminder && (
                             <span
                               className={`badge ${
@@ -1099,11 +1347,20 @@ export default function Collections() {
         <div className="card collections-main-card">
           <div className="collections-card-top">
             <div className="collections-card-title">
-              <h3>{t('collections.historyTab')}</h3>
+              <h3>{t('collections.transactionRecords')}</h3>
               {payPagination.total_records > 0 && (
                 <span className="collections-count-pill">{payPagination.total_records}</span>
               )}
             </div>
+            {hasHistoryFilters && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => payParams.resetAll()}
+              >
+                {t('collections.clearFilters')}
+              </button>
+            )}
           </div>
 
           <div className="list-toolbar compact-form collections-toolbar">
@@ -1129,16 +1386,7 @@ export default function Collections() {
               />
             </div>
 
-            <div className="field list-toolbar-filter list-toolbar-view">
-              <label>{t('common.view')}</label>
-              <select value={activeView} onChange={(e) => handleViewChange(e.target.value)}>
-                {VIEW_OPTIONS.map((v) => (
-                  <option key={v.value} value={v.value}>{t(v.labelKey)}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field list-toolbar-filter">
+            <div className={`field list-toolbar-filter${payParams.filters.payment_type ? ' filter-active' : ''}`}>
               <label>{t('dashboard.type')}</label>
               <select
                 value={payParams.filters.payment_type}
@@ -1151,7 +1399,7 @@ export default function Collections() {
               </select>
             </div>
 
-            <div className="field list-toolbar-filter">
+            <div className={`field list-toolbar-filter${payParams.filters.payment_mode ? ' filter-active' : ''}`}>
               <label>{t('common.mode')}</label>
               <select
                 value={payParams.filters.payment_mode}
@@ -1221,8 +1469,18 @@ export default function Collections() {
                                 : 'Collection'}
                           </div>
                         </td>
-                        <td>{p.member_name}</td>
-                        <td>{p.group_name ? `${p.group_name} #${p.ticket_number}` : '-'}</td>
+                        <td>
+                          <div className="collections-member-name">{p.member_name}</div>
+                          {p.member_phone && (
+                            <div className="collections-member-sub">{p.member_phone}</div>
+                          )}
+                        </td>
+                        <td>
+                          <div className="collections-member-name">{p.group_name ? `${p.group_name} #${p.ticket_number}` : '-'}</div>
+                          {p.installment_number && (
+                            <div className="collections-member-sub">Inst #{p.installment_number}</div>
+                          )}
+                        </td>
                         <td className="collections-amount-cell">
                           {p.payment_type === 'refund' ? `-${formatCurrency(p.amount)}` : formatCurrency(p.amount)}
                         </td>
@@ -1231,6 +1489,11 @@ export default function Collections() {
                           {p.payment_mode === 'cheque' && formatChequeSummary(p) && (
                             <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>
                               {formatChequeSummary(p)}
+                            </div>
+                          )}
+                          {p.payment_mode !== 'cheque' && p.transaction_reference && (
+                            <div style={{ fontSize: 11.5, color: 'var(--color-muted)' }}>
+                              Ref: {p.transaction_reference}
                             </div>
                           )}
                         </td>

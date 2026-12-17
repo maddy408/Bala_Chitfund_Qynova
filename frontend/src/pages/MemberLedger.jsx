@@ -7,13 +7,16 @@ import { useLanguage } from '../context/LanguageContext';
 import ConfirmDialog from '../components/ConfirmDialog';
 import MemberFormModal from '../components/MemberFormModal';
 import PaymentModal from '../components/PaymentModal';
+import TicketReplaceModal from '../components/TicketReplaceModal';
 import Pagination from '../components/Pagination';
 import SortableTh from '../components/SortableTh';
 import CachedDataBanner from '../components/CachedDataBanner';
 import { usePaginatedParams } from '../hooks/usePaginatedParams';
+import { getTicketReplaceEligibility } from '../utils/ticketReplace';
 import {
   applyOutboxToMember,
   applyOutboxToMemberLedger,
+  applyOutboxToMemberOptions,
   getActiveOutboxEntries,
   getOfflineMember,
 } from '../offline/overlay';
@@ -61,6 +64,8 @@ export default function MemberLedger() {
   const [loadingLedger, setLoadingLedger] = useState(true);
   const [editMemberModal, setEditMemberModal] = useState(false);
   const [collectInstallment, setCollectInstallment] = useState(null);
+  const [replaceTicket, setReplaceTicket] = useState(null);
+  const [memberOptions, setMemberOptions] = useState([]);
   const [error, setError] = useState('');
   const [bannerSuccess, setBannerSuccess] = useState('');
   const [deleteBlockedNotice, setDeleteBlockedNotice] = useState('');
@@ -70,6 +75,10 @@ export default function MemberLedger() {
 
   const loadMember = useCallback(async () => {
     const activeOutbox = await getActiveOutboxEntries();
+    api
+      .get('/members/options')
+      .then((m) => setMemberOptions(applyOutboxToMemberOptions(m, activeOutbox)))
+      .catch(() => setMemberOptions(applyOutboxToMemberOptions([], activeOutbox)));
     if (isOfflineId(id)) {
       const syncedId = await resolveSyncedMemberId(id);
       if (syncedId) {
@@ -385,6 +394,11 @@ export default function MemberLedger() {
                     ? t.installments.find((i) => Number(i.due_amount) - Number(i.paid_amount) > 0.009)
                     : null;
                   const payable = Number(firstUnpaid?.due_amount ?? t.current_monthly_payable ?? t.monthly_installment);
+                  const replaceCheck = getTicketReplaceEligibility(
+                    { ...t, member_id: t.member_id ?? member.id },
+                    t.group_status,
+                    member.id
+                  );
                   return (
                     <tr key={t.id}>
                       <td>{t.group_name} ({t.group_code})</td>
@@ -408,27 +422,43 @@ export default function MemberLedger() {
                         )}
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        {Number(t.balance_due ?? 0) > 0.009 && firstUnpaid && (
+                        <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
+                          {Number(t.balance_due ?? 0) > 0.009 && firstUnpaid && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                setCollectInstallment({
+                                  ...firstUnpaid,
+                                  member_id: member.id,
+                                  member_name: member.name,
+                                  member_code: member.member_code,
+                                  group_id: t.group_id,
+                                  group_name: t.group_name,
+                                  group_code: t.group_code,
+                                  ticket_number: t.ticket_number,
+                                  schedule: t.installments,
+                                })
+                              }
+                            >
+                              Collect
+                            </button>
+                          )}
                           <button
                             type="button"
-                            className="btn btn-sm"
-                            onClick={() =>
-                              setCollectInstallment({
-                                ...firstUnpaid,
-                                member_id: member.id,
-                                member_name: member.name,
-                                member_code: member.member_code,
-                                group_id: t.group_id,
-                                group_name: t.group_name,
-                                group_code: t.group_code,
-                                ticket_number: t.ticket_number,
-                                schedule: t.installments,
-                              })
+                            className="btn btn-secondary btn-sm"
+                            disabled={!replaceCheck.eligible}
+                            title={replaceCheck.reason}
+                            aria-label={
+                              replaceCheck.eligible
+                                ? `Replace member on ticket #${t.ticket_number}`
+                                : `Replace unavailable: ${replaceCheck.reason}`
                             }
+                            onClick={() => setReplaceTicket(t)}
                           >
-                            Collect
+                            Replace
                           </button>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -587,6 +617,35 @@ export default function MemberLedger() {
                 ? `Payment of ${formatCurrency(res.amount)} queued offline.`
                 : `Payment of ${formatCurrency(res.batch_total ?? res.amount)} recorded.`
             );
+            loadMember();
+            loadLedger();
+          }}
+        />
+      )}
+
+      {replaceTicket && (
+        <TicketReplaceModal
+          group={{
+            id: replaceTicket.group_id,
+            name: replaceTicket.group_name,
+            group_code: replaceTicket.group_code,
+            status: replaceTicket.group_status || 'active',
+          }}
+          ticket={{
+            ...replaceTicket,
+            member_id: replaceTicket.member_id ?? member.id,
+            member_name: member.name,
+            member_code: member.member_code,
+            member_phone: member.phone,
+          }}
+          members={memberOptions}
+          onClose={() => setReplaceTicket(null)}
+          onMemberCreated={(created) => {
+            setMemberOptions((prev) => [created, ...prev.filter((m) => String(m.id) !== String(created.id))]);
+          }}
+          onReplaced={(msg) => {
+            setReplaceTicket(null);
+            setBannerSuccess(msg);
             loadMember();
             loadLedger();
           }}

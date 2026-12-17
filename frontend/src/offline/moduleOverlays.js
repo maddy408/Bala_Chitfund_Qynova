@@ -214,6 +214,45 @@ export function applyOutboxToGroupOptions(options, entries) {
   return result;
 }
 
+export function applyOutboxToTransferHistory(items, groupId, ticketId, entries) {
+  const base = Array.isArray(items) ? items : [];
+  if (!entries || entries.length === 0) return base;
+  const existingUuids = new Set(base.map((t) => t.client_uuid).filter(Boolean));
+  const pending = [];
+  for (const entry of entries) {
+    if (entry.kind !== 'ticket_replace') continue;
+    const m = entry.meta || {};
+    if (String(m.group_id || '') !== String(groupId)) continue;
+    if (ticketId && String(m.ticket_id || '') !== String(ticketId)) continue;
+    if (entry.body?.client_uuid && existingUuids.has(entry.body.client_uuid)) continue;
+    pending.push({
+      id: `offline-transfer-${entry.uuid}`,
+      is_offline: true,
+      sync_status: entry.status === 'failed' ? 'Failed Sync' : 'Pending Sync',
+      group_id: m.group_id,
+      group_ticket_id: m.ticket_id,
+      ticket_number: m.ticket_number,
+      old_member_id: m.old_member_id,
+      old_member_name: m.old_member_name || 'Old Member',
+      old_member_code: m.old_member_code || '',
+      new_member_id: m.new_member_id,
+      new_member_name: m.new_member_name || 'New Member',
+      new_member_code: m.new_member_code || '',
+      effective_date: m.effective_date || entry.created_at?.slice(0, 10),
+      transfer_outstanding_balance: m.transfer_outstanding_balance ? 1 : 0,
+      outstanding_balance_amount: Number(m.outstanding_balance_amount || 0),
+      paid_amount_at_transfer: Number(m.paid_amount_at_transfer || 0),
+      is_winner_ticket: m.is_winner_ticket ? 1 : 0,
+      has_prize_settlement: m.has_prize_settlement ? 1 : 0,
+      winner_approval_confirmed: m.winner_approval_confirmed ? 1 : 0,
+      reason: m.reason || '',
+      transferred_by_name: 'Offline Queue',
+      created_at: entry.created_at,
+    });
+  }
+  return [...pending.reverse(), ...base];
+}
+
 export function applyTicketMutationsToList(items, pagination, groupId, entries) {
   if (!entries || entries.length === 0) return { items, pagination };
   const state = buildGroupOutboxState(entries);

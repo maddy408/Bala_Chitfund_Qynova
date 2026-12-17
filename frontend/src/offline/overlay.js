@@ -1,5 +1,11 @@
 import { cacheGetAllByPrefix, outboxAll } from './db.js';
-import { groupInstallmentRows, unwrapInstallmentRows } from '../utils/groupInstallments.js';
+import {
+  addMonthsToDateStr,
+  getLocalTodayStr,
+  groupInstallmentRows,
+  matchesInstallmentStatusFilter,
+  unwrapInstallmentRows,
+} from '../utils/groupInstallments.js';
 
 export function isRefundEntry(entry) {
   return entry?.kind === 'refund' || /^\/installments\/(offline-inst-[a-zA-Z0-9-]+|\d+)\/refund$/.test(entry?.endpoint || '');
@@ -143,7 +149,7 @@ function buildAuctionPeriodAdjustments(entries) {
   const periodBaseByKey = new Map();
   const winnerExtras = [];
   const reversedExtras = [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayStr();
 
   for (const entry of entries || []) {
     if (entry.kind === 'auction_finalize') {
@@ -239,7 +245,7 @@ export function applyOutboxToInstallments(items, summary, entries, options = {})
   let totalNetDelta = 0;
   let totalDueDelta = 0;
   let paidCountDelta = 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayStr();
 
   const nextItems = (items || []).map((inst) => {
     const oldPaid = Number(inst.paid_amount || 0);
@@ -290,9 +296,31 @@ export function applyOutboxToInstallments(items, summary, entries, options = {})
     }
 
     const delta = deltaByInst.get(String(inst.id)) || 0;
-    if (delta === 0 && !auctionTouched) return inst;
+    const oldPaidAfter = Math.max(0, round2(oldPaid + delta));
+    let memberOverride = null;
+    for (const entry of entries) {
+      if (entry.kind !== 'ticket_replace') continue;
+      const m = entry.meta || {};
+      if (String(m.ticket_id || '') !== String(inst.group_ticket_id)) continue;
+      const currentOwner = String(inst.member_id ?? m.old_member_id ?? '');
+      if (m.old_member_id != null && currentOwner !== String(m.old_member_id)) continue;
+      const rem = round2(due - oldPaidAfter);
+      if (rem <= 0.009) continue;
+      const effDate = m.effective_date || (entry.created_at || '').slice(0, 10) || today;
+      const isPastDue = Boolean(inst.due_date && inst.due_date < effDate);
+      if (!isPastDue || m.transfer_outstanding_balance) {
+        memberOverride = {
+          member_id: entry.body?.member_id ?? m.new_member_id,
+          member_name: m.new_member_name || inst.member_name,
+          member_code: m.new_member_code || inst.member_code,
+          member_phone: m.new_member_phone || inst.member_phone,
+        };
+      }
+    }
 
-    const newPaid = Math.max(0, round2(oldPaid + delta));
+    if (delta === 0 && !auctionTouched && !memberOverride) return inst;
+
+    const newPaid = oldPaidAfter;
     totalNetDelta = round2(totalNetDelta + (newPaid - oldPaid));
     totalDueDelta = round2(totalDueDelta + (due - oldDue));
 
@@ -300,10 +328,12 @@ export function applyOutboxToInstallments(items, summary, entries, options = {})
     let nextStatus;
     if (newPaid >= due) {
       nextStatus = 'paid';
+    } else if (inst.due_date && String(inst.due_date) < today) {
+      nextStatus = 'overdue';
     } else if (newPaid > 0) {
       nextStatus = 'partial';
     } else {
-      nextStatus = inst.due_date && inst.due_date < today ? 'overdue' : 'pending';
+      nextStatus = 'pending';
     }
     const isNowPaid = nextStatus === 'paid';
     if (!wasPaid && isNowPaid) paidCountDelta += 1;
@@ -311,6 +341,7 @@ export function applyOutboxToInstallments(items, summary, entries, options = {})
 
     return {
       ...inst,
+      ...(memberOverride || {}),
       due_amount: due,
       winner_extra_amount: winnerExtra,
       paid_amount: newPaid,
@@ -473,12 +504,9 @@ function extractOfflineTicketsForMember(memberId, entries) {
         const ticketId = `offline-ticket-grp-${entry.uuid}-${tNum}`;
         if (deletedTicketIds.has(ticketId)) continue;
         const installments = [];
+        const todayStr = getLocalTodayStr();
         for (let i = 1; i <= duration; i++) {
-          const d = new Date(startDate);
-          if (!Number.isNaN(d.getTime())) {
-            d.setMonth(d.getMonth() + (i - 1));
-          }
-          const dueDate = Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10);
+          const dueDate = addMonthsToDateStr(startDate, i - 1);
           installments.push({
             id: `offline-inst-grp-${entry.uuid}-${tNum}-${i}`,
             group_ticket_id: ticketId,
@@ -486,7 +514,7 @@ function extractOfflineTicketsForMember(memberId, entries) {
             due_date: dueDate,
             due_amount: monthly,
             paid_amount: 0,
-            status: 'pending',
+            status: dueDate < todayStr ? 'overdue' : 'pending',
             is_offline: true,
           });
         }
@@ -517,12 +545,9 @@ function extractOfflineTicketsForMember(memberId, entries) {
       const ticketId = `offline-ticket-${entry.uuid}`;
       const startDate = m.start_date || new Date().toISOString().slice(0, 10);
       const installments = [];
+      const todayStr = getLocalTodayStr();
       for (let i = 1; i <= duration; i++) {
-        const d = new Date(startDate);
-        if (!Number.isNaN(d.getTime())) {
-          d.setMonth(d.getMonth() + (i - 1));
-        }
-        const dueDate = Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10);
+        const dueDate = addMonthsToDateStr(startDate, i - 1);
         installments.push({
           id: `offline-inst-${entry.uuid}-${i}`,
           group_ticket_id: ticketId,
@@ -530,7 +555,7 @@ function extractOfflineTicketsForMember(memberId, entries) {
           due_date: dueDate,
           due_amount: monthly,
           paid_amount: 0,
-          status: 'pending',
+          status: dueDate < todayStr ? 'overdue' : 'pending',
           is_offline: true,
         });
       }
@@ -563,12 +588,9 @@ function extractOfflineTicketsForMember(memberId, entries) {
         const tNum = a.ticket_number || 'Pending';
         const ticketId = `offline-ticket-${entry.uuid}-${tNum}`;
         const installments = [];
+        const todayStr = getLocalTodayStr();
         for (let i = 1; i <= duration; i++) {
-          const d = new Date(startDate);
-          if (!Number.isNaN(d.getTime())) {
-            d.setMonth(d.getMonth() + (i - 1));
-          }
-          const dueDate = Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10);
+          const dueDate = addMonthsToDateStr(startDate, i - 1);
           installments.push({
             id: `offline-inst-${entry.uuid}-${tNum}-${i}`,
             group_ticket_id: ticketId,
@@ -576,7 +598,7 @@ function extractOfflineTicketsForMember(memberId, entries) {
             due_date: dueDate,
             due_amount: monthly,
             paid_amount: 0,
-            status: 'pending',
+            status: dueDate < todayStr ? 'overdue' : 'pending',
             is_offline: true,
           });
         }
@@ -629,13 +651,26 @@ export function applyOutboxToMemberLedger(data, memberId, entries, filters = {},
     }
   }
 
+  const replacedByTicket = new Map();
+  for (const entry of entries) {
+    if (entry.kind === 'ticket_replace' && entry.meta?.ticket_id) {
+      replacedByTicket.set(String(entry.meta.ticket_id), {
+        member_id: entry.body?.member_id ?? entry.meta?.new_member_id,
+        member_name: entry.meta?.new_member_name || 'Member',
+        member_phone: entry.meta?.new_member_phone || '',
+        member_code: entry.meta?.new_member_code || '',
+      });
+    }
+  }
+
   const combinedTickets = [...offlineTickets, ...(baseData.tickets || [])].map((t) => {
     const delta = deltaByTicket.get(String(t.id)) || 0;
+    const rep = replacedByTicket.get(String(t.id)) || null;
     const overlaidInsts = Array.isArray(t.installments)
       ? applyOutboxToInstallments(t.installments, null, entries, { groupId: t.group_id }).items
       : null;
 
-    if (delta === 0 && !overlaidInsts) return t;
+    if (delta === 0 && !overlaidInsts && !rep) return t;
     const dueDelta = overlaidInsts
       ? round2(
         overlaidInsts.reduce((s, inst, idx) => s + (Number(inst.due_amount || 0) - Number(t.installments[idx]?.due_amount || 0)), 0)
@@ -654,6 +689,7 @@ export function applyOutboxToMemberLedger(data, memberId, entries, filters = {},
         : t.current_monthly_payable;
     return {
       ...t,
+      ...(rep ? { ...rep, has_pending_sync: true } : {}),
       total_due: newTotalDue,
       total_paid: newPaid,
       balance_due: newBal,
@@ -1263,7 +1299,7 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
     if (e.kind === 'ticket_delete' && e.meta?.ticket_id) deletedTicketIds.add(String(e.meta.ticket_id));
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayStr();
   const q = String(search || '').trim().toLowerCase();
   const existingIds = new Set(flatInput.map((i) => String(i.id)));
   const extraItems = [];
@@ -1285,9 +1321,7 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
   }) => {
     if (groupId && String(groupIdVal || '') !== String(groupId)) return;
     for (let i = 1; i <= duration; i++) {
-      const d = new Date(startDate);
-      if (!Number.isNaN(d.getTime())) d.setMonth(d.getMonth() + (i - 1));
-      const dueDate = Number.isNaN(d.getTime()) ? startDate : d.toISOString().slice(0, 10);
+      const dueDate = addMonthsToDateStr(startDate, i - 1);
       if (month && !String(dueDate).startsWith(month)) continue;
       const fullInstId = typeof instId === 'function' ? instId(i) : `${instId}-${i}`;
       if (existingIds.has(String(fullInstId))) continue;
@@ -1416,12 +1450,11 @@ export function applyOutboxToDueInstallments(items, summary, pagination, entries
     : summary;
 
   const overlaid = applyOutboxToInstallments(combinedItems, baseSummary, entries);
+  const todayStr = getLocalTodayStr();
   const filteredItems = overlaid.items.filter((inst) => {
-    if (!inst.is_offline) return true;
-    if (status === 'unpaid' && (inst.is_paid || inst.status === 'paid')) return false;
-    if (status === 'collected' && !inst.is_paid && inst.status !== 'paid' && inst.status !== 'partial') return false;
-    if (status && status !== 'unpaid' && status !== 'collected' && inst.status !== status) return false;
-    return true;
+    if (!status) return true;
+    if (!inst.is_offline && !inst.has_pending_sync) return true;
+    return matchesInstallmentStatusFilter(inst, status, todayStr);
   });
 
   const finalItems = grouped ? groupInstallmentRows(filteredItems) : filteredItems;

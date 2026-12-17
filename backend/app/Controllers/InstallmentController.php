@@ -60,7 +60,7 @@ class InstallmentController extends Controller
 
         $groupId = $request->input('group_id') ? (int) $request->input('group_id') : null;
         $status = trim((string) $request->input('status', ''));
-        if ($status !== '' && !in_array($status, ['unpaid', 'pending', 'partial', 'overdue', 'paid', 'all'], true)) {
+        if ($status !== '' && !in_array($status, ['unpaid', 'pending', 'partial', 'overdue', 'paid', 'collected', 'all'], true)) {
             $status = '';
         }
         $view = trim((string) $request->input('view', ''));
